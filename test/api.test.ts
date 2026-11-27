@@ -4186,3 +4186,13 @@ describe("google play recharge", () => {
     }
   });
 });
+
+test("phone numbers without a country code default to +91", async () => {
+  const { withCountryCode } = await import("../src/routes/account");
+  expect(["9876543210", "98765 43210", "098765-43210", "919876543210", "+919876543210", "+14155550100"].map(withCountryCode)).toEqual([
+    "+919876543210", "+919876543210", "+919876543210", "+919876543210", "+919876543210", "+14155550100",
+  ]);
+  expect(withCountryCode("12345")).toBe("12345"); // still refused by the E.164 check
+  const n = String(Date.now() % 1e9).padStart(9, "0");
+  expect((await api("POST", "/auth/otp/request", undefined, { phone: `9${n}` })).status).toBe(200); // panel login, no +91 typed
+});

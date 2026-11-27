@@ -18,6 +18,8 @@ export const config = {
   allowTestRecharge: process.env.ALLOW_TEST_RECHARGE === "1",
   // OAuth "Web application" client ID; Google sign-in is off when unset.
   googleClientId: process.env.GOOGLE_CLIENT_ID ?? "",
+  // apitxt.com SMS key for login OTPs; unset = codes are only logged (refused in production).
+  apitxtAuthKey: process.env.APITXT_AUTH_KEY ?? "",
   // Google Play in-app purchases: the service account JSON key (Play Console > API access), base64. Unset = off.
   googlePlayServiceAccount: process.env.GOOGLE_PLAY_SERVICE_ACCOUNT_B64 ?? "",
   googlePlayPackage: process.env.GOOGLE_PLAY_PACKAGE ?? "com.partylive",

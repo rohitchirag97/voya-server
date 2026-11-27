@@ -15,10 +15,22 @@ const REFRESH_TTL_MS = 30 * 24 * 3600_000;
 const otpHash = (phone: string, code: string) => createHmac("sha256", config.jwtSecret).update(`${phone}:${code}`).digest("hex");
 const sha256 = (s: string) => createHash("sha256").update(s).digest("hex");
 
-// shortcut: no SMS provider yet, so codes are logged and returned outside production; wire a provider before launch.
-async function sendSms(phone: string, text: string) {
-  if (config.env === "production") throw new AppError("SMS_NOT_CONFIGURED", 503);
-  console.log(JSON.stringify({ level: "info", msg: "dev-otp", phone, text }));
+// OTP by SMS through apitxt.com: the only place a code is shown. Without APITXT_AUTH_KEY, local dev logs it to the
+// server console and every other environment refuses.
+async function sendOtp(phone: string, code: string) {
+  if (!config.apitxtAuthKey) {
+    if (config.env !== "development" && config.env !== "test") throw new AppError("SMS_NOT_CONFIGURED", 503);
+    if (config.env === "development") console.log(JSON.stringify({ level: "info", msg: "dev-otp", phone, code }));
+    return;
+  }
+  // mobile: country code + number, no "+" (919876543210).
+  const q = new URLSearchParams({ authkey: config.apitxtAuthKey, mobile: phone.replace(/^\+/, ""), otp: code });
+  const res = await fetch(`https://apitxt.com/api/sendOTP?${q}`, { signal: AbortSignal.timeout(10_000) }).catch(() => null);
+  const body = res ? await res.text().catch(() => "") : "";
+  if (!res?.ok) {
+    console.log(JSON.stringify({ level: "error", msg: "otp-send-failed", status: res?.status ?? 0, body: body.slice(0, 300) }));
+    throw new AppError("SMS_FAILED", 502, "Couldn't send the code. Try again in a minute.");
+  }
 }
 
 export async function requestOtp(phone: string) {
@@ -26,8 +38,8 @@ export async function requestOtp(phone: string) {
   const code = String(randomInt(0, 1_000_000)).padStart(6, "0");
   const row = { phone, codeHash: otpHash(phone, code), attempts: 0, expiresAt: new Date(Date.now() + OTP_TTL_MS) };
   await db.insert(otpCodes).values(row).onConflictDoUpdate({ target: otpCodes.phone, set: row });
-  await sendSms(phone, `Your VoyaLive code is ${code}`);
-  return config.env === "production" ? {} : { devCode: code };
+  await sendOtp(phone, code);
+  return config.env === "test" && !config.apitxtAuthKey ? { devCode: code } : {}; // only `bun test` reads it back
 }
 
 export async function verifyOtp(phone: string, code: string) {

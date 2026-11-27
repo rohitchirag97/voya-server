@@ -24,11 +24,20 @@ import { claimSpecialId, openVouchers, ownedCosmetics, ownsCosmetic } from "../s
 import { permissionsOf, publicRoles } from "../services/roles";
 import { nameError, normalizeName } from "../lib/displayName";
 
+// No country code typed = India: "98765 43210", "098765-43210" and "919876543210" all become +919876543210.
+export const withCountryCode = (v: unknown) => {
+  if (typeof v !== "string") return v;
+  const p = v.replace(/[\s\-().]/g, "");
+  if (p.startsWith("+")) return p;
+  if (/^0?[6-9]\d{9}$/.test(p)) return "+91" + p.slice(-10);
+  if (/^91[6-9]\d{9}$/.test(p)) return "+" + p;
+  return p;
+};
 // India (+91): exactly a 10-digit mobile number, so "+91" typed into the number can't make "+9191..." accounts.
-const phone = z
+const phone = z.preprocess(withCountryCode, z
   .string()
   .regex(/^\+[1-9]\d{7,14}$/, "E.164 phone number, e.g. +919876543210")
-  .refine((p) => !p.startsWith("+91") || /^\+91[6-9]\d{9}$/.test(p), "Enter your 10-digit mobile number without +91");
+  .refine((p) => !p.startsWith("+91") || /^\+91[6-9]\d{9}$/.test(p), "Enter your 10-digit mobile number without +91"));
 const publicUser = (u: typeof users.$inferSelect) => ({
   userId: u.id,
   publicId: u.publicId,
