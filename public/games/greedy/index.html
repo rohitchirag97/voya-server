@@ -109,6 +109,8 @@
   .spot:active .disc { transform: scale(.95); }
   .art { display: block; width: 100%; height: 100%; }
   .spot .art { width: 68%; height: 68%; filter: drop-shadow(0 4px 6px rgba(0,0,0,.45)); }
+  .art.pic { object-fit: contain; -webkit-user-drag: none; user-select: none; }
+  .spot .art.pic { width: 90%; height: 90%; }
   .spot .mult { position: absolute; left: 50%; bottom: -7px; transform: translateX(-50%); padding: 1px 6px; border-radius: 999px; background: var(--pill); border: 1px solid var(--hair-2); font-size: 10px; font-weight: 600; color: var(--muted); white-space: nowrap; }
   .spot .mult.high { color: var(--gold); border-color: rgba(233,196,124,.4); }
   .spot .mine { position: absolute; left: 50%; top: -8px; transform: translateX(-50%); padding: 0 6px; border-radius: 999px; background: var(--gold); color: #2a1d05; font-size: 10px; font-weight: 700; white-space: nowrap; box-shadow: 0 3px 8px rgba(0,0,0,.4); }
@@ -674,7 +676,12 @@ function toast(msg) {
 const fmt = (n) => n >= 1e6 ? +(n / 1e6).toFixed(1) + 'M' : n >= 1000 ? +(n / 1000).toFixed(1) + 'K' : String(n);
 const num = (n) => n.toLocaleString();
 // Built-in SVG art for an outcome id (0–7 items, 8/9 the specials); same on every device, unlike emoji. a- = animals, p- = planets.
-const art = (id) => `<svg class="art" viewBox="0 0 64 64" aria-hidden="true"><use href="#${GAME === 'galaxy' ? 'p' : 'a'}-${id}"/></svg>`;
+// Jungle animals 0–7 are painted pictures (animals/*.webp); the specials and the galaxy planets stay SVG.
+const ANIMAL_ART = ['rabbit', 'monkey', 'parrot', 'turtle', 'zebra', 'elephant', 'rhino', 'lion'];
+const art = (id) =>
+  GAME !== 'galaxy' && ANIMAL_ART[id]
+    ? `<img class="art pic" src="animals/${ANIMAL_ART[id]}.webp" alt="" draggable="false">`
+    : `<svg class="art" viewBox="0 0 64 64" aria-hidden="true"><use href="#${GAME === 'galaxy' ? 'p' : 'a'}-${id}"/></svg>`;
 const outcomeTitle = (o) => o.special ? o.name : `${o.name} ×${items[o.id].mult}`;
 const outcomeSub = (o) => o.blurb ?? '';
 
