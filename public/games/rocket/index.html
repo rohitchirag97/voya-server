@@ -47,8 +47,15 @@
   .flash.go { animation: flash .6s ease-out; }
   @keyframes flash { 0% { opacity: 1; } 100% { opacity: 0; } }
   canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
-  .rocket { position: absolute; left: 0; top: 0; width: 70px; height: 70px; margin: -35px 0 0 -35px; pointer-events: none; will-change: transform; filter: drop-shadow(0 0 12px rgba(255,170,80,.4)); }
-  .rocket .flame { transform-origin: 16px 32px; animation: flicker .09s infinite alternate; }
+  /* The rocket picture (nose right; the page rotates it) with its flame picture behind the nozzle, flickering. */
+  .rocket { position: absolute; left: 0; top: 0; width: 84px; height: 43px; margin: -21.5px 0 0 -42px; pointer-events: none; will-change: transform; filter: drop-shadow(0 0 12px rgba(255,170,80,.4)); }
+  .rocket img { position: absolute; display: block; -webkit-user-drag: none; }
+  .rocket .body { inset: 0; width: 100%; height: 100%; }
+  .rocket .flame { right: calc(100% - 7px); top: 50%; width: 62px; height: 24px; margin-top: -12px; transform-origin: 100% 50%; animation: flicker .09s infinite alternate; }
+  /* The crash: the explosion picture bursts where the rocket was. */
+  .boom { position: absolute; left: 0; top: 0; width: 180px; height: 180px; margin: -90px 0 0 -90px; opacity: 0; pointer-events: none; }
+  .boom.go { animation: boom .9s ease-out forwards; }
+  @keyframes boom { 0% { opacity: 1; transform: translate(var(--x), var(--y)) scale(.2); } 55% { opacity: 1; } 100% { opacity: 0; transform: translate(var(--x), var(--y)) scale(1.35); } }
   .rocket.idle .flame { transform: scale(.45); opacity: .5; animation: none; }
   @keyframes flicker { to { transform: scale(1.2, .82); } }
   .readout { position: absolute; left: 0; right: 0; top: 24%; text-align: center; pointer-events: none; }
@@ -140,12 +147,6 @@
 </head>
 <body>
   <svg width="0" height="0" style="position:absolute" aria-hidden="true">
-    <defs>
-      <linearGradient id="rk-body" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset=".55" stop-color="#d9dcf2"/><stop offset="1" stop-color="#8f94bf"/></linearGradient>
-      <linearGradient id="rk-red" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ff7a85"/><stop offset="1" stop-color="#c8283a"/></linearGradient>
-      <radialGradient id="rk-glass" cx="40%" cy="35%" r="70%"><stop offset="0" stop-color="#bfe4ff"/><stop offset="1" stop-color="#2f6fd0"/></radialGradient>
-      <radialGradient id="rk-flame" cx="100%" cy="50%" r="100%"><stop offset="0" stop-color="#fffbe6"/><stop offset=".35" stop-color="#ffd166"/><stop offset=".75" stop-color="#ff7a2f"/><stop offset="1" stop-color="#ff3d2f" stop-opacity="0"/></radialGradient>
-    </defs>
     <symbol id="i-coin" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5v9M9.5 10c0-1.2 1.1-2 2.5-2s2.5.7 2.5 1.8c0 2.6-5 1.6-5 4.3 0 1.1 1.1 1.9 2.5 1.9s2.5-.8 2.5-2"/></symbol>
     <symbol id="i-trophy" viewBox="0 0 24 24"><path d="M8 4h8v5a4 4 0 0 1-8 0V4z"/><path d="M8 6H5a2 2 0 0 0 2 3.5M16 6h3a2 2 0 0 1-2 3.5M12 13v4M9 20h6M10 17h4"/></symbol>
     <symbol id="i-history" viewBox="0 0 24 24"><path d="M4 12a8 8 0 1 0 2.4-5.7L4 8.5"/><path d="M4 4v4.5h4.5M12 8v4l2.8 1.8"/></symbol>
@@ -155,23 +156,6 @@
     <symbol id="i-min" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></symbol>
     <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
     <symbol id="i-users" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.2"/><path d="M3.5 19c.6-3.2 3-5 5.5-5s4.9 1.8 5.5 5"/><path d="M15.5 5.2a3 3 0 0 1 0 5.6M17.5 14.4c1.6.7 2.7 2.3 3 4.6"/></symbol>
-    <!-- The rocket, nose pointing right (the page rotates it): layered flame, finned body, porthole, nose cone. -->
-    <symbol id="rocket-art" viewBox="0 0 64 64">
-      <g class="flame">
-        <path d="M17 32c-7-6-14-7-17 0 3 7 10 6 17 0z" fill="url(#rk-flame)"/>
-        <path d="M17 32c-5-3.6-9.5-4-12 0 2.5 4 7 3.6 12 0z" fill="#ffe08a"/>
-        <path d="M17 32c-2.6-1.8-5-2-6.5 0 1.5 2 3.9 1.8 6.5 0z" fill="#fffdf2"/>
-      </g>
-      <path d="M17 27.5h4v9h-4z" fill="#5d628f"/>
-      <path d="M24 22.5l-8-8.5c-.8-.9 0-2.2 1.2-1.9L28 15z" fill="url(#rk-red)"/>
-      <path d="M24 41.5l-8 8.5c-.8.9 0 2.2 1.2 1.9L28 49z" fill="url(#rk-red)"/>
-      <path d="M20 24.5c9-6.5 26-6 36.5 7.5-10.5 13.5-27.5 14-36.5 7.5z" fill="url(#rk-body)"/>
-      <path d="M44 22.6c5 1.6 9.2 4.8 12.5 9.4-3.3 4.6-7.5 7.8-12.5 9.4 2.2-6 2.2-12.8 0-18.8z" fill="url(#rk-red)"/>
-      <path d="M22 30.5h20" stroke="#aeb3d6" stroke-width="1" opacity=".6"/>
-      <circle cx="34" cy="32" r="5.6" fill="#3a4180"/><circle cx="34" cy="32" r="4.2" fill="url(#rk-glass)"/>
-      <path d="M32 30a3 3 0 0 1 3-1.4" stroke="#fff" stroke-width="1.1" fill="none" stroke-linecap="round" opacity=".85"/>
-      <path d="M25 34.5l9 4.5" stroke="#c8283a" stroke-width="1.8" stroke-linecap="round" opacity=".55"/>
-    </symbol>
   </svg>
 
   <header>
@@ -192,7 +176,8 @@
 
   <div class="sky" id="sky">
     <canvas id="cv" aria-hidden="true"></canvas>
-    <svg class="rocket idle" id="rocket" viewBox="0 0 64 64" aria-hidden="true"><use href="#rocket-art"/></svg>
+    <div class="rocket idle" id="rocket" aria-hidden="true"><img class="flame" src="art/flame.webp" alt=""><img class="body" src="art/rocket.webp" alt=""></div>
+    <img class="boom" id="boom" src="art/explosion.webp" alt="" aria-hidden="true">
     <div class="flash" id="flash"></div>
     <span class="chipbox roundno micro" id="roundNo"></span>
     <span class="chipbox inplay" id="inplay" hidden></span>
@@ -529,6 +514,8 @@ function explode() {
   const cols = ['#ffd36b', '#ff8a3d', '#ff5f6d', '#fff3c4', '#b7bcff'];
   for (let i = 0; i < 70; i++) { const a = Math.random() * 6.3, v = Math.random() * 5 + 1; sparks.push({ x: ex, y: ey, vx: Math.cos(a) * v, vy: Math.sin(a) * v - 1.2, r: Math.random() * 3 + 1, life: 1, col: cols[i % 5] }); }
   ring = { x: ex, y: ey, r: 8, a: 0.9 };
+  const b = $('boom'); b.style.setProperty('--x', ex + 'px'); b.style.setProperty('--y', ey + 'px');
+  b.classList.remove('go'); void b.offsetWidth; b.classList.add('go');
   const fl = $('flash'); fl.style.setProperty('--fx', (ex / W) * 100 + '%'); fl.style.setProperty('--fy', (ey / H) * 100 + '%');
   fl.classList.remove('go'); void fl.offsetWidth; fl.classList.add('go');
   $('sky').classList.remove('shake'); void $('sky').offsetWidth; $('sky').classList.add('shake');
