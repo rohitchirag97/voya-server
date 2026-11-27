@@ -1,4 +1,4 @@
-import { inArray } from "drizzle-orm";
+import { eq, inArray } from "drizzle-orm";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
 import { db } from ".";
 import { SAMPLE_BADGES } from "./badgesSeed";
@@ -27,6 +27,8 @@ export async function migrateAndSeed() {
   // SVIP7 is gone, so its items are switched off.
   await db.insert(cosmetics).values(SVIP_COSMETICS).onConflictDoNothing();
   await db.update(cosmetics).set({ enabled: false }).where(inArray(cosmetics.id, ["svip7_frame", "svip7_bubble"]));
+  // Profile cards aren't free: only SVIP cards and won/given ones. The old free sample card is switched off.
+  await db.update(cosmetics).set({ enabled: false }).where(eq(cosmetics.id, "card_aurora"));
   await db.insert(badges).values(SAMPLE_BADGES).onConflictDoNothing();
   await db.insert(giftCatalog).values(ANIMATED_GIFTS).onConflictDoNothing();
   await db.insert(giftCatalog).values(MORE_GIFTS).onConflictDoNothing();

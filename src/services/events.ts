@@ -171,11 +171,12 @@ async function labels(metric: EventCounting["metric"], keys: string[]): Promise<
 async function board(e: Event, b: Board, me?: string) {
   const rows = await totals(e, b, { limit: b.size });
   const names = await labels(b.metric, rows.map((r) => r.key));
-  let mine: { rank: number | null; value: number } | null = null;
+  let mine: { rank: number | null; value: number; displayName?: unknown; avatarUrl?: unknown } | null = null;
   if (me && b.metric !== "ROOM_GIFTS") {
     const [own] = await totals(e, b, { userId: me }); // my row (my best pair for CP)
     const at = own ? rows.findIndex((r) => r.key === own.key) : -1;
-    mine = { rank: at >= 0 ? at + 1 : null, value: own?.value ?? 0 };
+    const self = (await labels("GIFTS_SENT", [me])).get(me); // my name and picture, for the bar at the bottom of the page
+    mine = { rank: at >= 0 ? at + 1 : null, value: own?.value ?? 0, displayName: self?.displayName, avatarUrl: self?.avatarUrl };
   }
   return {
     id: b.id,

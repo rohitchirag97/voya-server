@@ -256,7 +256,8 @@ account.get("/cosmetics", async (c) =>
 );
 
 // Equip or remove (null) your frame / card decoration / bubble / entry effect. Every enabled item is free; SVIP items
-// need the tier; prize items (exclusive) need owning one (or, for SVIP items, the tier).
+// need the tier; prize items (exclusive) need owning one (or, for SVIP items, the tier). Profile cards are never free:
+// only SVIP cards (with the tier) or owned ones (event prizes, staff grants).
 account.patch("/me/cosmetics", async (c) => {
   const slot = z.string().max(64).nullable().optional();
   const b = await json(c, z.object({ avatarFrameId: slot, cardDecorId: slot, chatBubbleId: slot, entryEffectId: slot }));
@@ -268,6 +269,7 @@ account.patch("/me/cosmetics", async (c) => {
     if (row?.kind !== kind) throw new AppError("COSMETIC_NOT_FOUND", 404);
     if (await ownsCosmetic(me, id)) return;
     if (row.exclusive || kind === "ENTRY_EFFECT") throw new AppError("NOT_OWNED", 403, "You don't own this item");
+    if (kind === "CARD_DECOR" && row.minSvip === 0) throw new AppError("NOT_OWNED", 403, "Profile cards come with SVIP or as event rewards");
     if (row.minSvip > (svip ??= await svipOf(me))) throw new AppError("SVIP_REQUIRED", 403, `Needs SVIP${row.minSvip}`);
   };
   await check(b.avatarFrameId, "AVATAR_FRAME");

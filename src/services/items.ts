@@ -325,13 +325,19 @@ export async function claimSpecialId(userId: string, voucherId: string, raw: str
 
 // ---------- expiry ----------
 
-// Every minute: take off prize items whose ownership ran out, and remove Special IDs whose time is up.
+// Every minute: take off prize items whose ownership ran out, profile cards worn without owning one or an SVIP tier
+// item, and remove Special IDs whose time is up.
 export async function sweepExpired() {
   const lapsed = (col: typeof users.avatarFrameId | typeof users.cardDecorId | typeof users.chatBubbleId | typeof users.entryEffectId) =>
     sql`${col} is not null and ${col} in (select id from cosmetics where exclusive)
       and not exists (select 1 from user_cosmetics uc where uc.user_id = ${users.id} and uc.cosmetic_id = ${col} and (uc.expires_at is null or uc.expires_at > now()))`;
   await db.update(users).set({ avatarFrameId: null }).where(lapsed(users.avatarFrameId));
   await db.update(users).set({ cardDecorId: null }).where(lapsed(users.cardDecorId));
+  await db
+    .update(users)
+    .set({ cardDecorId: null })
+    .where(sql`${users.cardDecorId} in (select id from cosmetics where min_svip = 0)
+      and not exists (select 1 from user_cosmetics uc where uc.user_id = ${users.id} and uc.cosmetic_id = ${users.cardDecorId} and (uc.expires_at is null or uc.expires_at > now()))`);
   await db.update(users).set({ chatBubbleId: null }).where(lapsed(users.chatBubbleId));
   await db.update(users).set({ entryEffectId: null }).where(lapsed(users.entryEffectId));
   await db.update(users).set({ specialId: null, specialIdExpiresAt: null }).where(and(isNotNull(users.specialIdExpiresAt), lte(users.specialIdExpiresAt, sql`now()`)));

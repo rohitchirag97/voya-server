@@ -443,16 +443,24 @@ describe("decorations", () => {
     expect(items.map((x: any) => [x.id, x.kind])).toEqual(
       expect.arrayContaining([
         ["frame_golden_halo", "AVATAR_FRAME"],
-        ["card_aurora", "CARD_DECOR"],
       ]),
     );
+    expect(items.some((x: any) => x.id === "card_aurora")).toBe(false); // no free profile card any more
     expect(items[0].svg).toStartWith("<svg");
 
     // Wrong slot or unknown id is refused.
-    expect((await api("PATCH", "/me/cosmetics", a.token, { avatarFrameId: "card_aurora" })).body.error.code).toBe("COSMETIC_NOT_FOUND");
+    expect((await api("PATCH", "/me/cosmetics", a.token, { avatarFrameId: "frame_golden_halo", chatBubbleId: "frame_golden_halo" })).body.error.code).toBe("COSMETIC_NOT_FOUND");
     expect((await api("PATCH", "/me/cosmetics", a.token, { cardDecorId: "nope" })).body.error.code).toBe("COSMETIC_NOT_FOUND");
+    expect((await api("PATCH", "/me/cosmetics", a.token, { cardDecorId: "card_aurora" })).body.error.code).toBe("COSMETIC_NOT_FOUND");
 
-    const eq = await api("PATCH", "/me/cosmetics", a.token, { avatarFrameId: "frame_golden_halo", cardDecorId: "card_aurora" });
+    // A profile card needs owning (event prize, staff grant) or its SVIP tier; a free (non-SVIP) card can't be worn.
+    const card = `card_test_${a.id.slice(0, 8)}`, free = `card_free_${a.id.slice(0, 8)}`;
+    await db.execute(sql`insert into cosmetics (id, kind, name, svg, exclusive) values (${card}, 'CARD_DECOR', 'Won card', '<svg/>', true), (${free}, 'CARD_DECOR', 'Free card', '<svg/>', false)`);
+    expect((await api("PATCH", "/me/cosmetics", a.token, { cardDecorId: card })).body.error.code).toBe("NOT_OWNED");
+    expect((await api("PATCH", "/me/cosmetics", a.token, { cardDecorId: free })).body.error.code).toBe("NOT_OWNED");
+    await db.execute(sql`insert into user_cosmetics (user_id, cosmetic_id) values (${a.id}, ${card})`);
+
+    const eq = await api("PATCH", "/me/cosmetics", a.token, { avatarFrameId: "frame_golden_halo", cardDecorId: card });
     expect(eq.body.avatarFrame.id).toBe("frame_golden_halo");
     const seen = (await api("GET", `/users/${a.id}`, b.token)).body;
     expect(seen.avatarFrame).toMatchObject({ id: "frame_golden_halo", name: "Golden Halo" });
@@ -461,7 +469,14 @@ describe("decorations", () => {
     await api("PATCH", "/me/cosmetics", a.token, { avatarFrameId: null });
     const after = (await api("GET", `/users/${a.id}`, b.token)).body;
     expect(after.avatarFrame).toBeNull();
-    expect(after.cardDecor.id).toBe("card_aurora"); // untouched
+    expect(after.cardDecor.id).toBe(card); // untouched
+
+    // Someone already wearing a free card (from before this rule) has it taken off by the sweep; owned cards stay.
+    const { sweepExpired } = await import("../src/services/items");
+    await db.execute(sql`update users set card_decor_id = ${free} where id = ${b.id}`);
+    await sweepExpired();
+    expect((await api("GET", `/users/${b.id}`, a.token)).body.cardDecor).toBeNull();
+    expect((await api("GET", `/users/${a.id}`, b.token)).body.cardDecor.id).toBe(card);
   });
 });
 

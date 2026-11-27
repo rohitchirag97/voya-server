@@ -7,127 +7,120 @@
 <style>
   /* One event's page, drawn from its settings (admin panel > Events): /games/event/?id=<eventId> inside the app
      (screens/EventScreen: the app hands over a login token), or with window.VOYA_DATA set (panel preview).
-     Night stage: the room's navy, the event's colour glowing behind the header, a top-3 podium. */
+     A themed stage in the event's colour: the banner art on top, then the rules as plain text, prize cards with their
+     artwork, the countdown, a podium of crowned pictures, the ranks, and my own rank held at the bottom of the screen. */
   :root {
-    --brand: #08c9d9; /* replaced by the event's colour */
-    --bg: #070d16; --glass: rgba(255, 255, 255, 0.05); --glass-line: rgba(255, 255, 255, 0.1);
-    --ink: #ffffff; --muted: #93a3b8; --track: rgba(255, 255, 255, 0.1);
-    --gold: #ffc94d; --silver: #cfd8e3; --bronze: #e08a4f; --done: #34d399;
+    --brand: #8b5cf6; /* replaced by the event's colour */
+    --deep: color-mix(in srgb, var(--brand) 28%, #0d0716);
+    --panel: color-mix(in srgb, var(--brand) 18%, #120a1e);
+    --line: color-mix(in srgb, var(--brand) 45%, transparent);
+    --ink: #ffffff; --soft: #e9e2f5; --muted: color-mix(in srgb, var(--brand) 25%, #a59cb8);
+    --gold: #ffcf4d; --gold2: #f5a524; --silver: #d5dde8; --bronze: #e58c4f;
   }
   * { box-sizing: border-box; }
-  html, body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; overflow-x: clip; }
-  body { min-height: 100vh; background:
-    radial-gradient(120% 60% at 50% -10%, color-mix(in srgb, var(--brand) 55%, transparent), transparent 70%),
-    radial-gradient(80% 40% at 100% 45%, color-mix(in srgb, var(--brand) 14%, transparent), transparent 70%),
-    var(--bg); background-repeat: no-repeat; }
+  html, body { margin: 0; background: var(--deep); color: var(--ink); font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; overflow-x: clip; }
+  body { min-height: 100vh; padding-bottom: 92px; }
+  img { display: block; }
 
-  .hero { position: relative; min-height: 210px; padding: 28px 16px 24px; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; text-align: center; overflow: hidden; }
-  .hero img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
-  .hero .shade { position: absolute; inset: 0; background: linear-gradient(rgba(7, 13, 22, 0.1), rgba(7, 13, 22, 0.35) 45%, var(--bg)); }
-  .hero > * { position: relative; }
-  .spark { position: absolute; width: 14px; height: 14px; background: #fff; clip-path: polygon(50% 0, 60% 40%, 100% 50%, 60% 60%, 50% 100%, 40% 60%, 0 50%, 40% 40%); opacity: 0.85; }
-  .spark.s2 { width: 9px; height: 9px; background: var(--gold); }
-  .spark.s3 { width: 7px; height: 7px; opacity: 0.6; }
-  h1 { margin: 0; font-size: 30px; line-height: 1.1; font-weight: 900; text-shadow: 0 0 24px color-mix(in srgb, var(--brand) 80%, transparent), 0 2px 10px rgba(0, 0, 0, 0.6); overflow-wrap: break-word; min-width: 0; max-width: 100%; }
-  .clock { margin-top: 12px; display: inline-flex; align-items: center; gap: 8px; padding: 6px 14px; border-radius: 999px; background: rgba(7, 13, 22, 0.7); border: 1px solid var(--brand); box-shadow: 0 0 16px color-mix(in srgb, var(--brand) 45%, transparent); font-size: 13px; font-weight: 800; font-variant-numeric: tabular-nums; }
-  .clock b { color: var(--gold); }
+  /* Banner: the event's art edge to edge; without art, its title drawn big on a glow. */
+  .banner { position: relative; aspect-ratio: 16 / 10; overflow: hidden; background:
+    radial-gradient(70% 70% at 50% 40%, color-mix(in srgb, var(--brand) 70%, #fff 0%), transparent 75%), var(--deep); }
+  .banner img { width: 100%; height: 100%; object-fit: cover; }
+  .banner::after { content: ""; position: absolute; inset: auto 0 0 0; height: 30%; background: linear-gradient(transparent, var(--deep)); }
+  .banner h1 { position: absolute; inset: 0; margin: 0; display: grid; place-items: center; padding: 0 24px; text-align: center; font-size: 40px; line-height: 1.05; font-weight: 900; letter-spacing: 0.5px;
+    color: #fff6d6; text-transform: uppercase; text-shadow: 0 2px 0 #b9770e, 0 4px 0 #7a4a06, 0 0 28px color-mix(in srgb, var(--brand) 90%, transparent); overflow-wrap: anywhere; }
 
-  main { padding: 6px 14px 40px; display: grid; gap: 14px; max-width: 640px; margin: 0 auto; }
-  .card { background: var(--glass); border: 1px solid var(--glass-line); border-radius: 20px; padding: 16px 14px; backdrop-filter: blur(6px); }
-  .card h2 { margin: 0 0 12px; font-size: 17px; font-weight: 900; display: flex; align-items: center; gap: 8px; }
-  .card h2::before { content: ""; width: 4px; height: 16px; border-radius: 2px; background: var(--brand); box-shadow: 0 0 10px var(--brand); }
-  .desc { white-space: pre-line; margin: 0; color: #dbe4ee; }
+  main { max-width: 640px; margin: 0 auto; padding: 0 16px; display: grid; gap: 22px; }
+  main > * { min-width: 0; }
 
-  .tabs { display: flex; gap: 6px; overflow-x: auto; margin-bottom: 14px; scrollbar-width: none; }
-  .tab { flex: none; border: 1px solid var(--glass-line); background: transparent; color: var(--muted); border-radius: 999px; padding: 7px 14px; font: inherit; font-size: 13px; font-weight: 800; cursor: pointer; }
-  .tab[aria-selected="true"] { background: var(--brand); border-color: var(--brand); color: #04121a; box-shadow: 0 0 14px color-mix(in srgb, var(--brand) 60%, transparent); }
-  .tab:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
-  .board-name { margin: -6px 0 12px; color: var(--muted); font-size: 13px; font-weight: 700; }
+  /* Section header: a tab that hangs from the line above, like a ribbon. */
+  .head { display: flex; justify-content: center; margin: 0 0 14px; }
+  .head span { min-width: 62%; text-align: center; padding: 6px 28px 8px; font-size: 19px; font-weight: 800; color: #fff;
+    background: linear-gradient(color-mix(in srgb, var(--brand) 85%, #fff 10%), color-mix(in srgb, var(--brand) 70%, #000 10%));
+    clip-path: polygon(0 0, 100% 0, 92% 100%, 8% 100%); }
+  .text { margin: 0; white-space: pre-line; color: var(--soft); font-size: 15.5px; line-height: 1.65; }
+  .text + .text { margin-top: 12px; }
+  .note { color: var(--gold); }
 
-  /* podium: 2 - 1 - 3 */
-  .podium { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); align-items: end; gap: 8px; margin: 8px 0 6px; }
+  /* Boards as one big switch. */
+  .switch { display: flex; gap: 6px; padding: 5px; border-radius: 999px; border: 2px solid var(--line); background: var(--panel); overflow-x: auto; scrollbar-width: none; }
+  .switch button { flex: 1 0 auto; border: 0; border-radius: 999px; padding: 9px 16px; font: inherit; font-size: 15px; font-weight: 800; color: var(--muted); background: transparent; cursor: pointer; white-space: nowrap; }
+  .switch button[aria-selected="true"] { color: #3b2300; background: linear-gradient(#ffe08a, var(--gold2)); }
+  .switch button:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+
+  /* Prize cards: what each rank range wins, every item as a picture with its name and how long it lasts. */
+  .prizes { display: flex; gap: 12px; overflow-x: auto; margin: 0 -16px; padding: 14px 16px 4px; scrollbar-width: none; }
+  .pcard { flex: none; min-width: 64%; position: relative; padding: 26px 10px 12px; border-radius: 18px; border: 2px solid var(--line); background: var(--panel); }
+  .pcard .ribbon { position: absolute; top: -12px; left: 50%; transform: translateX(-50%); padding: 3px 26px 4px; border-radius: 0 0 14px 14px; background: linear-gradient(#ffe08a, var(--gold2)); color: #3b2300; font-size: 15px; font-weight: 800; white-space: nowrap; }
+  .gifts { display: flex; justify-content: center; gap: 6px; }
+  .gift { width: 92px; display: flex; flex-direction: column; align-items: center; text-align: center; gap: 2px; }
+  .gift .art { width: 72px; height: 72px; display: grid; place-items: center; }
+  .gift .art img { max-width: 100%; max-height: 100%; object-fit: contain; filter: drop-shadow(0 4px 10px rgba(0, 0, 0, 0.4)); }
+  .gift .art svg { width: 60px; height: 60px; }
+  .gift .fx { width: 60px; height: 60px; border-radius: 16px; display: grid; place-items: center; font-weight: 900; color: #fff; background: linear-gradient(135deg, var(--brand), #ff5c9a); }
+  .gift b { font-size: 13px; font-weight: 600; color: var(--soft); line-height: 1.25; }
+  .gift i { font-style: normal; font-size: 14px; font-weight: 700; color: var(--gold); }
+
+  /* Countdown. */
+  .stage { border-radius: 22px; padding: 18px 14px 16px; background: var(--panel); }
+  .ends { text-align: center; color: var(--gold); font-size: 16px; font-weight: 700; margin-bottom: 10px; }
+  .clock { display: flex; justify-content: center; align-items: flex-start; gap: 6px; }
+  .unit { display: flex; flex-direction: column; align-items: center; gap: 4px; }
+  .pair { display: flex; gap: 4px; }
+  .pair i { font-style: normal; width: 28px; height: 36px; display: grid; place-items: center; border-radius: 4px; background: var(--deep); font-size: 22px; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .unit small { color: color-mix(in srgb, var(--gold) 70%, var(--muted)); font-size: 13px; }
+  .colon { font-size: 22px; line-height: 36px; color: var(--soft); }
+  .ended { text-align: center; color: var(--soft); font-weight: 700; }
+
+  /* Podium: three crowned pictures, the winner raised in the middle. */
+  .podium { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); align-items: end; gap: 6px; margin: 22px 0 10px; }
   .spot { --m: var(--gold); display: flex; flex-direction: column; align-items: center; text-align: center; min-width: 0; }
-  .spot.p2 { --m: var(--silver); } .spot.p3 { --m: var(--bronze); }
-  .ring { position: relative; width: 64px; height: 64px; border-radius: 50%; padding: 3px; background: var(--m); box-shadow: 0 0 18px color-mix(in srgb, var(--m) 70%, transparent); }
-  .p1 .ring { width: 84px; height: 84px; }
-  .ring img, .ring .none { width: 100%; height: 100%; border-radius: 50%; object-fit: cover; display: block; background: #18263a; border: 2px solid var(--bg); }
-  .crown { position: absolute; left: 50%; top: -24px; transform: translateX(-50%); width: 34px; height: 26px; filter: drop-shadow(0 0 8px var(--gold)); }
-  .medal { position: absolute; left: 50%; bottom: -9px; transform: translateX(-50%); min-width: 22px; height: 22px; padding: 0 6px; border-radius: 11px; background: var(--m); color: #1a1205; font-size: 12px; font-weight: 900; display: grid; place-items: center; border: 2px solid var(--bg); }
-  .spot .who { margin-top: 14px; font-size: 13px; font-weight: 800; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .spot .score { font-size: 13px; font-weight: 900; color: var(--m); font-variant-numeric: tabular-nums; }
-  .step { margin-top: 8px; width: 100%; border-radius: 12px 12px 4px 4px; background: linear-gradient(color-mix(in srgb, var(--m) 30%, transparent), transparent); border-top: 2px solid var(--m); padding: 6px 4px; font-size: 11px; color: #e6edf5; font-weight: 700; min-height: 30px; overflow-wrap: anywhere; }
-  .p1 .step { min-height: 58px; } .p2 .step { min-height: 40px; }
-  .spot.empty .ring { background: var(--track); box-shadow: none; }
+  .spot.p2 { --m: var(--silver); padding-bottom: 18px; } .spot.p3 { --m: var(--bronze); padding-bottom: 18px; }
+  .face { position: relative; width: 84px; height: 84px; }
+  .p1 .face { width: 108px; height: 108px; }
+  .face img, .face .none { width: 100%; height: 100%; border-radius: 50%; object-fit: cover; border: 3px solid var(--m); background: var(--deep); }
+  .face .crown { position: absolute; right: -12px; top: -16px; width: 40px; height: 34px; transform: rotate(18deg); filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.4)); }
+  .p1 .face .crown { right: -14px; top: -20px; width: 48px; height: 40px; }
+  .spot .who { margin-top: 8px; max-width: 100%; font-size: 16px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .spot .score { font-size: 15px; letter-spacing: 1px; color: var(--soft); font-variant-numeric: tabular-nums; }
+  .face .pic2 { position: absolute; width: 46%; height: 46%; right: -6%; bottom: -4%; border-radius: 50%; border: 2px solid var(--m); object-fit: cover; }
 
-  ol { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 6px; }
-  .row { display: grid; grid-template-columns: 26px 38px minmax(0, 1fr) auto; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 14px; background: rgba(255, 255, 255, 0.035); }
-  .rank { font-weight: 900; text-align: center; color: var(--muted); font-variant-numeric: tabular-nums; }
-  .pic { width: 38px; height: 38px; border-radius: 50%; object-fit: cover; background: #18263a; }
-  .name { display: block; font-weight: 800; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .sub { display: block; color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .val { display: block; font-weight: 900; text-align: right; font-variant-numeric: tabular-nums; }
-  .mine { margin-top: 12px; display: flex; justify-content: space-between; gap: 10px; padding: 11px 14px; border-radius: 14px; border: 1px solid var(--brand); background: color-mix(in srgb, var(--brand) 16%, transparent); font-size: 14px; font-weight: 800; }
-  .mine span:last-child { font-variant-numeric: tabular-nums; }
-  .empty-note { color: var(--muted); margin: 4px 0 0; text-align: center; }
+  /* Ranks from 4 down. */
+  ol { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+  .row { display: grid; grid-template-columns: 34px 52px minmax(0, 1fr) auto; align-items: center; gap: 12px; padding: 12px 16px; border-radius: 14px; background: var(--deep); }
+  .rank { font-size: 20px; font-weight: 500; text-align: center; font-variant-numeric: tabular-nums; }
+  .picwrap { position: relative; width: 52px; height: 52px; }
+  .pic { width: 52px; height: 52px; border-radius: 50%; object-fit: cover; border: 2px solid color-mix(in srgb, var(--gold) 70%, transparent); background: var(--panel); }
+  .picwrap .pic2 { position: absolute; width: 50%; height: 50%; right: -6%; bottom: -4%; border-radius: 50%; border: 2px solid var(--deep); object-fit: cover; }
+  .name { display: block; font-size: 16px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .sub { display: block; color: var(--muted); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .val { font-size: 15px; font-variant-numeric: tabular-nums; color: var(--soft); }
+  .nobody { text-align: center; color: var(--muted); margin: 8px 0 4px; }
 
-  .task { padding: 12px; border-radius: 14px; background: rgba(255, 255, 255, 0.035); }
-  .task + .task { margin-top: 8px; }
-  .task-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; font-weight: 800; }
-  .coin { flex: none; padding: 2px 9px; border-radius: 999px; background: color-mix(in srgb, var(--gold) 16%, transparent); border: 1px solid color-mix(in srgb, var(--gold) 50%, transparent); color: var(--gold); font-size: 12px; font-weight: 800; }
-  .daily { color: var(--muted); font-size: 12px; font-weight: 700; }
-  .bar { height: 10px; border-radius: 5px; background: var(--track); margin: 10px 0 6px; overflow: hidden; }
-  .bar > i { display: block; height: 100%; border-radius: 5px; background: var(--brand); box-shadow: 0 0 10px var(--brand); }
-  .task.done .bar > i { background: var(--done); box-shadow: 0 0 10px var(--done); }
-  .task-sub { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
-  .task.done .task-sub { color: var(--done); font-weight: 800; }
+  /* Tasks. */
+  .task { padding: 14px 16px; border-radius: 14px; background: var(--panel); }
+  .task + .task { margin-top: 10px; }
+  .task-top { display: flex; justify-content: space-between; gap: 10px; font-weight: 700; }
+  .daily { color: var(--muted); font-size: 12px; font-weight: 600; }
+  .bar { height: 10px; border-radius: 5px; background: var(--deep); margin: 10px 0 6px; overflow: hidden; }
+  .bar > i { display: block; height: 100%; border-radius: 5px; background: linear-gradient(90deg, var(--gold2), var(--gold)); }
+  .task-sub { color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
+  .task.done .task-sub { color: var(--gold); font-weight: 700; }
+
+  /* My rank: always at the bottom of the screen. */
+  .me { position: fixed; left: 0; right: 0; bottom: 0; z-index: 5; display: grid; grid-template-columns: auto 52px minmax(0, 1fr) auto; align-items: center; gap: 12px;
+    padding: 12px 18px calc(12px + env(safe-area-inset-bottom)); background: color-mix(in srgb, var(--brand) 60%, #1a0f2a); box-shadow: 0 -6px 18px rgba(0, 0, 0, 0.35); }
+  .me .rank { font-size: 24px; min-width: 40px; }
+  .me .pic { width: 52px; height: 52px; }
+  .me .val { font-size: 22px; color: #fff; }
+  .me .hint { display: block; color: #fff3c4; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
   .state { padding: 80px 16px; text-align: center; color: var(--muted); }
-
-  /* header icons: Rewards and Rules, each opening its own page over the event */
-  .icons { position: absolute; top: 12px; right: 12px; display: flex; gap: 10px; z-index: 2; }
-  .ibtn { display: flex; flex-direction: column; align-items: center; gap: 4px; background: none; border: 0; padding: 0; color: #fff; font: inherit; font-size: 11px; font-weight: 800; cursor: pointer; }
-  .ibtn span { width: 42px; height: 42px; border-radius: 50%; display: grid; place-items: center; background: rgba(7, 13, 22, 0.6); border: 1px solid var(--brand); box-shadow: 0 0 14px color-mix(in srgb, var(--brand) 50%, transparent); }
-  .ibtn svg { width: 22px; height: 22px; }
-  .ibtn:focus-visible, .back:focus-visible { outline: 2px solid #fff; outline-offset: 3px; border-radius: 12px; }
-  .sheet { position: fixed; inset: 0; z-index: 10; overflow-y: auto; background:
-    radial-gradient(120% 50% at 50% -10%, color-mix(in srgb, var(--brand) 40%, transparent), transparent 70%), var(--bg); }
-  .sheet[hidden] { display: none; }
-  .sheet-top { position: sticky; top: 0; display: flex; align-items: center; gap: 10px; padding: 12px 14px; background: rgba(7, 13, 22, 0.85); backdrop-filter: blur(8px); border-bottom: 1px solid var(--glass-line); }
-  .back { background: none; border: 0; color: #fff; font-size: 30px; line-height: 1; padding: 0 6px; cursor: pointer; }
-  .sheet-top h2 { margin: 0; font-size: 18px; font-weight: 900; }
-  .sheet main { padding-top: 14px; }
-  .prize-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 10px 12px; border-radius: 12px; background: rgba(255, 255, 255, 0.035); }
-  .prize-row + .prize-row { margin-top: 6px; }
-  .prize-row .who { font-weight: 800; min-width: 0; }
-  .prize-row .coin { text-align: right; }
-  .medal-1 { color: var(--gold); } .medal-2 { color: var(--silver); } .medal-3 { color: var(--bronze); }
-  .items { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
-  .item { display: inline-flex; align-items: center; gap: 6px; padding: 3px 9px 3px 3px; border-radius: 999px; background: color-mix(in srgb, var(--gold) 14%, transparent); border: 1px solid color-mix(in srgb, var(--gold) 45%, transparent); color: var(--gold); font-size: 12px; font-weight: 800; }
-  .item.plain { padding-left: 9px; }
-  .item img, .item .fx { width: 24px; height: 24px; border-radius: 6px; object-fit: contain; background: rgba(255, 255, 255, 0.08); }
-  .item .fx { display: grid; place-items: center; color: #fff; font-size: 9px; }
-  .prize-row { align-items: flex-start; }
-  .ring .pic2, .row .pic2 { position: absolute; width: 46%; height: 46%; right: -8%; bottom: -4%; border-radius: 50%; border: 2px solid var(--bg); object-fit: cover; background: #18263a; }
-  .picwrap { position: relative; width: 38px; height: 38px; }
-  .need { display: block; color: var(--muted); font-size: 11px; font-weight: 700; white-space: nowrap; }
-  .short { margin: 8px 2px 0; color: var(--gold); font-size: 13px; font-weight: 700; }
-  .step-rank { font-size: 15px; font-weight: 900; color: var(--m); }
-
-  @media (prefers-reduced-motion: no-preference) {
-    .sheet:not([hidden]) { animation: rise 0.22s ease-out; }
-    .bar > i { transition: width 0.6s ease; }
-    .spark { animation: twinkle 2.4s ease-in-out infinite; }
-    .spark.s2 { animation-delay: 0.8s; } .spark.s3 { animation-delay: 1.6s; }
-    .p1 .ring { animation: glow 2.6s ease-in-out infinite; }
-  }
-  @keyframes rise { from { transform: translateY(24px); opacity: 0; } }
-  @keyframes twinkle { 50% { opacity: 0.2; transform: scale(0.6); } }
-  @keyframes glow { 50% { box-shadow: 0 0 30px var(--gold); } }
+  @media (prefers-reduced-motion: no-preference) { .bar > i { transition: width 0.6s ease; } }
 </style>
 </head>
 <body>
 <div id="app"><p class="state">Loading…</p></div>
-<div id="sheet" class="sheet" role="dialog" aria-modal="true" hidden></div>
 <script>
   const app = document.getElementById('app');
   const id = new URLSearchParams(location.search).get('id');
@@ -135,141 +128,126 @@
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
   const img = (u) => (!u ? '' : /^https?:/.test(u) ? u : '/' + u.replace(/^\//, ''));
   const unit = (u, n) => (u === 'rupees' ? '₹' + fmt(n) : u === 'points' ? fmt(n) + ' pts' : fmt(n));
-  const KIND = { AVATAR_FRAME: 'frame', CARD_DECOR: 'profile card', CHAT_BUBBLE: 'chat bubble', ENTRY_EFFECT: 'entry effect' };
-  const days = (n) => (n ? ' · ' + n + 'd' : ' · forever');
-  // One prize's items as chips: "50,000 coins", "Gold ring frame · 30d" with its picture, "Special ID of your choice"...
+  const KIND = { AVATAR_FRAME: 'Frame', CARD_DECOR: 'Profile card', CHAT_BUBBLE: 'Chat bubble', ENTRY_EFFECT: 'Entrance' };
+  const lasts = (n) => (n ? n + ' days' : 'Forever');
+  const dateText = (t) => new Date(t).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
+  const pic = (u, cls = 'pic') => (u ? `<img class="${cls}" alt="" src="${esc(img(u))}" onerror="this.style.visibility='hidden'">` : `<span class="${cls} none" style="display:block"></span>`);
+
+  // Pictures for prizes that have no artwork of their own.
+  const ART = {
+    coins: '<svg viewBox="0 0 64 64" aria-hidden="true"><ellipse cx="32" cy="44" rx="22" ry="8" fill="#b9770e"/><rect x="10" y="30" width="44" height="14" fill="#e8a317"/><ellipse cx="32" cy="30" rx="22" ry="8" fill="#ffd24d"/><ellipse cx="32" cy="30" rx="14" ry="4.5" fill="#ffe594"/><ellipse cx="32" cy="22" rx="18" ry="6.5" fill="#f5b72a"/><rect x="14" y="16" width="36" height="6" fill="#f5b72a"/><ellipse cx="32" cy="16" rx="18" ry="6.5" fill="#ffe08a"/></svg>',
+    svip: '<svg viewBox="0 0 64 64" aria-hidden="true"><path d="M14 22l8-10h20l8 10-18 30z" fill="#c084fc"/><path d="M14 22h36L32 52z" fill="#8b5cf6"/><path d="M22 12l4 10h12l4-10z" fill="#e9d5ff"/><path d="M26 22l6 30 6-30z" fill="#a78bfa"/></svg>',
+    id: '<svg viewBox="0 0 64 64" aria-hidden="true"><rect x="6" y="14" width="52" height="36" rx="8" fill="#38bdf8"/><rect x="6" y="14" width="52" height="10" rx="5" fill="#0ea5e9"/><text x="32" y="44" text-anchor="middle" font-size="18" font-weight="900" fill="#fff" font-family="system-ui">ID</text></svg>',
+  };
+  const CROWN = (n, color) => `<svg class="crown" viewBox="0 0 48 40" aria-hidden="true"><path fill="${color}" d="M3 12l11 10 10-19 10 19 11-10-4 24H7z"/><circle cx="3" cy="11" r="3" fill="${color}"/><circle cx="24" cy="3" r="3" fill="${color}"/><circle cx="45" cy="11" r="3" fill="${color}"/><text x="24" y="33" text-anchor="middle" font-size="15" font-weight="900" fill="#3b2300" font-family="system-ui">${n}</text></svg>`;
+
+  // One prize: each item as a picture, its name and how long it lasts.
   function prizeHtml(items) {
     const L = data.labels || { badges: {}, items: {} };
-    const art = (x) => {
-      const src = x && (x.svg || '').match(/href="([^"]+)"/);
-      return src ? `<img alt="" src="${esc(img(src[1]))}">` : x && x.svga ? '<span class="fx">FX</span>' : '';
-    };
-    return '<span class="items">' + (items || []).map((r) => {
-      if (r.type === 'COINS') return `<span class="item plain">${fmt(r.amount)} coins</span>`;
-      if (r.type === 'SPECIAL_ID') return `<span class="item plain">Special ID of your choice${days(r.days)}</span>`;
-      if (r.type === 'SVIP') return `<span class="item plain">SVIP${r.tier}${days(r.days)}</span>`;
-      const x = r.type === 'BADGE' ? L.badges[r.id] : L.items[r.id];
-      const name = (x ? x.name + ' ' : '') + (r.type === 'BADGE' ? 'badge' : KIND[x && x.kind] || 'item');
-      const pic = art(x);
-      return `<span class="item${pic ? '' : ' plain'}">${pic}${esc(name)}${days(r.days)}</span>`;
-    }).join('') + '</span>';
+    return '<div class="gifts">' + (items || []).map((r) => {
+      let art, name, sub;
+      if (r.type === 'COINS') [art, name, sub] = [ART.coins, 'Coins', fmt(r.amount)];
+      else if (r.type === 'SVIP') [art, name, sub] = [ART.svip, 'SVIP' + r.tier, lasts(r.days)];
+      else if (r.type === 'SPECIAL_ID') [art, name, sub] = [ART.id, 'Special ID', lasts(r.days)];
+      else {
+        const x = r.type === 'BADGE' ? L.badges[r.id] : L.items[r.id];
+        const src = x && (x.svg || '').match(/href="([^"]+)"/);
+        art = src ? `<img alt="" src="${esc(img(src[1]))}">` : `<span class="fx">FX</span>`;
+        name = r.type === 'BADGE' ? 'Medal' : KIND[x && x.kind] || (x ? x.name : 'Item');
+        sub = lasts(r.days);
+      }
+      return `<div class="gift"><div class="art">${art}</div><b>${esc(name)}</b><i>${esc(sub)}</i></div>`;
+    }).join('') + '</div>';
   }
-  const ICON_GIFT = '<svg viewBox="0 0 24 24" fill="none" stroke="#ffc94d" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="8" width="18" height="4" rx="1"/><path d="M5 12v8h14v-8M12 8v12M12 8S10.5 3.5 8 4.5 9 8 12 8zm0 0s1.5-4.5 4-3.5S15 8 12 8z"/></svg>';
-  const ICON_RULES = '<svg viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3h9l4 4v14H6z"/><path d="M14 3v5h5M9 12h7M9 16h7"/></svg>';
-  const CROWN = '<svg class="crown" viewBox="0 0 34 26" aria-hidden="true"><path fill="#ffc94d" d="M2 8l8 7 7-13 7 13 8-7-3 16H5z"/><circle cx="2" cy="7" r="2.2" fill="#ffe29a"/><circle cx="17" cy="2.4" r="2.4" fill="#ffe29a"/><circle cx="32" cy="7" r="2.2" fill="#ffe29a"/></svg>';
 
-  // The countdown ticks every second.
+  const range = (r) => (r.from === r.to ? 'TOP ' + r.from : 'TOP ' + r.from + '-' + r.to);
+  const minText = (b, r) => unit(b.unit, r.min) + (b.unit === 'coins' ? ' coins' : '');
+
+  // Days : hrs : mins : secs, each digit in its own box.
+  function clock(t) {
+    const s = Math.max(0, Math.floor((t - Date.now()) / 1000));
+    const parts = [[Math.floor(s / 86400), 'days'], [Math.floor((s % 86400) / 3600), 'hrs'], [Math.floor((s % 3600) / 60), 'mins'], [s % 60, 'secs']];
+    return parts.map(([n, l]) => `<span class="unit"><span class="pair">${String(Math.min(n, 99)).padStart(2, '0').split('').map((c) => `<i>${c}</i>`).join('')}</span><small>${l}</small></span>`).join('<span class="colon">:</span>');
+  }
   function when(d) {
-    const left = (t) => {
-      const s = Math.max(0, Math.floor((t - Date.now()) / 1000));
-      const days = Math.floor(s / 86400), h = Math.floor((s % 86400) / 3600), m = Math.floor((s % 3600) / 60), sec = s % 60;
-      const p = (n) => String(n).padStart(2, '0');
-      return (days ? days + 'd ' : '') + p(h) + ':' + p(m) + ':' + p(sec);
-    };
-    if (d.phase === 'upcoming') return 'Starts in <b>' + left(new Date(d.startsAt).getTime()) + '</b>';
-    if (d.phase === 'live') return 'Ends in <b>' + left(new Date(d.endsAt).getTime()) + '</b>';
-    if (d.phase === 'draft') return 'Draft: only staff can see this';
-    return 'Ended ' + new Date(d.endsAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
+    if (d.phase === 'upcoming') return `<div class="ends">Event starts in</div><div class="clock" id="clock">${clock(new Date(d.startsAt).getTime())}</div>`;
+    if (d.phase === 'live') return `<div class="ends">Event ends in</div><div class="clock" id="clock">${clock(new Date(d.endsAt).getTime())}</div>`;
+    if (d.phase === 'draft') return '<p class="ended">Draft: only staff can see this</p>';
+    return `<p class="ended">Event ended ${dateText(d.endsAt)}</p>`;
   }
 
   let tab = 0, data = null;
   function render(d) {
     data = d;
-    document.documentElement.style.setProperty('--brand', d.page.color || '#08c9d9');
+    document.documentElement.style.setProperty('--brand', d.page.color || '#8b5cf6');
     document.title = d.title;
     const b = d.boards[tab];
-    const boardHtml = !b ? '' : (() => {
-      const label = (r) =>
-        r.pairId
-          ? { name: (r.a?.displayName ?? 'Someone') + ' & ' + (r.b?.displayName ?? 'Someone'), sub: 'CP pair', pic: img(r.a?.avatarUrl), pic2: img(r.b?.avatarUrl) }
-          : { name: r.title ?? r.displayName ?? 'Someone', sub: r.title ? 'Host: ' + (r.owner ?? '') : '', pic: img(r.avatarUrl ?? r.coverUrl) };
-      const second = (l) => (l.pic2 !== undefined ? `<img class="pic2" alt="" src="${esc(l.pic2)}" onerror="this.style.visibility='hidden'">` : '');
-      const spot = (rank) => {
-        const r = b.rows[rank - 1], step = `<div class="step"><span class="step-rank">${['', '1st', '2nd', '3rd'][rank]}</span></div>`;
-        if (!r) return `<div class="spot p${rank} empty"><div class="ring"><div class="none"></div><span class="medal">${rank}</span></div><div class="who" style="color:var(--muted)">Open</div><div class="score">&nbsp;</div>${step}</div>`;
-        const l = label(r);
-        return `<div class="spot p${rank}"><div class="ring">${rank === 1 ? CROWN : ''}<img alt="" src="${esc(l.pic)}" onerror="this.style.visibility='hidden'">${second(l)}<span class="medal">${rank}</span></div>
-          <div class="who">${esc(l.name)}</div><div class="score">${unit(b.unit, r.value)}</div>${step}</div>`;
-      };
-      const rest = b.rows.slice(3).map((r) => {
-        const l = label(r);
-        return `<li class="row"><span class="rank">${r.rank}</span><span class="picwrap"><img class="pic" alt="" src="${esc(l.pic)}" onerror="this.style.visibility='hidden'">${second(l)}</span>
-          <span style="min-width:0"><span class="name">${esc(l.name)}</span>${l.sub ? `<span class="sub">${esc(l.sub)}</span>` : ''}</span>
-          <span class="val">${unit(b.unit, r.value)}</span></li>`;
-      }).join('');
-      return `
-      <section class="card" aria-labelledby="lb">
-        <h2 id="lb">Leaderboard</h2>
-        ${d.boards.length > 1 ? `<div class="tabs" role="tablist">${d.boards.map((x, i) => `<button class="tab" role="tab" aria-selected="${i === tab}" data-tab="${i}">${esc(x.title)}</button>`).join('')}</div>` : `<p class="board-name">${esc(b.title)}</p>`}
+
+    // Rules: the event's own text, its dates, and the minimum each prize rank needs.
+    const mins = d.boards.filter((x) => x.rewards.some((r) => r.min));
+    const rules = [
+      d.page.description ? `<p class="text">${esc(d.page.description)}</p>` : '',
+      `<p class="text">Event time: ${dateText(d.startsAt)} – ${dateText(d.endsAt)}</p>`,
+      d.page.rules ? `<p class="text">${esc(d.page.rules)}</p>` : '',
+      mins.length ? `<p class="text note">Reward threshold:\n${mins.map((x) => (mins.length > 1 ? x.title + ': ' : '') + x.rewards.filter((r) => r.min).map((r) => `${range(r)} ≥ ${minText(x, r)}`).join('\n')).join('\n')}</p>` : '',
+    ].join('');
+
+    const label = (r) =>
+      r.pairId
+        ? { name: (r.a?.displayName ?? 'Someone') + ' & ' + (r.b?.displayName ?? 'Someone'), sub: 'CP pair', pic: r.a?.avatarUrl, pic2: r.b?.avatarUrl }
+        : { name: r.title ?? r.displayName ?? 'Someone', sub: r.title ? 'Host: ' + (r.owner ?? '') : r.publicId ? 'ID:' + r.publicId : '', pic: r.avatarUrl ?? r.coverUrl };
+    const spot = (rank) => {
+      const r = b.rows[rank - 1], color = ['', '#ffc21a', '#c9d2de', '#e58c4f'][rank];
+      if (!r) return `<div class="spot p${rank}"><div class="face">${pic(null)}${CROWN(rank, color)}</div><div class="who" style="color:var(--muted)">Open</div><div class="score">&nbsp;</div></div>`;
+      const l = label(r);
+      return `<div class="spot p${rank}"><div class="face">${pic(l.pic)}${l.pic2 !== undefined ? pic(l.pic2, 'pic2') : ''}${CROWN(rank, color)}</div>
+        <div class="who">${esc(l.name)}</div><div class="score">${unit(b.unit, r.value)}</div></div>`;
+    };
+    const rest = b ? b.rows.slice(3).map((r) => {
+      const l = label(r);
+      return `<li class="row"><span class="rank">${r.rank}</span><span class="picwrap">${pic(l.pic)}${l.pic2 !== undefined ? pic(l.pic2, 'pic2') : ''}</span>
+        <span style="min-width:0"><span class="name">${esc(l.name)}</span>${l.sub ? `<span class="sub">${esc(l.sub)}</span>` : ''}</span>
+        <span class="val">${unit(b.unit, r.value)}</span></li>`;
+    }).join('') : '';
+
+    const boardHtml = !b ? '' : `
+      ${d.boards.length > 1 ? `<div class="switch" role="tablist">${d.boards.map((x, i) => `<button role="tab" aria-selected="${i === tab}" data-tab="${i}">${esc(x.title)}</button>`).join('')}</div>` : ''}
+      ${b.rewards.length ? `<div class="prizes">${b.rewards.map((r) => `<div class="pcard"><span class="ribbon">${range(r)}</span>${prizeHtml(r.items)}</div>`).join('')}</div>` : ''}
+      <section class="stage">
+        ${when(d)}
         <div class="podium">${spot(2)}${spot(1)}${spot(3)}</div>
-        ${b.rows.length ? (rest ? `<ol>${rest}</ol>` : '') : '<p class="empty-note">No one yet. Be the first!</p>'}
-        ${b.mine ? `<div class="mine"><span>${b.mine.rank ? 'You are #' + b.mine.rank : 'Not in the top ' + b.rows.length + ' yet'}</span><span>${unit(b.unit, b.mine.value)}</span></div>${short(b)}` : ''}
+        ${b.rows.length ? (rest ? `<ol>${rest}</ol>` : '') : '<p class="nobody">No one yet. Be the first!</p>'}
       </section>`;
-    })();
-    const tasksHtml = !d.tasks.length ? '' : `
-      <section class="card" aria-labelledby="tk">
-        <h2 id="tk">Tasks</h2>
-        ${d.tasks.map((t) => {
-          const pct = Math.min(100, (t.value / t.target) * 100);
-          const state = t.done ? (d.rewardsPaid ? '✓ Reward sent' : '✓ Completed: reward after the event') : unit(t.unit, t.value) + ' / ' + unit(t.unit, t.target);
-          return `<div class="task${t.done ? ' done' : ''}">
-            <div class="task-top"><span>${esc(t.title)}${t.daily ? ' <span class="daily">daily</span>' : ''}</span></div>
-            <div class="bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(pct)}"><i style="width:${pct}%"></i></div>
-            <div class="task-sub">${esc(state)}</div>
-          </div>`;
-        }).join('')}
-      </section>`;
+
+    const tasksHtml = !d.tasks.length ? '' : `<section><div class="head"><span>Tasks</span></div>${d.tasks.map((t) => {
+      const pct = Math.min(100, (t.value / t.target) * 100);
+      const state = t.done ? (d.rewardsPaid ? '✓ Reward sent' : '✓ Completed: reward after the event') : unit(t.unit, t.value) + ' / ' + unit(t.unit, t.target);
+      return `<div class="task${t.done ? ' done' : ''}"><div class="task-top"><span>${esc(t.title)}${t.daily ? ' <span class="daily">daily</span>' : ''}</span></div>
+        <div class="bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(pct)}"><i style="width:${pct}%"></i></div>
+        ${t.reward && t.reward.items && t.reward.items.length ? prizeHtml(t.reward.items) : ''}
+        <div class="task-sub">${esc(state)}</div></div>`;
+    }).join('')}</section>`;
+
+    // My rank bar, and how far from the prize when in a prize rank but under its minimum.
+    const m = b && b.mine;
+    const need = m && m.rank && b.rewards.find((x) => x.from <= m.rank && m.rank <= x.to && x.min && m.value < x.min);
+    const meHtml = !m ? '' : `<div class="me" role="status"><span class="rank">${m.rank ?? '999+'}</span>${pic(m.avatarUrl)}
+      <span style="min-width:0"><span class="name">${esc(m.displayName ?? 'You')}</span>${need ? `<span class="hint">Reach ${minText(b, need)} to win this prize</span>` : ''}</span>
+      <span class="val">${unit(b.unit, m.value)}</span></div>`;
+
     app.innerHTML = `
-      <header class="hero">${d.page.headerUrl ? `<img alt="" src="${esc(img(d.page.headerUrl))}"><div class="shade"></div>` : ''}
-        <i class="spark" style="left:12%;top:22%"></i><i class="spark s2" style="right:14%;top:30%"></i><i class="spark s3" style="left:24%;bottom:38%"></i><i class="spark s3" style="right:22%;top:12%"></i>
-        <div class="icons">
-          ${hasRewards(d) ? `<button class="ibtn" data-open="rewards"><span>${ICON_GIFT}</span>Rewards</button>` : ''}
-          ${d.page.description || d.page.rules || d.boards.some((b) => b.rewards.some((r) => r.min)) ? `<button class="ibtn" data-open="rules"><span>${ICON_RULES}</span>Rules</button>` : ''}
-        </div>
-        <h1>${esc(d.title)}</h1><div class="clock" id="clock">${when(d)}</div></header>
-      <main>${boardHtml}${tasksHtml}</main>`;
+      <header class="banner">${d.page.headerUrl ? `<img alt="${esc(d.title)}" src="${esc(img(d.page.headerUrl))}">` : `<h1>${esc(d.title)}</h1>`}</header>
+      <main>
+        <section><div class="head"><span>Event Rule</span></div>${rules}</section>
+        ${boardHtml}${tasksHtml}
+      </main>${meHtml}`;
+    document.body.style.paddingBottom = m ? '' : '24px';
     app.querySelectorAll('[data-tab]').forEach((el) => el.addEventListener('click', () => { tab = Number(el.dataset.tab); render(d); }));
-    app.querySelectorAll('[data-open]').forEach((el) => el.addEventListener('click', () => openSheet(el.dataset.open)));
   }
-
-  // In a prize rank but under that prize's minimum: say how far to go (the amount itself is on the Rules page).
-  function short(b) {
-    const r = b.mine.rank && b.rewards.find((x) => x.from <= b.mine.rank && b.mine.rank <= x.to);
-    return r && r.min && b.mine.value < r.min ? `<p class="short">Reach ${unit(b.unit, r.min)} to win this rank's prize</p>` : '';
-  }
-  const minText = (b, r) => (r.min ? unit(b.unit, r.min) + '+' : '');
-
-  // Rewards and Rules: full pages over the event (their own element, so the 30-second refresh doesn't reset them).
-  const hasItems = (r) => !!(r && r.items && r.items.length);
-  const hasRewards = (d) => d.boards.some((b) => b.rewards.length) || d.tasks.some((t) => hasItems(t.reward));
-  const sheet = document.getElementById('sheet');
-  const rankText = (r) => (r.from === r.to ? '#' + r.from : '#' + r.from + ' to #' + r.to);
-  function openSheet(kind) {
-    const d = data;
-    const body = kind === 'rewards'
-      ? d.boards.filter((b) => b.rewards.length).map((b) => `
-          <section class="card"><h2>${esc(b.title)}</h2>
-            ${b.rewards.map((r) => `<div class="prize-row"><span class="who medal-${r.from}">${rankText(r)}${r.min ? `<span class="need">needs ${minText(b, r)}</span>` : ''}</span>${prizeHtml(r.items)}</div>`).join('')}
-          </section>`).join('') +
-        (d.tasks.some((t) => hasItems(t.reward)) ? `
-          <section class="card"><h2>Tasks</h2>
-            ${d.tasks.filter((t) => hasItems(t.reward)).map((t) => `<div class="prize-row"><span class="who">${esc(t.title)}${t.daily ? ' <span class="daily">daily</span>' : ''}</span>${prizeHtml(t.reward.items)}</div>`).join('')}
-          </section>` : '') +
-        '<p class="empty-note">Rewards are sent after the event ends. Frames, bubbles and entry effects appear in My items; a Special ID prize lets you pick your own ID there.</p>'
-      : (d.page.description ? `<section class="card"><h2>About</h2><p class="desc">${esc(d.page.description)}</p></section>` : '') +
-        (d.page.rules ? `<section class="card"><h2>Rules</h2><p class="desc">${esc(d.page.rules)}</p></section>` : '') +
-        (d.boards.some((b) => b.rewards.some((r) => r.min)) ? `<section class="card"><h2>Minimum to win</h2>
-          <p class="desc" style="margin-bottom:10px">A rank wins its prize only if it reaches the minimum below. Below it, that prize isn't given.</p>
-          ${d.boards.filter((b) => b.rewards.some((r) => r.min)).map((b) => `<p class="board-name" style="margin:10px 0 6px">${esc(b.title)}</p>` +
-            b.rewards.filter((r) => r.min).map((r) => `<div class="prize-row"><span class="who medal-${r.from}">${rankText(r)}</span><span class="val">${minText(b, r)}</span></div>`).join('')).join('')}
-        </section>` : '');
-    sheet.innerHTML = `<div class="sheet-top"><button class="back" aria-label="Back">‹</button><h2>${kind === 'rewards' ? 'Rewards' : 'Rules'}</h2></div><main>${body}</main>`;
-    sheet.hidden = false;
-    sheet.scrollTop = 0;
-    sheet.querySelector('.back').addEventListener('click', closeSheet);
-  }
-  function closeSheet() { sheet.hidden = true; sheet.innerHTML = ''; }
-  setInterval(() => { const c = document.getElementById('clock'); if (c && data) c.innerHTML = when(data); }, 1000);
+  setInterval(() => {
+    const c = document.getElementById('clock');
+    if (c && data) c.innerHTML = clock(new Date(data.phase === 'upcoming' ? data.startsAt : data.endsAt).getTime());
+  }, 1000);
 
   // In the app: ask for a login token, then load (and refresh every 30 s while open).
   let token = null;

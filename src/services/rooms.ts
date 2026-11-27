@@ -484,7 +484,7 @@ export const findRoomByNumber = (n: number) =>
 // busiest-with-friends first, live streams before rooms on a tie.
 export async function friendsActivity(userId: string) {
   const rows = await db
-    .select({ ...roomCard, friend: { userId: follows.followedId, displayName: sql<string | null>`fu.display_name`, avatarUrl: sql<string | null>`fu.avatar_url` } })
+    .select({ ...roomCard, friend: { userId: follows.followedId, displayName: sql<string | null>`fu.display_name`, avatarUrl: sql<string | null>`fu.avatar_url`, mutual: sql<boolean>`exists (select 1 from follows back where back.follower_id = ${follows.followedId} and back.followed_id = ${userId})` } })
     .from(follows)
     .innerJoin(roomParticipants, and(eq(roomParticipants.userId, follows.followedId), isNull(roomParticipants.leftAt)))
     .innerJoin(rooms, eq(rooms.id, roomParticipants.roomId))
