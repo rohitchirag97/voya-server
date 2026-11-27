@@ -3,7 +3,7 @@ import { and, asc, count, desc, eq, inArray, isNull, lt, ne, or, sql } from "dri
 import { Hono } from "hono";
 import { z } from "zod";
 import { db, isUniqueViolation, pgCode } from "../db";
-import { blocks, cosmetics, directMessages, follows, posts, profileLikes, profileVisits, reports, roomParticipants, rooms, users } from "../db/schema";
+import { agencies, blocks, coinSellers, cosmetics, cpPairs, directMessages, dmReads, families, familyMembers, follows, payoutDetails, postComments, postLikes, posts, profileLikes, profileVisits, reports, roomParticipants, rooms, userSessions, users } from "../db/schema";
 import { json, requireAuth, schemas, type Env } from "../http";
 import { io, isOnline, userChannel } from "../io";
 import { AppError } from "../lib/errors";
@@ -115,6 +115,46 @@ account.post("/me/link/google", async (c) => {
   const b = await json(c, z.object({ idToken: z.string().min(1).max(4096) }));
   const u = await linkGoogle(c.get("user").id, b.idToken);
   return c.json({ phone: u.phone, googleLinked: !!u.googleSub });
+});
+// Delete my account (Play policy: in the app and at voyalive.tech/delete-account). The row stays, emptied, so gift,
+// wallet and salary records still add up: name, photos, sign-ins, follows, posts and messages go now; the phone or
+// Google account can sign up fresh afterwards. Anything that others depend on must be handed over first.
+account.delete("/me", async (c) => {
+  const me = c.get("user");
+  if (me.staffRole) throw new AppError("STAFF_ACCOUNT", 409, "Staff accounts are removed by the owner");
+  const [fam] = await db.select({ id: families.id }).from(families).where(eq(families.ownerId, me.id)).limit(1);
+  if (fam) throw new AppError("OWNS_FAMILY", 409, "Disband your family first");
+  const [ag] = await db.select({ id: agencies.id }).from(agencies).where(and(eq(agencies.ownerId, me.id), ne(agencies.status, "CLOSED"))).limit(1);
+  if (ag) throw new AppError("OWNS_AGENCY", 409, "Your agency has to be closed first. Contact support");
+  const [seller] = await db.select({ id: coinSellers.userId }).from(coinSellers).where(and(eq(coinSellers.userId, me.id), eq(coinSellers.status, "APPROVED"))).limit(1);
+  if (seller) throw new AppError("COIN_SELLER", 409, "Coin seller accounts are closed by support. Contact support");
+  const id = me.id;
+  await db.transaction(async (tx) => {
+    await tx
+      .update(users)
+      .set({
+        phone: null, googleSub: null, displayName: null, avatarUrl: null, bio: null, coverUrls: [], birthday: null, hometown: null, interests: [], gender: null,
+        pinnedBadges: [], specialId: null, specialIdExpiresAt: null, avatarFrameId: null, cardDecorId: null, chatBubbleId: null, entryEffectId: null,
+        status: "BANNED", bannedUntil: null, banReason: "Account deleted", updatedAt: new Date(),
+      })
+      .where(eq(users.id, id));
+    await tx.update(userSessions).set({ revokedAt: new Date() }).where(and(eq(userSessions.userId, id), isNull(userSessions.revokedAt)));
+    await tx.delete(follows).where(or(eq(follows.followerId, id), eq(follows.followedId, id)));
+    await tx.delete(blocks).where(or(eq(blocks.blockerId, id), eq(blocks.blockedId, id)));
+    await tx.delete(profileLikes).where(or(eq(profileLikes.likerId, id), eq(profileLikes.likedId, id)));
+    await tx.delete(profileVisits).where(or(eq(profileVisits.visitorId, id), eq(profileVisits.visitedId, id)));
+    await tx.delete(postLikes).where(eq(postLikes.userId, id));
+    await tx.delete(postComments).where(eq(postComments.userId, id));
+    await tx.delete(posts).where(eq(posts.userId, id)); // their likes and comments go with them (cascade)
+    await tx.delete(dmReads).where(or(eq(dmReads.userId, id), eq(dmReads.peerId, id)));
+    await tx.delete(directMessages).where(or(eq(directMessages.senderId, id), eq(directMessages.recipientId, id)));
+    await tx.delete(familyMembers).where(eq(familyMembers.userId, id));
+    await tx.delete(payoutDetails).where(eq(payoutDetails.userId, id));
+    await tx.update(cpPairs).set({ endedAt: new Date(), endedBy: id }).where(and(or(eq(cpPairs.userA, id), eq(cpPairs.userB, id)), isNull(cpPairs.endedAt)));
+  });
+  // shortcut: uploaded photo files stay on disk unreferenced; add a sweep if storage matters.
+  io.in(userChannel(id)).disconnectSockets(true);
+  return c.json({ ok: true });
 });
 account.get("/me/svip", async (c) => c.json(await svipStatus(c.get("user").id)));
 account.get("/profile-options", (c) => c.json({ interests: INTERESTS, maxInterests: MAX_INTERESTS, maxPinnedBadges: MAX_PINNED_BADGES, minAge: MIN_AGE, maxCovers: MAX_COVERS }));

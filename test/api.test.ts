@@ -3587,7 +3587,7 @@ describe("shareable room links", () => {
     expect(res.status).toBe(200);
     const html = await res.text();
     expect(html).toContain('<meta property="og:title" content="Evening Chai">');
-    expect(html).toContain(`intent://room/${roomId}#Intent;scheme=voyalive;package=com.partylive`);
+    expect(html).toContain(`intent://room/${roomId}#Intent;scheme=voyalive;package=com.voyalive`);
     expect(html).toContain(encodeURIComponent(`${base}/download`)); // no Play Store link set: our install page
 
     expect((await fetch(`${base}/r/00000000-0000-4000-8000-000000000000`)).status).toBe(404);
@@ -4220,4 +4220,15 @@ test("phone numbers without a country code default to +91", async () => {
   expect(withCountryCode("12345")).toBe("12345"); // still refused by the E.164 check
   const n = String(Date.now() % 1e9).padStart(9, "0");
   expect((await api("POST", "/auth/otp/request", undefined, { phone: `9${n}` })).status).toBe(200); // panel login, no +91 typed
+});
+
+test("deleting my account signs me out, clears my profile and follows, and frees my phone", async () => {
+  const a = await signup("deleter");
+  const b = await signup("friend");
+  expect((await api("POST", `/users/${a.id}/follow`, b.token)).status).toBe(200);
+  expect((await api("DELETE", "/me", a.token)).status).toBe(200);
+  expect((await api("GET", "/me", a.token)).status).toBe(401);
+  const [u] = (await db.execute(sql`select phone, display_name, status, ban_reason from users where id = ${a.id}`)).rows as any[];
+  expect(u).toMatchObject({ phone: null, display_name: null, status: "BANNED", ban_reason: "Account deleted" });
+  expect((await db.execute(sql`select 1 from follows where followed_id = ${a.id}`)).rows.length).toBe(0);
 });

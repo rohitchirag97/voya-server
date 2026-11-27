@@ -13,7 +13,7 @@ import { schemas } from "../http";
 export const links = new Hono();
 
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
-const PACKAGE = "com.partylive";
+const PACKAGE = "com.voyalive";
 const APK_FILE = "voyalive.apk"; // kept in the uploads volume (survives redeploys); replaced when a new build ships
 
 // Where people without the app go: the Play Store page once APP_STORE_URL is set, else our download page.

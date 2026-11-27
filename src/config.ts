@@ -22,7 +22,7 @@ export const config = {
   apitxtAuthKey: process.env.APITXT_AUTH_KEY ?? "",
   // Google Play in-app purchases: the service account JSON key (Play Console > API access), base64. Unset = off.
   googlePlayServiceAccount: process.env.GOOGLE_PLAY_SERVICE_ACCOUNT_B64 ?? "",
-  googlePlayPackage: process.env.GOOGLE_PLAY_PACKAGE ?? "com.partylive",
+  googlePlayPackage: process.env.GOOGLE_PLAY_PACKAGE ?? "com.voyalive",
   uploadsDir:process.env.UPLOADS_DIR ?? "uploads",
   // Where shared room links send people without the app: the Play Store page once published; empty = our /download page.
   appStoreUrl: process.env.APP_STORE_URL ?? "",
