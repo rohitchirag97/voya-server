@@ -34,6 +34,7 @@
   .strip { will-change: transform; }
   .cell { height: var(--cell); display: grid; place-items: center; }
   .sym { width: 76%; height: 76%; overflow: visible; filter: drop-shadow(0 5px 6px rgba(0,0,0,.45)); }
+  .sym.pic { width: 84%; height: 84%; object-fit: contain; -webkit-user-drag: none; user-select: none; }
   .line { position: absolute; left: 4px; right: 4px; top: 50%; height: calc(var(--cell) + 4px); transform: translateY(-50%); border-radius: 12px; border: 3px solid rgba(255,211,107,.85); pointer-events: none; transition: box-shadow .2s; }
   .window.win .line { animation: winglow .5s ease-in-out 6 alternate; }
   @keyframes winglow { to { box-shadow: 0 0 0 4px rgba(255,211,107,.5), 0 0 26px rgba(255,211,107,.9); } }
@@ -189,7 +190,13 @@
 const $ = (id) => document.getElementById(id);
 const num = (n) => Number(n).toLocaleString('en-IN');
 const SYMS = ['cherry', 'lemon', 'orange', 'grape', 'bell', 'star', 'seven'];
-const icon = (s) => `<svg class="sym" viewBox="0 0 100 100" role="img" aria-label="${s}"><use href="#s-${s}"/></svg>`;
+// Painted symbols (symbols/*.webp); any symbol without a picture yet falls back to its SVG drawing.
+const PICS = new Set(['cherry', 'lemon', 'orange', 'grape', 'star', 'seven']);
+PICS.forEach((n) => { new Image().src = `symbols/${n}.webp`; });
+const icon = (s) =>
+  PICS.has(s)
+    ? `<img class="sym pic" src="symbols/${s}.webp" alt="${s}" draggable="false">`
+    : `<svg class="sym" viewBox="0 0 100 100" role="img" aria-label="${s}"><use href="#s-${s}"/></svg>`;
 const any = () => SYMS[Math.floor(Math.random() * SYMS.length)];
 function toast(msg) { const t = $('toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove('show'), 2200); }
 
