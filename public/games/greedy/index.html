@@ -190,6 +190,10 @@
   .dish-row .when { color: var(--faint); font-size: 12px; flex: none; }
 
   /* Sheet: Today + History */
+  .periods { display: flex; gap: 4px; padding: 4px; border-radius: 999px; background: var(--glass); border: 1px solid var(--hair); }
+  .periods button { flex: 1; border: 0; border-radius: 999px; padding: 8px 10px; font: inherit; font-size: 13.5px; font-weight: 600; color: var(--muted); background: transparent; cursor: pointer; }
+  .periods button[aria-selected="true"] { background: var(--gold); color: #2a1d05; }
+  .periods button:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
   .panel { position: fixed; inset: 0; z-index: 4; display: flex; flex-direction: column; gap: 14px; background: var(--panel-bg); padding: 14px 16px; transform: translateY(100%); transition: transform .28s cubic-bezier(.2,.8,.2,1); }
   .panel.show { transform: none; }
   .panel > * { width: 100%; max-width: 500px; margin-inline: auto; }
@@ -580,7 +584,7 @@
     <span class="spacer"></span>
     <button class="ghost" id="openHelp" aria-label="How to play"><svg class="i"><use href="#i-help"/></svg></button>
     <button class="ghost" id="soundBtn" aria-label="Sound" aria-pressed="true"><svg class="i"><use href="#i-sound" id="soundIcon"/></svg></button>
-    <button class="ghost" id="openTrophies" aria-label="Today's leaderboard"><svg class="i"><use href="#i-trophy"/></svg></button>
+    <button class="ghost" id="openTrophies" aria-label="Winners: today and this month"><svg class="i"><use href="#i-trophy"/></svg></button>
     <button class="ghost" id="minimizeGame" aria-label="Minimize game" hidden><svg class="i"><use href="#i-min"/></svg></button>
     <button class="ghost" id="closeGame" aria-label="Close game" hidden><svg class="i"><use href="#i-close"/></svg></button>
   </header>
@@ -632,6 +636,10 @@
       <button class="ghost" id="closePanel" aria-label="Close"><svg class="i"><use href="#i-close"/></svg></button>
     </div>
     <div class="view" id="todayView">
+      <div class="periods" role="tablist" aria-label="Winners for">
+        <button role="tab" id="periodDay" aria-selected="true">Today</button>
+        <button role="tab" id="periodMonth" aria-selected="false">This month</button>
+      </div>
       <div class="summary" id="todaySummary">Loading…</div>
       <ol class="list" id="todayList"></ol>
       <div id="todayMe"></div>
@@ -895,13 +903,20 @@ function untilText(ms) {
   const m = Math.max(0, Math.round(ms / 60000));
   return m >= 60 ? `${Math.floor(m / 60)}h ${m % 60}m` : `${m}m`;
 }
+// Winners sheet: today's board or this month's (both reset on India time).
+let period = 'day';
 async function loadToday() {
-  const r = await socket.timeout(8000).emitWithAck('greedy:today', { game: GAME }).catch(() => null);
-  if (!r?.ok) return void ($('todaySummary').textContent = 'Could not load today\'s board');
+  const asked = period;
+  const r = await socket.timeout(8000).emitWithAck('greedy:today', { game: GAME, period: asked }).catch(() => null);
+  if (asked !== period) return; // switched tabs while it loaded
+  if (!r?.ok) return void ($('todaySummary').textContent = 'Could not load the winners');
   const d = r.data;
-  $('todaySummary').textContent = `${d.players} player${d.players === 1 ? '' : 's'} · resets at midnight (${untilText(new Date(d.resetsAt) - (Date.now() + offset))})`;
+  const resets = new Date(d.resetsAt);
+  $('todaySummary').textContent = `${d.players} player${d.players === 1 ? '' : 's'} · ` + (period === 'month'
+    ? `resets on ${resets.toLocaleDateString([], { day: 'numeric', month: 'short' })}`
+    : `resets at midnight (${untilText(resets - (Date.now() + offset))})`);
   const list = $('todayList'); list.innerHTML = '';
-  if (!d.rows.length) list.append(empty('Nobody has played today yet'));
+  if (!d.rows.length) list.append(empty(period === 'month' ? 'Nobody has played this month yet' : 'Nobody has played today yet'));
   d.rows.forEach((u) => list.append(userRow(u.rank, u, u.won)));
   // Your own rank stays visible even when you're outside the top list.
   const mine = $('todayMe'); mine.innerHTML = '';
@@ -940,7 +955,7 @@ $('historyMore').onclick = () => loadHistory(false);
 let tab = 'today';
 function selectTab(t) {
   tab = t;
-  $('panelTitle').textContent = t === 'today' ? 'Today\'s winners' : 'History';
+  $('panelTitle').textContent = t === 'today' ? 'Winners' : 'History';
   $('panel').setAttribute('aria-label', $('panelTitle').textContent);
   $('todayView').hidden = t !== 'today';
   $('historyView').hidden = t !== 'history';
@@ -950,6 +965,15 @@ const panelOpen = () => $('panel').classList.contains('show');
 function openPanel(t) { selectTab(t); $('panel').inert = false; $('panel').classList.add('show'); $('closePanel').focus(); }
 function closePanel() { $('panel').classList.remove('show'); $('panel').inert = true; }
 $('openTrophies').onclick = () => openPanel('today');
+function selectPeriod(p) {
+  period = p;
+  $('periodDay').setAttribute('aria-selected', String(p === 'day'));
+  $('periodMonth').setAttribute('aria-selected', String(p === 'month'));
+  $('todaySummary').textContent = 'Loading…'; $('todayList').innerHTML = ''; $('todayMe').innerHTML = '';
+  loadToday();
+}
+$('periodDay').onclick = () => selectPeriod('day');
+$('periodMonth').onclick = () => selectPeriod('month');
 // Inside the app, ✕ asks the host to close the game; a plain browser has nothing to close, so the button stays hidden.
 if (window.ReactNativeWebView) {
   $('closeGame').hidden = false;
@@ -1102,7 +1126,7 @@ function renderHelp() {
       <li>A bet can't be taken back once placed.</li>
       <li>Up to 10,00,000 coins per ${NOUN} each round.</li>
       <li>A new round starts about every 40 seconds.</li>
-      <li><svg class="i"><use href="#i-history"/></svg> shows every past result. <svg class="i"><use href="#i-trophy"/></svg> shows today's biggest winners; it resets at midnight.</li>
+      <li><svg class="i"><use href="#i-history"/></svg> shows every past result. <svg class="i"><use href="#i-trophy"/></svg> shows the biggest winners today (resets at midnight) and this month (resets on the 1st).</li>
       <li>Results are random and every ${NOUN} pays back the same on average (about 98% of what is bet), so no strategy beats the game. Play for fun.</li>
     </ul>`;
 }

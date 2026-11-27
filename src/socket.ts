@@ -121,7 +121,7 @@ io.on("connection", (socket: Socket) => {
     return greedy.getState(user.id, game);
   });
   handle("greedy:bet", async (user, p) => (await assertCanPlay(user), greedy.placeBet(user, greedy.betSchema.parse(p))));
-  handle("greedy:today", (user, p) => greedy.todayLeaderboard(user.id, greedy.gameSchema.parse(p.game)));
+  handle("greedy:today", (user, p) => greedy.todayLeaderboard(user.id, greedy.gameSchema.parse(p.game), greedy.periodSchema.parse(p.period)));
   handle("greedy:history", async (_user, p) => {
     const q = greedy.historySchema.parse(p);
     return greedy.history(q.before, 50, q.game);

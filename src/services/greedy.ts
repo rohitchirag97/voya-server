@@ -115,10 +115,15 @@ export async function getState(userId: string, game: Game = "jungle") {
 // The day runs midnight to midnight in India; nothing is deleted, "today" is just the rounds started since 12 AM.
 const DAY_TZ = "Asia/Kolkata";
 const dayStart = sql`(date_trunc('day', now() at time zone ${DAY_TZ}) at time zone ${DAY_TZ})`;
+const monthStart = sql`(date_trunc('month', now() at time zone ${DAY_TZ}) at time zone ${DAY_TZ})`;
 const LEADERBOARD_SIZE = 100;
+export const periodSchema = z.enum(["day", "month"]).default("day");
 
-// Everyone who bet today in this game, ranked by what they won today. A round counts on the day it started.
-export async function todayLeaderboard(userId: string, game: Game = "jungle") {
+// Everyone who bet in this game this day (or month, India time), ranked by what they won in it. A round counts when it
+// started.
+export async function todayLeaderboard(userId: string, game: Game = "jungle", period: "day" | "month" = "day") {
+  const from = period === "month" ? monthStart : dayStart;
+  const next = period === "month" ? sql`interval '1 month'` : sql`interval '1 day'`;
   // Built from constants only, so safe to inline: each animal's multiplier, and "this bet won" for every outcome.
   const mults = sql.raw(`(array[${ITEMS.map((i) => i.mult).join(",")}])`);
   const betWon = sql.raw(OUTCOMES.map((o) => `(r.result_item = ${o.id} and b.item in (${o.wins.join(",")}))`).join(" or "));
@@ -128,7 +133,7 @@ export async function todayLeaderboard(userId: string, game: Game = "jungle") {
         sum(b.amount)::float8 as bet,
         coalesce(sum(b.amount::bigint * ${mults}[b.item + 1]) filter (where ${betWon}), 0)::float8 as won
       from ${greedyBets} b join ${greedyRounds} r on r.id = b.round_id
-      where r.game = ${game} and r.created_at >= ${dayStart}
+      where r.game = ${game} and r.created_at >= ${from}
       group by b.user_id
     ), ranked as (select *, rank() over (order by won desc)::int as rank from totals)
     select ranked.user_id as "userId", u.display_name as "displayName", u.avatar_url as "avatarUrl", ranked.won, ranked.bet, ranked.rank
@@ -137,8 +142,8 @@ export async function todayLeaderboard(userId: string, game: Game = "jungle") {
     order by ranked.rank, ranked.user_id`);
   const [{ resetsAt, players }] = (
     await db.execute<{ resetsAt: Date; players: number }>(sql`
-      select (${dayStart} + interval '1 day') as "resetsAt",
-        (select count(distinct b.user_id)::int from ${greedyBets} b join ${greedyRounds} r on r.id = b.round_id where r.game = ${game} and r.created_at >= ${dayStart}) as players`)
+      select (${from} + ${next}) as "resetsAt",
+        (select count(distinct b.user_id)::int from ${greedyBets} b join ${greedyRounds} r on r.id = b.round_id where r.game = ${game} and r.created_at >= ${from}) as players`)
   ).rows as [{ resetsAt: Date; players: number }];
   const top = rows.filter((r) => r.rank <= LEADERBOARD_SIZE).slice(0, LEADERBOARD_SIZE);
   return { players, resetsAt, rows: top, me: rows.find((r) => r.userId === userId) ?? null };

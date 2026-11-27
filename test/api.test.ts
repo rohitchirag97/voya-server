@@ -1916,6 +1916,16 @@ describe("greedy game", () => {
 
     const board = (await emit(sv, "greedy:today", {})).data;
     expect(board.me).toMatchObject({ won: 1100, bet: 150 }); // today's board counts specials too
+
+    // The month board counts this month's earlier days too; today's does not. (Skipped on the 1st, India time: no earlier day.)
+    const istDay = Number(new Intl.DateTimeFormat("en-IN", { timeZone: "Asia/Kolkata", day: "numeric" }).format(new Date()));
+    if (istDay > 1) {
+      await db.execute(sql`update greedy_rounds set created_at = created_at - interval '1 day' where id = ${pizza.id}`);
+      expect((await emit(sv, "greedy:today", { period: "day" })).data.me).toMatchObject({ won: 550, bet: 120 });
+      const month = (await emit(sv, "greedy:today", { period: "month" })).data;
+      expect(month.me).toMatchObject({ won: 1100, bet: 150 });
+      expect(new Intl.DateTimeFormat("en-IN", { timeZone: "Asia/Kolkata", day: "numeric", hour: "numeric", hourCycle: "h23" }).format(new Date(month.resetsAt))).toBe("1, 00"); // midnight on the 1st
+    }
     const [{ sum }] = (await db.execute(sql`select sum(amount)::int as sum from wallet_ledger where user_id = ${v.id}`)).rows as any;
     expect(sum).toBe(1950);
   });
