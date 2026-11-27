@@ -235,6 +235,7 @@
       <span style="min-width:0"><span class="name">${esc(m.displayName ?? 'You')}</span>${need ? `<span class="hint">Reach ${minText(b, need)} to win this prize</span>` : ''}</span>
       <span class="val">${unit(b.unit, m.value)}</span></div>`;
 
+    const y = window.scrollY; // the 30-second refresh redraws the page: keep the reader where they were
     app.innerHTML = `
       <header class="banner">${d.page.headerUrl ? `<img alt="${esc(d.title)}" src="${esc(img(d.page.headerUrl))}">` : `<h1>${esc(d.title)}</h1>`}</header>
       <main>
@@ -242,6 +243,7 @@
         ${boardHtml}${tasksHtml}
       </main>${meHtml}`;
     document.body.style.paddingBottom = m ? '' : '24px';
+    window.scrollTo(0, y);
     app.querySelectorAll('[data-tab]').forEach((el) => el.addEventListener('click', () => { tab = Number(el.dataset.tab); render(d); }));
   }
   setInterval(() => {
