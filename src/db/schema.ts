@@ -477,7 +477,7 @@ export const reports = pgTable("reports", {
 
 export type User = typeof users.$inferSelect;
 
-// Coin purchases. provider "DEV" = test purchase (no money); real providers come with payments.
+// Coin purchases. provider: "DEV" test (no money), "SELLER", "GOOGLE", "GOOGLE_TEST" (Play license tester, no money).
 export const recharges = pgTable(
   "recharges",
   {
@@ -491,7 +491,12 @@ export const recharges = pgTable(
     idempotencyKey: text("idempotency_key").notNull(),
     createdAt: createdAt(),
   },
-  (t) => [uniqueIndex("recharges_idempotency").on(t.userId, t.idempotencyKey), check("recharge_coins_positive", sql`${t.coins} > 0`)],
+  (t) => [
+    uniqueIndex("recharges_idempotency").on(t.userId, t.idempotencyKey),
+    // A Google Play token credits once, whichever account sends it.
+    uniqueIndex("recharges_google_token").on(t.idempotencyKey).where(sql`${t.provider} in ('GOOGLE', 'GOOGLE_TEST')`),
+    check("recharge_coins_positive", sql`${t.coins} > 0`),
+  ],
 );
 
 // Total recharge XP (1 per coin recharged) needed to reach each level. Edit rows to retune; the server reloads every minute.

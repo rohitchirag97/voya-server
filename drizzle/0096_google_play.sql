@@ -1,0 +1,1 @@
+CREATE UNIQUE INDEX "recharges_google_token" ON "recharges" USING btree ("idempotency_key") WHERE "recharges"."provider" in ('GOOGLE', 'GOOGLE_TEST');

@@ -18,6 +18,9 @@ export const config = {
   allowTestRecharge: process.env.ALLOW_TEST_RECHARGE === "1",
   // OAuth "Web application" client ID; Google sign-in is off when unset.
   googleClientId: process.env.GOOGLE_CLIENT_ID ?? "",
+  // Google Play in-app purchases: the service account JSON key (Play Console > API access), base64. Unset = off.
+  googlePlayServiceAccount: process.env.GOOGLE_PLAY_SERVICE_ACCOUNT_B64 ?? "",
+  googlePlayPackage: process.env.GOOGLE_PLAY_PACKAGE ?? "com.partylive",
   uploadsDir:process.env.UPLOADS_DIR ?? "uploads",
   // Where shared room links send people without the app: the Play Store page once published; empty = our /download page.
   appStoreUrl: process.env.APP_STORE_URL ?? "",

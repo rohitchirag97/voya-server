@@ -299,6 +299,10 @@ roomRoutes.post("/wallet/recharge", async (c) => {
   const { packageId } = await json(c, z.object({ packageId: z.string().min(1).max(64) }));
   return c.json(await recharge.recharge(c.get("user"), packageId, c.req.header("Idempotency-Key")));
 });
+roomRoutes.post("/wallet/recharge/google", async (c) => {
+  const b = await json(c, z.object({ productId: z.string().min(1).max(64), purchaseToken: z.string().min(1).max(4096) }));
+  return c.json(await recharge.rechargeGoogle(c.get("user"), b.productId, b.purchaseToken));
+});
 roomRoutes.get("/wallet/transactions", async (c) => {
   const q = query(c, schemas.numericPage);
   return c.json(await gifts.ledger(c.get("user").id, q.cursor, q.limit));

@@ -6,6 +6,7 @@ import { AppError, toSafeError } from "../lib/errors";
 import { levelInfo, levelOf } from "../lib/levels";
 import { rateLimit } from "../lib/rateLimit";
 import { notifyCoins } from "./dmPush";
+import * as googlePlay from "./googlePlay";
 import { announceToAllRooms, monthCoinsOf, tierFor } from "./svip";
 
 // One flat price for every amount, no bonus coins: ₹1 = 100 coins. (Coin sellers resell at this price.)
@@ -27,25 +28,47 @@ async function replay(userId: string, key: string, packageId: string) {
   return { recharge: prior, balance: await balanceOf(userId), level: levelInfo(u!.xp), leveledUp: false, replayed: true };
 }
 
-// shortcut: test purchases only (provider "DEV", no money moves). Before launch, verify a real
-// Google Play / payment-provider receipt here instead, and keep this path off in production.
+// shortcut: test purchases only (provider "DEV", no money moves). Real money goes through rechargeGoogle.
 export async function recharge(user: User, packageId: string, key: string | undefined) {
   // Never on by accident: a missing or wrong NODE_ENV once let these through in production.
   if (!config.allowTestRecharge || config.env === "production")
     throw new AppError("PAYMENTS_NOT_CONFIGURED", 503, "In-app recharge isn't available yet. Buy coins from an authorised coin seller.");
-  // "seller:" keys are reserved for seller sales recorded as recharges (services/sellers sell).
-  if (!key || key.length > 128 || key.startsWith("seller:")) throw new AppError("IDEMPOTENCY_KEY_REQUIRED", 400);
+  // "seller:" and "gp:" keys are reserved for seller sales and Google Play purchases.
+  if (!key || key.length > 128 || key.startsWith("seller:") || key.startsWith("gp:")) throw new AppError("IDEMPOTENCY_KEY_REQUIRED", 400);
   const pkg = PACKAGES.find((p) => p.id === packageId);
   if (!pkg) throw new AppError("INVALID_PACKAGE", 400);
   const prior = await replay(user.id, key, packageId);
   if (prior) return prior;
   rateLimit(`recharge:${user.id}`, 10, 60_000);
+  return credit(user, pkg, "DEV", key);
+}
 
+// Google Play coin purchase. The product ID is the package ID. The app finishes (consumes) the purchase only after
+// this returns, and resends unfinished ones on start, so a crash between payment and credit is retried.
+export async function rechargeGoogle(user: User, productId: string, purchaseToken: string) {
+  const pkg = PACKAGES.find((p) => p.id === productId);
+  if (!pkg) throw new AppError("INVALID_PACKAGE", 400);
+  const key = `gp:${new Bun.CryptoHasher("sha256").update(purchaseToken).digest("hex")}`;
+  const prior = await replay(user.id, key, productId);
+  if (prior) return prior;
+  rateLimit(`recharge:${user.id}`, 30, 60_000);
+  const p = await googlePlay.getPurchase(productId, purchaseToken);
+  if (!p) throw new AppError("PURCHASE_INVALID", 400, "This purchase couldn't be verified.");
+  if (p.purchaseState === 2) throw new AppError("PURCHASE_PENDING", 409, "Payment is still pending. Coins arrive once it completes.");
+  if (p.purchaseState !== 0) throw new AppError("PURCHASE_INVALID", 400, "This purchase was cancelled.");
+  // The app tags every purchase with the buyer's user ID, so a token can't be redeemed on another account.
+  if (p.obfuscatedExternalAccountId !== user.id) throw new AppError("PURCHASE_INVALID", 400, "This purchase belongs to another account.");
+  // Already consumed but not credited to this user = someone replaying an old token.
+  if (p.consumptionState === 1) throw new AppError("PURCHASE_INVALID", 400, "This purchase was already used.");
+  return credit(user, pkg, p.purchaseType === 0 ? "GOOGLE_TEST" : "GOOGLE", key);
+}
+
+async function credit(user: User, pkg: (typeof PACKAGES)[number], provider: string, key: string) {
   try {
     const result = await db.transaction(async (tx) => {
       const [r] = await tx
         .insert(recharges)
-        .values({ userId: user.id, packageId: pkg.id, coins: pkg.coins, pricePaise: pkg.pricePaise, provider: "DEV", idempotencyKey: key })
+        .values({ userId: user.id, packageId: pkg.id, coins: pkg.coins, pricePaise: pkg.pricePaise, provider, idempotencyKey: key })
         .returning();
       const [w] = await tx
         .update(walletAccounts)
@@ -72,7 +95,7 @@ export async function recharge(user: User, packageId: string, key: string | unde
   } catch (e) {
     // Same key sent twice at once: the loser returns the winner's result.
     if (isUniqueViolation(e)) {
-      const won = await replay(user.id, key, packageId);
+      const won = await replay(user.id, key, pkg.id);
       if (won) return won;
     }
     throw e;

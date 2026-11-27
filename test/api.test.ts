@@ -4154,3 +4154,35 @@ describe("splash screens", () => {
     for (const id of [live.id, soon, later]) await api("DELETE", `/admin/splashes/${id}`, adm.token);
   });
 });
+
+describe("google play recharge", () => {
+  test("credits a verified purchase once, rejects other accounts, pending and consumed tokens", async () => {
+    const { spyOn } = await import("bun:test");
+    const googlePlay = await import("../src/services/googlePlay");
+    const u = await signup("gpbuyer");
+    const other = await signup("gpthief");
+    const play: Record<string, import("../src/services/googlePlay").PlayPurchase> = {
+      ok: { purchaseState: 0, consumptionState: 0, obfuscatedExternalAccountId: u.id, purchaseType: 0 },
+      pending: { purchaseState: 2, obfuscatedExternalAccountId: u.id },
+      used: { purchaseState: 0, consumptionState: 1, obfuscatedExternalAccountId: u.id },
+    };
+    const spy = spyOn(googlePlay, "getPurchase").mockImplementation(async (_p, t) => play[t] ?? null);
+    const buy = (token: string, purchaseToken: string, productId = "coins_1000") => api("POST", "/wallet/recharge/google", token, { productId, purchaseToken });
+    try {
+      const before = (await api("GET", "/wallet", u.token)).body.balance;
+      const first = await buy(u.token, "ok");
+      expect(first.status).toBe(200);
+      expect(first.body.balance).toBe(before + 1000);
+      expect(first.body.recharge.provider).toBe("GOOGLE_TEST"); // license tester
+      expect((await buy(u.token, "ok")).body).toMatchObject({ replayed: true, balance: before + 1000 }); // app resends after a crash
+      expect((await buy(other.token, "ok")).status).toBe(400); // tagged with the buyer's ID
+      expect((await buy(u.token, "pending")).status).toBe(409);
+      expect((await buy(u.token, "used")).status).toBe(400);
+      expect((await buy(u.token, "nope")).status).toBe(400);
+      expect((await buy(u.token, "ok", "coins_5000")).status).toBe(409); // same token, different product
+      expect((await api("GET", "/wallet", u.token)).body.balance).toBe(before + 1000);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+});
