@@ -13,7 +13,11 @@ const DAYS = 30;
 export type AnalyticsDay = { day: string; newUsers: number; activeUsers: number; googleRupees: number; sellerRupees: number };
 
 export async function analytics() {
-  const start = (n: number) => sql`(date_trunc('day', now() at time zone ${TZ}) - make_interval(days => ${n})) at time zone ${TZ}`;
+  // Fixed values written into the SQL: as bind parameters Postgres can't tell their types here ("at time zone $1" and
+  // "date - n" both have several readings), which failed the daily query.
+  const tz = sql.raw(`'${TZ}'`);
+  const last = sql.raw(String(DAYS - 1));
+  const start = (n: number) => sql`(date_trunc('day', now() at time zone ${tz}) - ${sql.raw(`interval '${n} days'`)}) at time zone ${tz}`;
   const [{ rows: [k] }, { rows: days }] = await Promise.all([
     db.execute<Record<string, number>>(sql`
       select
@@ -32,8 +36,8 @@ export async function analytics() {
         (select count(distinct user_id) from recharges where provider in ('GOOGLE', 'SELLER') and created_at >= ${start(29)})::int as "payers30d",
         (select coalesce(sum(coins_debited), 0) from gift_transactions where created_at >= ${start(29)})::float8 as "giftCoins30d"`),
     db.execute<AnalyticsDay>(sql`
-      with days as (select ((now() at time zone ${TZ})::date - n) as d from generate_series(0, ${DAYS - 1}) n),
-      w as (select d, d::timestamp at time zone ${TZ} as lo, (d + 1)::timestamp at time zone ${TZ} as hi from days)
+      with days as (select ((now() at time zone ${tz})::date - n) as d from generate_series(0, ${last}) n),
+      w as (select d, d::timestamp at time zone ${tz} as lo, (d + 1)::timestamp at time zone ${tz} as hi from days)
       select to_char(w.d, 'YYYY-MM-DD') as day,
         (select count(*) from users u where u.created_at >= w.lo and u.created_at < w.hi)::int as "newUsers",
         (select count(distinct p.user_id) from room_participants p where p.joined_at >= w.lo and p.joined_at < w.hi)::int as "activeUsers",
