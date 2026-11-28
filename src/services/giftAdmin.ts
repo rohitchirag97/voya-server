@@ -14,7 +14,7 @@ import { AppError } from "../lib/errors";
 
 export const GIFT_FILES_DIR = () => join(config.uploadsDir, "gifts");
 const MAX_ICON_BYTES = 1024 * 1024;
-const MAX_EFFECT_BYTES = 15 * 1024 * 1024;
+const MAX_EFFECT_BYTES = 25 * 1024 * 1024;
 
 export type GiftFields = { name?: string; coinPrice?: number; maxQuantity?: number; sortOrder?: number; enabled?: boolean; categoryId?: number };
 export type GiftFiles = { icon?: File; effect?: File };
@@ -29,7 +29,7 @@ async function iconExt(file: File) {
 
 // An SVGA 2.x file: zlib-compressed protobuf starting with its params. 1.x files (zip archives) aren't played by the app.
 export async function checkEffect(file: File) {
-  if (file.size > MAX_EFFECT_BYTES) throw new AppError("MEDIA_TOO_LARGE", 413, "Animation is too large (max 15 MB)");
+  if (file.size > MAX_EFFECT_BYTES) throw new AppError("MEDIA_TOO_LARGE", 413, "Animation is too large (max 25 MB)");
   const bytes = new Uint8Array(await file.arrayBuffer());
   if (bytes[0] === 0x50 && bytes[1] === 0x4b) throw new AppError("BAD_MEDIA", 400, "This is an SVGA 1.x file. Export it as SVGA 2.x");
   let movie: Uint8Array;
@@ -59,7 +59,7 @@ async function saveEffect(file: File) {
   const b = new Uint8Array(await file.slice(0, 12).arrayBuffer());
   const picture = (b[0] === 0x89 && b[1] === 0x50) || String.fromCharCode(...b.slice(8, 12)) === "WEBP";
   if (picture) {
-    if (file.size > MAX_EFFECT_BYTES) throw new AppError("MEDIA_TOO_LARGE", 413, "Effect is too large (max 15 MB)");
+    if (file.size > MAX_EFFECT_BYTES) throw new AppError("MEDIA_TOO_LARGE", 413, "Effect is too large (max 25 MB)");
     return `/games/gifts/${await save(file, b[0] === 0x89 ? "png" : "webp")}`;
   }
   await checkEffect(file);

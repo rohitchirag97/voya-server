@@ -38,7 +38,7 @@ const NOT_OK: Record<string, string> = {
   svg: "That file is an SVG drawing. Export it as a PNG (or an SVGA for animation).",
 };
 
-// Pictures (PNG, WebP, JPEG) up to 2 MB, SVGA animations up to 15 MB; fresh names, served at /games/items/<name>.
+// Pictures (PNG, WebP, JPEG) up to 2 MB, SVGA animations up to 25 MB; fresh names, served at /games/items/<name>.
 // `want` is what the caller needs; a picture where an animation is needed (or the other way round) is refused.
 export async function saveItemFile(file: File, want: "image" | "svga") {
   const ext = await fileType(file);
@@ -46,7 +46,7 @@ export async function saveItemFile(file: File, want: "image" | "svga") {
   if (want === "image" && ext === "svga") throw new AppError("BAD_MEDIA", 400, "That's an SVGA animation. Choose it under Animation, not Picture.");
   if (want === "svga" && ext !== "svga") throw new AppError("BAD_MEDIA", 400, "That's a picture, not an SVGA animation");
   if (want === "svga") await checkEffect(file); // SVGA 2.x only (the app can't play 1.x)
-  if (file.size > (want === "image" ? 2 : 15) * 1024 * 1024) throw new AppError("MEDIA_TOO_LARGE", 413, want === "image" ? "Picture is too large (max 2 MB)" : "Animation is too large (max 15 MB)");
+  if (file.size > (want === "image" ? 2 : 25) * 1024 * 1024) throw new AppError("MEDIA_TOO_LARGE", 413, want === "image" ? "Picture is too large (max 2 MB)" : "Animation is too large (max 25 MB)");
   const name = `${randomUUID()}.${ext}`;
   await mkdir(ITEM_FILES_DIR(), { recursive: true });
   await Bun.write(join(ITEM_FILES_DIR(), name), file);
