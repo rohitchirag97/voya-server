@@ -4,12 +4,13 @@ import { db } from "../db";
 import { findUserByRef } from "./auth";
 
 // Coin audit (admin panel > Coin audit). Two books hold coins: user wallets (wallet_ledger) and coin-seller wallets
-// (seller_ledger). The database guarantees each wallet's balance equals the sum of its ledger rows and that ledger rows
+// (seller_ledger). A third, diamonds (diamond_ledger), is where gifted coins land: the sender's GIFT_DEBIT (coins out)
+// and the receiver's GIFT_RECEIVED (diamonds in) share the gift id, and both rows name the other person. The database guarantees each wallet's balance equals the sum of its ledger rows and that ledger rows
 // are never changed (migration 0083); this reads them for staff, filtered, with a CSV export.
 
 const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 export const ledgerQuery = z.object({
-  book: z.enum(["wallet", "seller"]).default("wallet"),
+  book: z.enum(["wallet", "seller", "diamond"]).default("wallet"),
   user: z.string().trim().min(1).max(60).optional(), // user id, profile ID, Special ID or exact name
   type: z.string().trim().max(40).optional(),
   from: day.optional(), // India dates, both days included
@@ -24,12 +25,19 @@ const CSV_MAX = 100_000;
 // One shape for both books. Seller rows: reference = who was on the other side and who did it.
 function rowsQuery(q: Q & { userId?: string }, limit?: number) {
   const seller = q.book === "seller";
-  const t = sql.raw(seller ? "seller_ledger" : "wallet_ledger");
+  const diamond = q.book === "diamond";
+  const t = sql.raw(seller ? "seller_ledger" : diamond ? "diamond_ledger" : "wallet_ledger");
   const who = sql.raw(seller ? "l.seller_id" : "l.user_id");
   const type = sql.raw(seller ? "l.kind" : "l.entry_type");
+  const balanceAfter = sql.raw(diamond ? "null::int" : "l.balance_after"); // diamond rows keep no running balance
+  // Gift rows name the other side: coins went to the receiver, diamonds came from the sender.
+  const other = sql.raw(diamond ? "gt.sender_id" : "gt.recipient_id");
+  const giftJoin = seller
+    ? sql``
+    : sql`left join gift_transactions gt on l.reference_type = 'GIFT' and gt.id::text = l.reference_id left join users o on o.id = ${other}`;
   const ref = seller
     ? sql`concat_ws(' ', 'counterparty:' || l.counterparty_id::text, 'by:' || l.actor_id::text)`
-    : sql`l.reference_type || ':' || l.reference_id`;
+    : sql`case when gt.id is not null then ${sql.raw(diamond ? "'gift from '" : "'gift to '")} || coalesce(o.display_name, 'deleted user') || ' (' || o.public_id || ') ' else '' end || l.reference_type || ':' || l.reference_id`;
   const where = [
     sql`true`,
     ...(q.userId ? [sql`${who} = ${q.userId}`] : []),
@@ -38,8 +46,8 @@ function rowsQuery(q: Q & { userId?: string }, limit?: number) {
     ...(q.to ? [sql`l.created_at < ((${q.to}::date + 1)::timestamp at time zone 'Asia/Kolkata')`] : []),
     ...(q.before ? [sql`l.id < ${q.before}`] : []),
   ];
-  return sql`select l.id, l.created_at, ${who}::text as user_id, u.public_id, u.display_name, ${type} as type, l.amount, l.balance_after, ${ref} as reference
-    from ${t} l join users u on u.id = ${who}
+  return sql`select l.id, l.created_at, ${who}::text as user_id, u.public_id, u.display_name, ${type} as type, l.amount, ${balanceAfter} as balance_after, ${ref} as reference
+    from ${t} l join users u on u.id = ${who} ${giftJoin}
     where ${sql.join(where, sql` and `)}
     order by l.id desc${limit ? sql` limit ${limit}` : sql``}`;
 }
@@ -49,7 +57,7 @@ const withUser = async (q: Q) => ({ ...q, userId: !q.user ? undefined : UUID.tes
 
 type Row = { id: string; created_at: string; user_id: string; public_id: string; display_name: string | null; type: string; amount: number; balance_after: string | null; reference: string };
 const shape = (r: Row, book: string) => ({
-  txnId: `${book === "seller" ? "STX" : "TXN"}${r.id}`,
+  txnId: `${book === "seller" ? "STX" : book === "diamond" ? "DTX" : "TXN"}${r.id}`,
   id: Number(r.id),
   at: new Date(r.created_at).toISOString(),
   userId: r.user_id,
@@ -67,9 +75,11 @@ async function check() {
     (select count(*) from wallet_accounts w where w.balance <> coalesce((select sum(amount) from wallet_ledger l where l.user_id = w.user_id), 0)) as wm,
     (select coalesce(sum(balance), 0) from wallet_accounts) as wb, (select coalesce(sum(amount), 0) from wallet_ledger) as wl,
     (select count(*) from coin_sellers s where s.balance <> coalesce((select sum(amount) from seller_ledger l where l.seller_id = s.user_id), 0)) as sm,
-    (select coalesce(sum(balance), 0) from coin_sellers) as sb, (select coalesce(sum(amount), 0) from seller_ledger) as sl`);
+    (select coalesce(sum(balance), 0) from coin_sellers) as sb, (select coalesce(sum(amount), 0) from seller_ledger) as sl,
+    (select count(*) from diamond_accounts d where d.balance <> coalesce((select sum(amount) from diamond_ledger l where l.user_id = d.user_id), 0)) as dm,
+    (select coalesce(sum(balance), 0) from diamond_accounts) as db, (select coalesce(sum(amount), 0) from diamond_ledger) as dl`);
   const n = (k: string) => Number(r![k]);
-  return { wallets: { mismatched: n("wm"), balances: n("wb"), ledger: n("wl") }, sellers: { mismatched: n("sm"), balances: n("sb"), ledger: n("sl") } };
+  return { wallets: { mismatched: n("wm"), balances: n("wb"), ledger: n("wl") }, sellers: { mismatched: n("sm"), balances: n("sb"), ledger: n("sl") }, diamonds: { mismatched: n("dm"), balances: n("db"), ledger: n("dl") } };
 }
 
 // Coins in and out by type for the same filters (without paging).

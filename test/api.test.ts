@@ -4246,3 +4246,21 @@ test("staff get a 3-digit official ID that search finds; regular users and taken
   await expect(setOfficialId(other.id, 123)).rejects.toThrow("belongs to someone else");
   expect((await setOfficialId(staff.id, null)).publicId).toBeGreaterThan(630000000);
 });
+
+test("coin audit shows both sides of a gift: coins out for the sender, diamonds in for the receiver, each naming the other", async () => {
+  const { host, roomId } = await liveRoom();
+  const fan = await joined(roomId, "auditfan");
+  await addCoins(fan.id, 1000);
+  const gift = await api("POST", `/rooms/${roomId}/gifts`, fan.token, { recipientUserId: host.id, giftId: "rose", quantity: 1 }, { "Idempotency-Key": "audit1" });
+  expect(gift.status).toBe(200);
+  const adm = await signup("giftauditor");
+  await db.execute(sql`update users set staff_role = null where staff_role = 'OWNER'`);
+  await db.execute(sql`update users set staff_role = 'OWNER' where id = ${adm.id}`);
+  const coins = (await api("GET", `/admin/coin-ledger?user=${fan.id}&type=GIFT_DEBIT`, adm.token)).body;
+  expect(coins.rows[0].reference).toContain(`gift to ${host.handle}`);
+  const diamonds = (await api("GET", `/admin/coin-ledger?book=diamond&user=${host.id}`, adm.token)).body;
+  expect(diamonds.rows[0]).toMatchObject({ type: expect.stringContaining("GIFT_RECEIVED"), balanceAfter: null });
+  expect(diamonds.rows[0].txnId).toStartWith("DTX");
+  expect(diamonds.rows[0].reference).toContain(`gift from ${fan.handle}`);
+  expect(diamonds.check.diamonds.mismatched).toBe(0);
+});

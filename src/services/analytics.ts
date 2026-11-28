@@ -1,0 +1,47 @@
+import { sql } from "drizzle-orm";
+import { db } from "../db";
+import { io } from "../io";
+
+// The admin Analytics page: headline numbers plus the last 30 India days, day by day. Deleted accounts don't count as
+// users. "Active" in the daily series = joined a room that day (lastSeenAt only keeps the latest visit, so it can't
+// make history); the today / 7 / 30 day totals use lastSeenAt, which also counts people who only opened the app.
+// Money is what buyers paid, in rupees, before Google's fee: Google Play (GOOGLE) and coin sellers' sales (SELLER).
+// GOOGLE_TEST and DEV recharges are test purchases and left out.
+const TZ = "Asia/Kolkata";
+const DAYS = 30;
+
+export type AnalyticsDay = { day: string; newUsers: number; activeUsers: number; googleRupees: number; sellerRupees: number };
+
+export async function analytics() {
+  const start = (n: number) => sql`(date_trunc('day', now() at time zone ${TZ}) - make_interval(days => ${n})) at time zone ${TZ}`;
+  const [{ rows: [k] }, { rows: days }] = await Promise.all([
+    db.execute<Record<string, number>>(sql`
+      select
+        (select count(*) from users where ban_reason is distinct from 'Account deleted')::int as "totalUsers",
+        (select count(*) from users where created_at >= ${start(0)})::int as "newToday",
+        (select count(*) from users where created_at >= ${start(6)})::int as "new7d",
+        (select count(*) from users where created_at >= ${start(29)})::int as "new30d",
+        (select count(*) from users where last_seen_at >= ${start(0)})::int as "activeToday",
+        (select count(*) from users where last_seen_at >= ${start(6)})::int as "active7d",
+        (select count(*) from users where last_seen_at >= ${start(29)})::int as "active30d",
+        (select count(*) from rooms where status = 'LIVE')::int as "liveRooms",
+        (select coalesce(sum(price_paise), 0) / 100.0 from recharges where provider = 'GOOGLE' and created_at >= ${start(0)})::float8 as "googleToday",
+        (select coalesce(sum(price_paise), 0) / 100.0 from recharges where provider = 'GOOGLE' and created_at >= ${start(6)})::float8 as "google7d",
+        (select coalesce(sum(price_paise), 0) / 100.0 from recharges where provider = 'GOOGLE' and created_at >= ${start(29)})::float8 as "google30d",
+        (select coalesce(sum(price_paise), 0) / 100.0 from recharges where provider = 'SELLER' and created_at >= ${start(29)})::float8 as "seller30d",
+        (select count(distinct user_id) from recharges where provider in ('GOOGLE', 'SELLER') and created_at >= ${start(29)})::int as "payers30d",
+        (select coalesce(sum(coins_debited), 0) from gift_transactions where created_at >= ${start(29)})::float8 as "giftCoins30d"`),
+    db.execute<AnalyticsDay>(sql`
+      with days as (select ((now() at time zone ${TZ})::date - n) as d from generate_series(0, ${DAYS - 1}) n),
+      w as (select d, d::timestamp at time zone ${TZ} as lo, (d + 1)::timestamp at time zone ${TZ} as hi from days)
+      select to_char(w.d, 'YYYY-MM-DD') as day,
+        (select count(*) from users u where u.created_at >= w.lo and u.created_at < w.hi)::int as "newUsers",
+        (select count(distinct p.user_id) from room_participants p where p.joined_at >= w.lo and p.joined_at < w.hi)::int as "activeUsers",
+        (select coalesce(sum(r.price_paise), 0) / 100.0 from recharges r where r.provider = 'GOOGLE' and r.created_at >= w.lo and r.created_at < w.hi)::float8 as "googleRupees",
+        (select coalesce(sum(r.price_paise), 0) / 100.0 from recharges r where r.provider = 'SELLER' and r.created_at >= w.lo and r.created_at < w.hi)::float8 as "sellerRupees"
+      from w order by w.d`),
+  ]);
+  // Online now: phones with an open connection (each signed-in phone joins its user:<id> channel).
+  const onlineNow = [...io.of("/").adapter.rooms.keys()].filter((r) => r.startsWith("user:")).length;
+  return { ...k, onlineNow, days };
+}

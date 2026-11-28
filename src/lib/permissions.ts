@@ -1,6 +1,7 @@
 // Staff access switches. A role (staff_roles, made in the admin panel > Roles) holds any set of these; the owner has
 // all. Each one opens a panel menu or an app power, and the server checks it on every request (services/roles.ts).
 export const PERMISSIONS = [
+  { key: "analytics.view", group: "Users", label: "Analytics (users, active, money in)" },
   { key: "users.view", group: "Users", label: "See users" },
   { key: "users.ban", group: "Users", label: "Ban and unban" },
   { key: "users.specialId", group: "Users", label: "Set Special IDs" },

@@ -12,6 +12,7 @@ import { AppError } from "../lib/errors";
 import { rateLimit } from "../lib/rateLimit";
 import * as agencies from "../services/agencies";
 import * as cash from "../services/cash";
+import { analytics } from "../services/analytics";
 import { gameProfit, profitQuery } from "../services/gameProfit";
 import { gamesOn, setGamesOn } from "../services/flags";
 import { coinLedger, coinLedgerCsv, ledgerQuery } from "../services/coinAudit";
@@ -22,7 +23,7 @@ import { findUserByRef } from "../services/auth";
 import { userSummary } from "../services/rooms";
 import { store } from "./posts";
 import { decideCoinSeller, listSellers, mint } from "../services/sellers";
-import { setSpecialId } from "../services/specialIds";
+import { setOfficialId, setSpecialId } from "../services/specialIds";
 
 // Staff console API. OWNER and ADMIN get in; only the OWNER changes staff roles.
 export const admin = new Hono<Env>();
@@ -117,6 +118,13 @@ admin.post("/admin/users/:userId/special-id", requirePerm("users.specialId"), as
   return c.json({ userId: u.id, specialId: u.specialId });
 });
 
+// Staff only: a 3-digit official ID (100-999) in place of the 9-digit one, or null for a regular 9-digit ID again.
+admin.post("/admin/users/:userId/official-id", requirePerm("users.specialId"), async (c) => {
+  const { officialId } = await json(c, z.object({ officialId: z.number().int().nullable() }));
+  const u = await setOfficialId(schemas.uuid.parse(c.req.param("userId")), officialId);
+  return c.json({ userId: u.id, publicId: u.publicId });
+});
+
 admin.get("/admin/coin-sellers", requirePerm("sellers.manage"), async (c) => {
   const status = z.enum(["PENDING", "APPROVED", "REJECTED"]).default("APPROVED").parse(c.req.query("status"));
   return c.json({ sellers: await listSellers(status) });
@@ -157,6 +165,7 @@ admin.get("/admin/salaries/:month", requirePerm("salaries.pay"), async (c) => c.
 admin.post("/admin/salaries/:month/pay", requirePerm("salaries.pay"), async (c) => c.json(await salaries.payMonth(c.get("user"), monthParam.parse(c.req.param("month")))));
 
 // Coins bet and paid out in the games, and the app's profit, for a date range grouped by day/week/month/year.
+admin.get("/admin/analytics", requirePerm("analytics.view"), async (c) => c.json(await analytics()));
 admin.get("/admin/game-profit", requirePerm("games.profit"), async (c) => c.json(await gameProfit(profitQuery.parse(c.req.query()))));
 
 // Feature switches: the coin games (all of them together) on or off for everyone.
