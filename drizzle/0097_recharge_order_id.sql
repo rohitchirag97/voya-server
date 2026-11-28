@@ -1,0 +1,1 @@
+ALTER TABLE "recharges" ADD COLUMN "order_id" text;

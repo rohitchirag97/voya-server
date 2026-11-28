@@ -4187,7 +4187,7 @@ describe("google play recharge", () => {
     const u = await signup("gpbuyer");
     const other = await signup("gpthief");
     const play: Record<string, import("../src/services/googlePlay").PlayPurchase> = {
-      ok: { purchaseState: 0, consumptionState: 0, obfuscatedExternalAccountId: u.id, purchaseType: 0 },
+      ok: { purchaseState: 0, consumptionState: 0, obfuscatedExternalAccountId: u.id, purchaseType: 0, orderId: "GPA.1234-5678-9012-34567" },
       pending: { purchaseState: 2, obfuscatedExternalAccountId: u.id },
       used: { purchaseState: 0, consumptionState: 1, obfuscatedExternalAccountId: u.id },
     };
@@ -4206,6 +4206,16 @@ describe("google play recharge", () => {
       expect((await buy(u.token, "nope")).status).toBe(400);
       expect((await buy(u.token, "ok", "coins_5000")).status).toBe(409); // same token, different product
       expect((await api("GET", "/wallet", u.token)).body.balance).toBe(before + 1000);
+
+      // Admin > Purchases lists it with Google's order number.
+      const adm = await signup("gpadmin");
+      await db.execute(sql`update users set staff_role = null where staff_role = 'OWNER'`);
+      await db.execute(sql`update users set staff_role = 'OWNER' where id = ${adm.id}`);
+      const list = (await api("GET", `/admin/purchases?source=test&user=${u.handle}`, adm.token)).body;
+      expect(list.rows).toHaveLength(1);
+      expect(list.rows[0]).toMatchObject({ userId: u.id, packageId: "coins_1000", coins: 1000, rupees: 10, source: "GOOGLE_TEST", orderId: "GPA.1234-5678-9012-34567" });
+      expect(list.totals).toMatchObject({ count: 1, rupees: 10, buyers: 1 });
+      expect((await api("GET", `/admin/purchases?source=google&user=${u.handle}`, adm.token)).body.rows).toHaveLength(0);
     } finally {
       spy.mockRestore();
     }

@@ -14,6 +14,7 @@ export const PERMISSIONS = [
   { key: "grants.give", group: "Money", label: "Give to user" },
   { key: "games.profit", group: "Money", label: "Game profit" },
   { key: "coins.audit", group: "Money", label: "Coin audit (every coin movement)" },
+  { key: "purchases.view", group: "Money", label: "Purchases (who bought coins, Google order numbers)" },
   { key: "gifts.manage", group: "Content", label: "Gifts" },
   { key: "songs.manage", group: "Content", label: "Karaoke songs" },
   { key: "events.manage", group: "Content", label: "Events" },

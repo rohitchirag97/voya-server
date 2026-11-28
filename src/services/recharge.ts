@@ -60,15 +60,15 @@ export async function rechargeGoogle(user: User, productId: string, purchaseToke
   if (p.obfuscatedExternalAccountId !== user.id) throw new AppError("PURCHASE_INVALID", 400, "This purchase belongs to another account.");
   // Already consumed but not credited to this user = someone replaying an old token.
   if (p.consumptionState === 1) throw new AppError("PURCHASE_INVALID", 400, "This purchase was already used.");
-  return credit(user, pkg, p.purchaseType === 0 ? "GOOGLE_TEST" : "GOOGLE", key);
+  return credit(user, pkg, p.purchaseType === 0 ? "GOOGLE_TEST" : "GOOGLE", key, p.orderId ?? null);
 }
 
-async function credit(user: User, pkg: (typeof PACKAGES)[number], provider: string, key: string) {
+async function credit(user: User, pkg: (typeof PACKAGES)[number], provider: string, key: string, orderId: string | null = null) {
   try {
     const result = await db.transaction(async (tx) => {
       const [r] = await tx
         .insert(recharges)
-        .values({ userId: user.id, packageId: pkg.id, coins: pkg.coins, pricePaise: pkg.pricePaise, provider, idempotencyKey: key })
+        .values({ userId: user.id, packageId: pkg.id, coins: pkg.coins, pricePaise: pkg.pricePaise, provider, orderId, idempotencyKey: key })
         .returning();
       const [w] = await tx
         .update(walletAccounts)

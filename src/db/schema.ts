@@ -487,6 +487,7 @@ export const recharges = pgTable(
     coins: integer("coins").notNull(),
     pricePaise: integer("price_paise").notNull(),
     provider: text("provider").notNull(),
+    orderId: text("order_id"), // Google Play order number (GPA.…), to match Play Console orders and refunds; null otherwise
     status: text("status").notNull().default("SUCCESS"),
     idempotencyKey: text("idempotency_key").notNull(),
     createdAt: createdAt(),

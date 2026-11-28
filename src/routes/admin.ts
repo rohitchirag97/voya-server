@@ -14,6 +14,7 @@ import * as agencies from "../services/agencies";
 import * as cash from "../services/cash";
 import { analytics } from "../services/analytics";
 import { gameProfit, profitQuery } from "../services/gameProfit";
+import { purchases, purchasesCsv, purchasesQuery } from "../services/purchases";
 import { gamesOn, setGamesOn } from "../services/flags";
 import { coinLedger, coinLedgerCsv, ledgerQuery } from "../services/coinAudit";
 import * as giftAdmin from "../services/giftAdmin";
@@ -181,6 +182,14 @@ admin.get("/admin/coin-ledger", requirePerm("coins.audit"), async (c) => {
   if (q.format === "json") return c.json(await coinLedger(q));
   const name = `coin-ledger-${q.book}-${q.from ?? "start"}-to-${q.to ?? "now"}.csv`;
   return c.body(await coinLedgerCsv(q), 200, { "content-type": "text/csv; charset=utf-8", "content-disposition": `attachment; filename="${name}"` });
+});
+
+// Coin purchases (Google Play, test orders, coin sellers), newest first, filtered; format=csv downloads the same rows.
+admin.get("/admin/purchases", requirePerm("purchases.view"), async (c) => {
+  const q = purchasesQuery.parse(c.req.query());
+  if (q.format === "json") return c.json(await purchases(q));
+  const name = `purchases-${q.source}-${q.from ?? "start"}-to-${q.to ?? "now"}.csv`;
+  return c.body(await purchasesCsv(q), 200, { "content-type": "text/csv; charset=utf-8", "content-disposition": `attachment; filename="${name}"` });
 });
 
 admin.get("/admin/withdrawals",requirePerm("withdrawals.decide"), async (c) => {
