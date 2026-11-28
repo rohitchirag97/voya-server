@@ -238,7 +238,7 @@ export async function findUserByRef(ref: string) {
   const special = r.toUpperCase();
   const match = or(
     eq(users.specialId, special),
-    /^\d{9}$/.test(r) ? eq(users.publicId, Number(r)) : undefined,
+    /^(\d{3}|\d{9})$/.test(r) ? eq(users.publicId, Number(r)) : undefined,
     /^\d+$/.test(r) ? undefined : eq(sql`lower(${users.displayName})`, r.toLowerCase()),
   );
   const [u] = await db

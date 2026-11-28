@@ -11,7 +11,7 @@ import { SEAT_LAYOUTS, seatPositions } from "../src/lib/layout";
 import { resetRateLimits } from "../src/lib/rateLimit";
 import { generateToken04 } from "../src/lib/zegoToken";
 import { grantBadge } from "../src/services/badges";
-import { setSpecialId } from "../src/services/specialIds";
+import { setOfficialId, setSpecialId } from "../src/services/specialIds";
 import { decideCoinSeller } from "../src/services/sellers";
 import { levelInfo, levelOf, loadLevels, maxLevel, xpToReach } from "../src/lib/levels";
 import { tierFor } from "../src/services/svip";
@@ -4231,4 +4231,18 @@ test("deleting my account signs me out, clears my profile and follows, and frees
   const [u] = (await db.execute(sql`select phone, display_name, status, ban_reason from users where id = ${a.id}`)).rows as any[];
   expect(u).toMatchObject({ phone: null, display_name: null, status: "BANNED", ban_reason: "Account deleted" });
   expect((await db.execute(sql`select 1 from follows where followed_id = ${a.id}`)).rows.length).toBe(0);
+});
+
+test("staff get a 3-digit official ID that search finds; regular users and taken numbers are refused", async () => {
+  const staff = await signup("official");
+  const other = await signup("regular");
+  await expect(setOfficialId(other.id, 123)).rejects.toThrow("Only staff");
+  await db.execute(sql`update users set staff_role = 'ADMIN' where id = ${staff.id}`);
+  await expect(setOfficialId(staff.id, 99)).rejects.toThrow("100 to 999");
+  expect((await setOfficialId(staff.id, 123)).publicId).toBe(123);
+  const found = (await api("GET", "/users/search?q=123", other.token)).body.users;
+  expect(found.map((u: any) => u.userId)).toEqual([staff.id]);
+  await db.execute(sql`update users set staff_role = 'ADMIN' where id = ${other.id}`);
+  await expect(setOfficialId(other.id, 123)).rejects.toThrow("belongs to someone else");
+  expect((await setOfficialId(staff.id, null)).publicId).toBeGreaterThan(630000000);
 });

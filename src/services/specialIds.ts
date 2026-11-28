@@ -1,4 +1,4 @@
-import { eq } from "drizzle-orm";
+import { and, eq, ne, sql } from "drizzle-orm";
 import { db, isUniqueViolation } from "../db";
 import { users } from "../db/schema";
 import { AppError } from "../lib/errors";
@@ -16,6 +16,32 @@ export async function setSpecialId(userId: string, raw: string | null) {
     return u;
   } catch (e) {
     if (isUniqueViolation(e)) throw new AppError("SPECIAL_ID_TAKEN", 409, "That special ID belongs to someone else");
+    throw e;
+  }
+}
+
+// Official ID: a staff account's profile ID swapped for a 3-digit number (100-999) like 111 or 999, easy to type and
+// find (search and lookups take 3 or 9 digits). Never clashes with 9-digit IDs, 6-9 digit room numbers or 4-6 character
+// special IDs; old 3-character special IDs are checked. null gives them a regular 9-digit ID again.
+export async function setOfficialId(userId: string, officialId: number | null) {
+  if (officialId !== null && !(Number.isInteger(officialId) && officialId >= 100 && officialId <= 999))
+    throw new AppError("BAD_OFFICIAL_ID", 400, "Official ID must be a number from 100 to 999");
+  const [u] = await db.select({ staffRole: users.staffRole }).from(users).where(eq(users.id, userId));
+  if (!u) throw new AppError("USER_NOT_FOUND", 404);
+  if (officialId !== null && !u.staffRole) throw new AppError("NOT_STAFF", 400, "Only staff accounts can have an official ID");
+  if (officialId !== null) {
+    const [clash] = await db.select({ id: users.id }).from(users).where(and(eq(users.specialId, String(officialId)), ne(users.id, userId)));
+    if (clash) throw new AppError("OFFICIAL_ID_TAKEN", 409, `Someone has the special ID ${officialId}`);
+  }
+  try {
+    const [row] = await db
+      .update(users)
+      .set({ publicId: officialId ?? sql`nextval('user_public_id_seq')`, updatedAt: new Date() })
+      .where(eq(users.id, userId))
+      .returning();
+    return row!;
+  } catch (e) {
+    if (isUniqueViolation(e)) throw new AppError("OFFICIAL_ID_TAKEN", 409, `ID ${officialId} belongs to someone else`);
     throw e;
   }
 }
