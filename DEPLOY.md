@@ -44,6 +44,7 @@ ls -lh /root/backups | tail -3     # newest file must be well over 0 bytes
 
 git pull
 $DC up -d --build                  # migrations run automatically on start
+docker image prune -f; docker builder prune -f --filter until=168h   # drop build cache unused for a week (keeps the last deploy's, so the next build skips bun install); without pruning the disk fills (~10 GB by Nov 2026)
 ```
 
 ## 3. Check it worked (on the VPS)
@@ -110,6 +111,7 @@ On the VPS:
 cd /opt/voya-website && git pull
 git log --oneline -1                     # must show the commit just pushed
 cd /opt/voya-web && docker compose up -d --build
+docker image prune -f; docker builder prune -f --filter until=168h
 docker compose logs --tail=30 web        # should end with Next's "Ready"
 curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:3001/login   # 200
 ```

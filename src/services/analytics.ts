@@ -40,7 +40,7 @@ export async function analytics() {
       w as (select d, d::timestamp at time zone ${tz} as lo, (d + 1)::timestamp at time zone ${tz} as hi from days)
       select to_char(w.d, 'YYYY-MM-DD') as day,
         (select count(*) from users u where u.created_at >= w.lo and u.created_at < w.hi)::int as "newUsers",
-        (select count(distinct p.user_id) from room_participants p where p.joined_at >= w.lo and p.joined_at < w.hi)::int as "activeUsers",
+        (select count(distinct p.user_id) from room_participants p where p.created_at >= w.lo and p.created_at < w.hi)::int as "activeUsers",
         (select coalesce(sum(r.price_paise), 0) / 100.0 from recharges r where r.provider = 'GOOGLE' and r.created_at >= w.lo and r.created_at < w.hi)::float8 as "googleRupees",
         (select coalesce(sum(r.price_paise), 0) / 100.0 from recharges r where r.provider = 'SELLER' and r.created_at >= w.lo and r.created_at < w.hi)::float8 as "sellerRupees"
       from w order by w.d`),
