@@ -1,0 +1,1 @@
+ALTER TABLE "users" ADD COLUMN "special_id_style" text DEFAULT 'purple' NOT NULL;

@@ -42,6 +42,7 @@ const publicUser = (u: typeof users.$inferSelect) => ({
   userId: u.id,
   publicId: u.publicId,
   specialId: u.specialId,
+  specialIdStyle: u.specialIdStyle,
   displayName: u.displayName,
   avatarUrl: u.avatarUrl,
   bio: u.bio,

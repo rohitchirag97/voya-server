@@ -77,6 +77,10 @@ export type VideoState = { videoId: string | null; title: string | null; positio
 // in as it. It can't be visited, followed or found, and the app shows it with a verified tick.
 export const SYSTEM_PHONE = "+0000000000";
 
+// Special ID badge colours (the app draws the badge; admin panel picks one when giving the ID).
+export const SPECIAL_ID_STYLES = ["blue", "purple", "black", "red", "green"] as const;
+export type SpecialIdStyle = (typeof SPECIAL_ID_STYLES)[number];
+
 export const users = pgTable(
   "users",
   {
@@ -100,6 +104,7 @@ export const users = pgTable(
     publicId: bigint("public_id", { mode: "number" }).notNull().unique().default(sql`nextval('user_public_id_seq')`),
     // Premium short ID: capital letters/digits (stored uppercase), granted by staff. New ones are 4-6 characters (older 3-9 ones stay), so they never clash with a 9-digit public id.
     specialId: text("special_id").unique(),
+    specialIdStyle: text("special_id_style").$type<SpecialIdStyle>().notNull().default("purple"), // its badge colour, chosen in the admin panel
     specialIdExpiresAt: ts("special_id_expires_at"), // a Special ID won for N days; null = keeps it
     // Style choices: hide my Special ID from others (it still finds me in search), and my SVIP seat medal on or off.
     hideSpecialId: boolean("hide_special_id").notNull().default(false),

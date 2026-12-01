@@ -2,7 +2,7 @@ import { eq, ilike, or, sql } from "drizzle-orm";
 import { Hono, type Context } from "hono";
 import { z } from "zod";
 import { db } from "../db";
-import { coinSellers, users, walletAccounts } from "../db/schema";
+import { coinSellers, users, walletAccounts, SPECIAL_ID_STYLES } from "../db/schema";
 import { PERMISSIONS } from "../lib/permissions";
 import { listItems } from "../services/items";
 import { assignRole, createRole, deleteRole, listRoles, requireAnyStaff, requirePerm, updateRole } from "../services/roles";
@@ -114,9 +114,9 @@ admin.post("/admin/users/:userId/unban", requirePerm("users.ban"), async (c) => 
 
 // Give a special ID (4-6 letters/digits, stored uppercase) or remove it (null).
 admin.post("/admin/users/:userId/special-id", requirePerm("users.specialId"), async (c) => {
-  const { specialId } = await json(c, z.object({ specialId: z.string().trim().nullable() }));
-  const u = await setSpecialId(schemas.uuid.parse(c.req.param("userId")), specialId || null);
-  return c.json({ userId: u.id, specialId: u.specialId });
+  const { specialId, style } = await json(c, z.object({ specialId: z.string().trim().nullable(), style: z.enum(SPECIAL_ID_STYLES).optional() }));
+  const u = await setSpecialId(schemas.uuid.parse(c.req.param("userId")), specialId || null, style);
+  return c.json({ userId: u.id, specialId: u.specialId, specialIdStyle: u.specialIdStyle });
 });
 
 // Staff only: a 3-digit official ID (100-999) in place of the 9-digit one, or null for a regular 9-digit ID again.
