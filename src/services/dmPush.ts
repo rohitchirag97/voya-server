@@ -1,6 +1,6 @@
 import { and, eq, inArray, lt } from "drizzle-orm";
 import { db } from "../db";
-import { directMessages, users, type CoinNotice } from "../db/schema";
+import { directMessages, dmUnsends, users, type CoinNotice } from "../db/schema";
 import { io, userChannel } from "../io";
 
 // Inbox messages live on phones, not here: the server only holds each one until the recipient's phone has it
@@ -34,6 +34,7 @@ export async function purgeUndelivered() {
     .delete(directMessages)
     .where(lt(directMessages.createdAt, new Date(Date.now() - DM_HOLD_DAYS * 86_400_000)))
     .returning({ id: directMessages.id });
+  await db.delete(dmUnsends).where(lt(dmUnsends.createdAt, new Date(Date.now() - DM_HOLD_DAYS * 86_400_000)));
   return gone.length;
 }
 

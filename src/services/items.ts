@@ -150,6 +150,7 @@ export type ItemInput = {
   image?: File | null;
   svga?: File | null;
   bubble?: { from: string; to: string; border: string; text: string };
+  edge?: number; // profile cards: where the card's top edge crosses the art, % from its top
   enabled?: boolean;
   forPrize?: boolean;
   forMall?: boolean;
@@ -184,14 +185,22 @@ export async function createItem(i: ItemInput) {
     if (i.kind === "AVATAR_FRAME" && !art.svg && !art.svga) throw new AppError("FILE_REQUIRED", 400, "Upload the frame's image or animation");
     if ((i.kind === "CARD_DECOR" || i.kind === "ENTRY_EFFECT") && !art.svg && !art.svga) throw new AppError("FILE_REQUIRED", 400, "Upload its artwork (SVGA, PNG or WebP)");
     if (i.kind === "CHAT_BUBBLE" && !i.bubble) throw new AppError("VALIDATION_ERROR", 400, "Pick the bubble's colours");
-    await db.insert(cosmetics).values({ id, kind: i.kind, name: i.name, svg: art.svg ?? "", svga: art.svga ?? null, style: bubbleStyle(i), exclusive: !i.minSvip, minSvip: i.minSvip ?? 0, ...placement(i), sortOrder: 1000 });
+    await db.insert(cosmetics).values({ id, kind: i.kind, name: i.name, svg: art.svg ?? "", svga: art.svga ?? null, style: itemStyle(i), exclusive: !i.minSvip, minSvip: i.minSvip ?? 0, ...placement(i), sortOrder: 1000 });
   }
   return id;
 }
 
 export async function updateItem(kind: ItemKind, id: string, i: Omit<ItemInput, "kind">) {
   const art = await artwork({ ...i, kind });
-  const files = { ...(art.svg && { svg: art.svg }), ...(art.svga && { svga: art.svga }) };
+  const files: { svg?: string; svga?: string } = { ...(art.svg && { svg: art.svg }), ...(art.svga && { svga: art.svga }) };
+  // A profile card uploaded before cards kept their shape: read it from its stored animation when it's next saved.
+  if (kind === "CARD_DECOR" && !art.svg && !art.svga) {
+    const [row] = await db.select({ svg: cosmetics.svg, svga: cosmetics.svga }).from(cosmetics).where(eq(cosmetics.id, id));
+    if (row?.svga?.startsWith("games/items/") && !row.svg.includes("viewBox")) {
+      const size = await artSize(Bun.file(join(ITEM_FILES_DIR(), row.svga.slice("games/items/".length))));
+      if (size) files.svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${size.w} ${size.h}"/>`;
+    }
+  }
   const flags = i.forPrize !== undefined || i.forMall !== undefined || i.internal !== undefined ? placement(i) : {};
   const rows =
     kind === "BADGE"
@@ -202,7 +211,7 @@ export async function updateItem(kind: ItemKind, id: string, i: Omit<ItemInput, 
           .returning({ id: badges.id })
       : await db
           .update(cosmetics)
-          .set({ name: i.name, ...(i.enabled !== undefined && { enabled: i.enabled }), ...(i.bubble && { style: bubbleStyle({ ...i, kind }) }), ...flags, ...files })
+          .set({ name: i.name, ...(i.enabled !== undefined && { enabled: i.enabled }), ...(i.bubble && { style: bubbleStyle({ ...i, kind }) }), ...(kind === "CARD_DECOR" && i.edge !== undefined && { style: { edge: i.edge } }), ...flags, ...files })
           .where(and(eq(cosmetics.id, id), eq(cosmetics.kind, kind)))
           .returning({ id: cosmetics.id });
   if (!rows.length) throw new AppError("NOT_FOUND", 404, "No such item");
@@ -229,9 +238,17 @@ async function artwork(i: ItemInput) {
         : null;
     return { svg, svga };
   }
+  if (i.kind === "CARD_DECOR") {
+    // Profile cards keep their own shape: the app lays the art over the card's top edge at its true size, never
+    // stretched. An SVGA-only card still gets an empty drawing that carries the shape.
+    const size = (anim && (await artSize(anim))) || (pic && (await artSize(pic)));
+    const [w, h] = size ? [size.w, size.h] : box;
+    return { svg: image ? imageSvg(image, w, h) : svga ? `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}"/>` : null, svga };
+  }
   return { svg: image ? imageSvg(image, ...box) : null, svga };
 }
 const bubbleStyle = (i: ItemInput) => (i.bubble ? { gradient: [i.bubble.from, i.bubble.to], border: i.bubble.border, text: i.bubble.text } : null);
+const itemStyle = (i: ItemInput) => bubbleStyle(i) ?? (i.kind === "CARD_DECOR" && i.edge !== undefined ? { edge: i.edge } : null);
 
 // Names and art for the items prizes mention, for the event page and the panel (missing ones are skipped).
 export async function itemLabels(ids: { badges: string[]; items: string[] }) {

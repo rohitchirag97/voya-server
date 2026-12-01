@@ -29,6 +29,7 @@ const fields = z.object({
   to: colour.optional(),
   border: colour.optional(),
   text: colour.optional(),
+  edge: z.coerce.number().min(0).max(100).optional(), // profile cards: where the card's top edge crosses the art, % from its top
 });
 
 // Multipart: name, description (badges), flags, bubble colours (from, to, border, text), and up to two files ("art", or
@@ -37,7 +38,7 @@ export async function itemForm(c: { req: { formData: () => Promise<FormData> } }
   const form = await c.req.formData().catch(() => null);
   if (!form) throw new AppError("VALIDATION_ERROR", 400, "Send the item as a form");
   const str = (k: string) => (typeof form.get(k) === "string" ? (form.get(k) as string) : undefined);
-  const parsed = fields.safeParse({ name: str("name"), description: str("description"), enabled: str("enabled"), forPrize: str("forPrize"), forMall: str("forMall"), internal: str("internal"), from: str("from"), to: str("to"), border: str("border"), text: str("text") });
+  const parsed = fields.safeParse({ name: str("name"), description: str("description"), enabled: str("enabled"), forPrize: str("forPrize"), forMall: str("forMall"), internal: str("internal"), from: str("from"), to: str("to"), border: str("border"), text: str("text"), edge: str("edge") || undefined });
   if (!parsed.success) throw new AppError("VALIDATION_ERROR", 400, parsed.error.issues[0]?.message ?? "Check the item's details");
   const f = parsed.data;
   const files = ["art", "image", "svga"].flatMap((k) => form.getAll(k)).filter((f): f is File => f instanceof File && f.size > 0);
@@ -49,6 +50,7 @@ export async function itemForm(c: { req: { formData: () => Promise<FormData> } }
     forMall: f.forMall === undefined ? undefined : f.forMall === "true",
     internal: f.internal === undefined ? undefined : f.internal === "true",
     bubble: f.from && f.to && f.border && f.text ? { from: f.from, to: f.to, border: f.border, text: f.text } : undefined,
+    edge: f.edge,
     // Sorted into picture and animation by what they really are (services/items.ts artwork).
     image: files[0] ?? null,
     svga: files[1] ?? null,

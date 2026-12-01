@@ -23,10 +23,11 @@ async function roleIn(familyId: string, userId: string): Promise<Role | null> {
 }
 
 const memberCount = sql<number>`(select count(*)::int from ${familyMembers} m where m.family_id = ${families.id})`;
+export const FAMILY_MAX_MEMBERS = 500;
 
 export async function myFamily(userId: string) {
   const [row] = await db
-    .select({ familyId: families.id, name: families.name, imageUrl: families.imageUrl, members: memberCount, role: familyMembers.role })
+    .select({ familyId: families.id, code: families.code, name: families.name, imageUrl: families.imageUrl, members: memberCount, maxMembers: sql<number>`${FAMILY_MAX_MEMBERS}`.mapWith(Number), role: familyMembers.role })
     .from(familyMembers)
     .innerJoin(families, eq(families.id, familyMembers.familyId))
     .where(eq(familyMembers.userId, userId));
@@ -88,10 +89,15 @@ export async function detail(viewerId: string, familyId: string) {
 
 export async function join(user: User, familyId: string) {
   assertCanParticipate(user);
-  const [f] = await db.select({ id: families.id }).from(families).where(eq(families.id, familyId));
-  if (!f) throw new AppError("FAMILY_NOT_FOUND", 404);
   try {
-    await db.insert(familyMembers).values({ userId: user.id, familyId });
+    // The family row is locked while counting, so two people joining at once can't pass the limit.
+    await db.transaction(async (tx) => {
+      const [f] = await tx.select({ id: families.id }).from(families).where(eq(families.id, familyId)).for("update");
+      if (!f) throw new AppError("FAMILY_NOT_FOUND", 404);
+      const [c] = await tx.select({ n: sql<number>`count(*)::int` }).from(familyMembers).where(eq(familyMembers.familyId, familyId));
+      if ((c?.n ?? 0) >= FAMILY_MAX_MEMBERS) throw new AppError("FAMILY_FULL", 409, `This family is full (${FAMILY_MAX_MEMBERS} members)`);
+      await tx.insert(familyMembers).values({ userId: user.id, familyId });
+    });
   } catch (e) {
     throw isUniqueViolation(e) ? inFamily() : e;
   }

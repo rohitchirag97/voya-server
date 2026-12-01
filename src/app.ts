@@ -9,6 +9,7 @@ import { eventRoutes } from "./routes/events";
 import { noticeRoutes } from "./routes/notices";
 import { itemRoutes } from "./routes/items";
 import { svipRoutes } from "./routes/svip";
+import { levelBadgeRoutes } from "./routes/levelBadges";
 import { splashRoutes } from "./routes/splashes";
 import { ITEM_FILES_DIR } from "./services/items";
 import type { Env } from "./http";
@@ -88,6 +89,7 @@ app.route("/v1", noticeRoutes);
 app.route("/v1", taskRoutes); // before roomRoutes, whose "*" auth would run a second time
 app.route("/v1", itemRoutes);
 app.route("/v1", svipRoutes);
+app.route("/v1", levelBadgeRoutes);
 app.route("/v1", splashRoutes);
 app.route("/v1", admin); // before roomRoutes, whose "*" auth would run a second time
 app.route("/v1", postRoutes); // before roomRoutes, whose "*" auth would cover the public /uploads too

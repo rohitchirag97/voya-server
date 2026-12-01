@@ -627,6 +627,31 @@ describe("direct messages", () => {
     expect((await send(a, b, "still there?", "m3")).body.error.code).toBe("BLOCKED");
   });
 
+  test("friends can send voice messages (M4A with its length); strangers and non-audio can't", async () => {
+    const [a, b, c] = [await signup("dmva"), await signup("dmvb"), await signup("dmvc")];
+    await api("POST", `/users/${b.id}/follow`, a.token);
+    await api("POST", `/users/${a.id}/follow`, b.token);
+    const m4a = new Uint8Array([0, 0, 0, 0x18, ...new TextEncoder().encode("ftypM4A "), ...new Array(64).fill(0)]);
+    const sendVoice = async (from: { token: string }, to: { id: string }, clientMessageId: string, bytes: Uint8Array = m4a, durationMs = "4200") => {
+      const form = new FormData();
+      form.append("file", new File([bytes], "v.m4a", { type: "audio/mp4" }));
+      form.append("clientMessageId", clientMessageId);
+      form.append("durationMs", durationMs);
+      const res = await fetch(`${base}/v1/dm/${to.id}/voice`, { method: "POST", headers: { authorization: `Bearer ${from.token}` }, body: form });
+      return { status: res.status, body: (await res.json()) as any };
+    };
+    const sent = await sendVoice(a, b, "v1");
+    const { audioUrl, audioMs, body } = sent.body;
+    expect(sent.status).toBe(201);
+    expect(body).toBe("🎤 Voice message");
+    expect(audioMs).toBe(4200);
+    expect(audioUrl).toMatch(/^\/v1\/uploads\/.+\.m4a$/);
+    expect((await fetch(`${base}${audioUrl}`)).headers.get("content-type")).toBe("audio/mp4");
+    expect((await sendVoice(a, c, "v2")).body.error.code).toBe("NOT_FRIENDS");
+    expect((await sendVoice(a, b, "v3", new Uint8Array(80))).status).toBe(400); // not audio
+    expect((await sendVoice(a, b, "v4", m4a, "90000")).status).toBe(400); // over a minute
+  });
+
   test("friends can send photos; strangers and non-images can't", async () => {
     const [a, b, c] = [await signup("dmpa"), await signup("dmpb"), await signup("dmpc")];
     await api("POST", `/users/${b.id}/follow`, a.token);
@@ -1453,31 +1478,23 @@ describe("room numbers", () => {
 });
 
 describe("coin sellers", () => {
-  test("apply once, staff approve, approved sellers are listed, rejected can re-apply", async () => {
+  test("no applying from the app; staff appoint sellers, who are listed, and revoking takes the badge", async () => {
     const a = await signup("sella");
     const b = await signup("sellb");
     expect((await api("GET", "/coin-sellers/me", a.token)).body).toEqual({ status: null, appliedAt: null });
-    expect((await api("POST", "/coin-sellers/apply", a.token, { message: "hi" })).status).toBe(400);
-
-    const applied = await api("POST", "/coin-sellers/apply", a.token, { message: "I run a recharge shop in Pune" });
-    expect(applied.status).toBe(201);
-    expect(applied.body.status).toBe("PENDING");
-    expect((await api("POST", "/coin-sellers/apply", a.token, { message: "Applying a second time" })).body.error.code).toBe("ALREADY_APPLIED");
-    // Pending applicants are not listed.
+    expect((await api("POST", "/coin-sellers/apply", a.token, { message: "I run a recharge shop in Pune" })).status).toBe(404);
     expect((await api("GET", "/coin-sellers", b.token)).body.sellers.some((s: any) => s.userId === a.id)).toBe(false);
 
     await decideCoinSeller(a.id, true);
     const list = (await api("GET", "/coin-sellers", b.token)).body.sellers;
     expect(list.find((s: any) => s.userId === a.id)).toMatchObject({ displayName: a.handle, publicId: expect.any(Number) });
     expect((await api("GET", "/coin-sellers/me", a.token)).body.status).toBe("APPROVED");
-    // Approval comes with the Coin Seller badge, shown first.
+    // Appointment comes with the Coin Seller badge, shown first.
     expect((await api("GET", `/users/${a.id}`, b.token)).body.badges[0].id).toBe("coin_seller");
 
-    await api("POST", "/coin-sellers/apply", b.token, { message: "I sell coins to my friends" });
-    await decideCoinSeller(b.id, false);
     await decideCoinSeller(a.id, false);
     expect((await api("GET", `/users/${a.id}`, b.token)).body.badges.some((x: any) => x.id === "coin_seller")).toBe(false);
-    expect((await api("POST", "/coin-sellers/apply", b.token, { message: "Trying again with a shop" })).body.status).toBe("PENDING");
+    expect((await api("GET", "/coin-sellers", b.token)).body.sellers.some((s: any) => s.userId === a.id)).toBe(false);
   });
 });
 
@@ -3524,6 +3541,35 @@ describe("room background photo and owner info", () => {
 });
 
 describe("inbox lives on phones", () => {
+  test("delete for everyone: the server copy goes, and the other phone is told now or at its next sync", async () => {
+    const [a, b] = [await signup("una"), await signup("unb")];
+    await api("POST", `/users/${b.id}/follow`, a.token);
+    await api("POST", `/users/${a.id}/follow`, b.token);
+    const sent = (await api("POST", `/dm/${b.id}`, a.token, { body: "oops", clientMessageId: "un1" })).body;
+
+    // b is offline: a unsends; the held copy is gone and b's next sync carries the note instead.
+    expect((await api("POST", `/dm/messages/${sent.id}/unsend`, a.token, { to: b.id })).status).toBe(200);
+    const pending = (await api("GET", "/dm/pending", b.token)).body;
+    expect(pending.messages).toEqual([]);
+    expect(pending.unsends).toEqual([expect.objectContaining({ messageId: sent.id, from: a.id })]);
+    // Acked: the note goes.
+    await api("POST", "/dm/ack", b.token, { unsends: pending.unsends.map((u: any) => u.id) });
+    expect((await api("GET", "/dm/pending", b.token)).body.unsends).toEqual([]);
+
+    // b online: told live, with who deleted it.
+    const sb = socketFor(b.token);
+    await new Promise<void>((r) => sb.once("connect", () => r()));
+    const again = (await api("POST", `/dm/${b.id}`, a.token, { body: "again", clientMessageId: "un2" })).body;
+    const live = nextEvent(sb, "dm:deleted");
+    await api("POST", `/dm/messages/${again.id}/unsend`, a.token, { to: b.id });
+    expect(await live).toEqual({ id: again.id, from: a.id, to: b.id });
+    // b can't remove a's message from the server by unsending it.
+    const third = (await api("POST", `/dm/${b.id}`, a.token, { body: "stays", clientMessageId: "un3" })).body;
+    await api("POST", `/dm/messages/${third.id}/unsend`, b.token, { to: a.id });
+    expect((await db.execute(sql`select count(*)::int as n from direct_messages where id = ${third.id}`)).rows[0]).toEqual({ n: 1 });
+    sb.disconnect();
+  });
+
   test("the server holds a message only until the recipient's phone acks it; reports keep the reported messages", async () => {
     const [a, b] = [await signup("pha"), await signup("phb")];
     await api("POST", `/users/${b.id}/follow`, a.token);

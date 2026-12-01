@@ -55,7 +55,8 @@ export const cosmetics = pgTable("cosmetics", {
   // Animated version (an .svga path under public/, e.g. games/fx/svip/frame/1.svga): the app plays it in place of the svg.
   svga: text("svga"),
   // Chat bubbles: { gradient: [from, to], border, text }. The svg is the corner ornament.
-  style: jsonb("style").$type<{ gradient: string[]; border: string; text: string }>(),
+  // Profile cards: { edge }: where the card's top edge crosses the art, % from its top.
+  style: jsonb("style").$type<{ gradient: string[]; border: string; text: string } | { edge: number }>(),
   enabled: boolean("enabled").notNull().default(true),
   // SVIP tier needed to equip and show it (0 = anyone). A lapsed tier hides the item until earned again.
   minSvip: integer("min_svip").notNull().default(0),
@@ -319,6 +320,8 @@ export const directMessages = pgTable(
     clientMessageId: text("client_message_id"),
     cpProposalId: uuid("cp_proposal_id").references(() => cpProposals.id), // set when the message is a CP proposal card
     imageUrl: text("image_url"), // a photo message (body is "📷 Photo", so inbox previews and older apps still read)
+    audioUrl: text("audio_url"), // a voice message (body is "🎤 Voice message"), with its length
+    audioMs: integer("audio_ms"),
     roomId: uuid("room_id").references(() => rooms.id), // a room invite sent while you were offline: shows a Join button
     familyId: uuid("family_id").references(() => families.id, { onDelete: "set null" }), // a family invite: shows a View family button
     agencyId: uuid("agency_id").references(() => agencies.id), // an agency invite: shows a View invite button
@@ -330,6 +333,20 @@ export const directMessages = pgTable(
     index("direct_messages_inbox").on(t.recipientId, t.id), // unread counts
     uniqueIndex("direct_messages_client_id").on(t.senderId, t.clientMessageId),
   ],
+);
+
+// "Delete for everyone" notes waiting for a phone: `peerId` deleted their message `messageId` in the chat with `userId`.
+// The phone removes it (only if `peerId` really sent it) and acks; then the note goes. Kept 30 days like messages.
+export const dmUnsends = pgTable(
+  "dm_unsends",
+  {
+    id: bigserial("id", { mode: "number" }).primaryKey(),
+    userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    peerId: uuid("peer_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    messageId: bigint("message_id", { mode: "number" }).notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [index("dm_unsends_user").on(t.userId, t.id)],
 );
 
 // Gift box tabs, managed in the admin panel: shown in sortOrder; a hidden category hides its gifts from the box.
@@ -508,6 +525,20 @@ export const levelThresholds = pgTable(
     xpRequired: integer("xp_required").notNull(),
   },
   (t) => [check("level_positive", sql`${t.level} >= 1`), check("xp_required_non_negative", sql`${t.xpRequired} >= 0`)],
+);
+
+// Level badge art (admin panel > Level badges): a row is used from its level up to the next row's level. No row covers
+// a level: the app draws its plain "Lv N" pill. w/h: the art's own shape, so the app keeps it.
+export const levelBadges = pgTable(
+  "level_badges",
+  {
+    level: integer("level").primaryKey(),
+    art: text("art").notNull(), // games/items/<file>: an SVGA or a picture
+    w: integer("w").notNull(),
+    h: integer("h").notNull(),
+    updatedAt: ts("updated_at").notNull().defaultNow(),
+  },
+  (t) => [check("level_badge_level", sql`${t.level} between 1 and 1000`)],
 );
 
 // Profile badges. Artwork is SVG markup in the DB, so new badges need no app release.
@@ -825,6 +856,7 @@ export const familyRole = pgEnum("family_role", ["OWNER", "ADMIN", "MEMBER"]);
 
 export const families = pgTable("families", {
   id: uuid("id").primaryKey().defaultRandom(),
+  code: integer("code").notNull().unique().generatedAlwaysAsIdentity({ startWith: 100001 }), // the "Family ID" people see
   name: text("name").notNull(),
   imageUrl: text("image_url"), // /v1/uploads/<file>, set by the owner or an admin
   ownerId: uuid("owner_id").notNull().references(() => users.id),

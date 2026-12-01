@@ -2,7 +2,7 @@ import { and, desc, eq, inArray, lt, or, sql } from "drizzle-orm";
 import { Hono, type Context } from "hono";
 import { z } from "zod";
 import { db, isUniqueViolation } from "../db";
-import { blocks, directMessages, dmReads, follows, users, type User } from "../db/schema";
+import { blocks, directMessages, dmReads, dmUnsends, follows, users, type User } from "../db/schema";
 import { json, requireAuth, schemas, type Env } from "../http";
 import { io, userChannel } from "../io";
 import { AppError } from "../lib/errors";
@@ -10,7 +10,7 @@ import { rateLimit } from "../lib/rateLimit";
 import { assertCanParticipate } from "../services/auth";
 import { awardDm, cardsFor, relationshipsOf } from "../services/cp";
 import { ackDms, pushDm } from "../services/dmPush";
-import { store } from "./posts";
+import { store, storeAudio } from "./posts";
 import { userSummary } from "../services/rooms";
 
 export const dm = new Hono<Env>();
@@ -47,6 +47,13 @@ dm.get("/dm/pending", async (c) => {
     cardsFor(rows.flatMap((m) => (m.cpProposalId ? [m.cpProposalId] : []))),
   ]);
   const byId = new Map(people.map((p) => [p.userId, p]));
+  // "Delete for everyone" notes for this phone; acked like messages (`unsends` in /dm/ack).
+  const unsends = await db
+    .select({ id: dmUnsends.id, messageId: dmUnsends.messageId, from: dmUnsends.peerId })
+    .from(dmUnsends)
+    .where(eq(dmUnsends.userId, me))
+    .orderBy(dmUnsends.id)
+    .limit(500);
   return c.json({
     messages: rows.map((m) => ({
       ...m,
@@ -54,6 +61,7 @@ dm.get("/dm/pending", async (c) => {
       senderName: byId.get(m.senderId)?.displayName ?? null,
       ...(m.cpProposalId ? { cp: cards.get(m.cpProposalId) ?? null } : {}),
     })),
+    unsends,
   });
 });
 
@@ -74,10 +82,31 @@ dm.get("/dm/sent", async (c) => {
   });
 });
 
-// This phone has saved these: the server forgets them.
+// This phone has saved these messages (and applied these delete notes): the server forgets them.
 dm.post("/dm/ack", async (c) => {
-  const { ids } = await json(c, z.object({ ids: z.array(z.number().int().positive()).min(1).max(500) }));
-  return c.json({ deleted: await ackDms(c.get("user").id, ids) });
+  const me = c.get("user").id;
+  const b = await json(
+    c,
+    z.object({ ids: z.array(z.number().int().positive()).max(500).default([]), unsends: z.array(z.number().int().positive()).max(500).optional() }),
+  );
+  if (b.unsends?.length) await db.delete(dmUnsends).where(and(eq(dmUnsends.userId, me), inArray(dmUnsends.id, b.unsends)));
+  return c.json({ deleted: await ackDms(me, b.ids) });
+});
+
+// Delete for everyone: my message `id` in the chat with `to`. The server's copy goes if `to` hasn't picked it up yet,
+// and `to`'s phone is told to remove it, now if it's online, else when it next syncs. Phones only remove a message the
+// asker really sent, so naming someone else's message does nothing. (Delete for me is on the phone alone.)
+dm.post("/dm/messages/:id/unsend", async (c) => {
+  const me = c.get("user").id;
+  const id = z.coerce.number().int().positive().parse(c.req.param("id"));
+  const { to } = await json(c, z.object({ to: schemas.uuid }));
+  if (to === me) throw new AppError("CANNOT_TARGET_SELF", 400);
+  rateLimit(`dmUnsend:${me}`, 30, 60_000);
+  await db.delete(directMessages).where(and(eq(directMessages.id, id), eq(directMessages.senderId, me)));
+  await db.insert(dmUnsends).values({ userId: to, peerId: me, messageId: id });
+  // Live: their phone, and my own other sessions.
+  io.to(userChannel(to)).to(userChannel(me)).emit("dm:deleted", { id, from: me, to });
+  return c.json({ ok: true });
 });
 
 // Total unread, for the badge on the Messages button (room bar, tabs).
@@ -191,6 +220,23 @@ dm.post("/dm/:userId/image", async (c) => {
   if (prior) return c.json(prior, 200); // retry: don't store the photo twice
   const { name } = await store(file, ["image"]);
   return deliver(c, { senderId: user.id, recipientId: them, body: "📷 Photo", imageUrl: `/v1/uploads/${name}`, clientMessageId });
+});
+
+// A voice message: an M4A recorded on the phone (up to a minute), with its length in ms.
+dm.post("/dm/:userId/voice", async (c) => {
+  const user = c.get("user");
+  const them = other(c, user.id);
+  const form = await c.req.formData().catch(() => null);
+  const file = form?.get("file");
+  const clientMessageId = z.string().min(1).max(64).parse(form?.get("clientMessageId"));
+  const audioMs = z.coerce.number().int().min(300).max(65_000).parse(form?.get("durationMs"));
+  if (!(file instanceof File)) throw new AppError("FILE_REQUIRED", 400, "Record a voice message");
+  if (file.size > 3 * 1024 * 1024) throw new AppError("MEDIA_TOO_LARGE", 413, "Voice message is too long");
+  await assertCanMessage(user, them);
+  const prior = await priorMessage(user.id, clientMessageId);
+  if (prior) return c.json(prior, 200); // retry: don't store it twice
+  const name = await storeAudio(file);
+  return deliver(c, { senderId: user.id, recipientId: them, body: "🎤 Voice message", audioUrl: `/v1/uploads/${name}`, audioMs, clientMessageId });
 });
 
 const priorMessage = async (senderId: string, clientMessageId: string) =>
