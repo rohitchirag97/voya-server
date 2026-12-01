@@ -3,7 +3,7 @@ import { and, asc, count, desc, eq, inArray, isNull, lt, ne, or, sql } from "dri
 import { Hono } from "hono";
 import { z } from "zod";
 import { db, isUniqueViolation, pgCode } from "../db";
-import { agencies, blocks, coinSellers, cosmetics, cpPairs, directMessages, dmReads, families, familyMembers, follows, payoutDetails, postComments, postLikes, posts, profileLikes, profileVisits, reports, roomParticipants, rooms, userSessions, users } from "../db/schema";
+import { agencies, blocks, coinSellers, cosmetics, cpPairs, directMessages, dmReads, families, familyMembers, follows, payoutDetails, postComments, postLikes, posts, profileLikes, profileVisits, reports, roomParticipants, rooms, SYSTEM_PHONE, userSessions, users } from "../db/schema";
 import { json, requireAuth, schemas, type Env } from "../http";
 import { io, isOnline, userChannel } from "../io";
 import { AppError } from "../lib/errors";
@@ -351,7 +351,12 @@ account.get("/users/search", async (c) => {
   const rows = await db
     .select({ ...userSummary, publicId: users.publicId, specialId: shownSpecialId })
     .from(users)
-    .where(or(/^(\d{3}|\d{9})$/.test(q) ? eq(users.publicId, Number(q)) : undefined, eq(users.specialId, q.toUpperCase())));
+    .where(
+      and(
+        or(/^(\d{3}|\d{9})$/.test(q) ? eq(users.publicId, Number(q)) : undefined, eq(users.specialId, q.toUpperCase())),
+        or(isNull(users.phone), ne(users.phone, SYSTEM_PHONE)), // the system account can't be found
+      ),
+    );
   return c.json({ users: rows, rooms: /^\d{6,9}$/.test(q) ? await findRoomByNumber(Number(q)) : [] });
 });
 
@@ -360,6 +365,7 @@ account.get("/users/:userId", async (c) => {
   const me = c.get("user").id;
   const [u] = await db.select().from(users).where(eq(users.id, id));
   if (!u) throw new AppError("USER_NOT_FOUND", 404);
+  if (u.phone === SYSTEM_PHONE) throw new AppError("SYSTEM_ACCOUNT", 403, "This is an official VoyaLive account");
   // Someone else opening this profile counts as a visit (one row per visitor, bumped each time); SVIP4+ visit invisibly.
   if (id !== me && (await svipOf(me)) < SVIP_PERKS.invisibleVisits)
     await db
@@ -400,6 +406,7 @@ async function profileOf(u: typeof users.$inferSelect, me: string) {
   ]);
   return {
     ...publicUser(u),
+    system: u.phone === SYSTEM_PHONE, // the Recharge Notification account: not visitable, shown verified
     specialId: u.hideSpecialId && id !== me ? null : u.specialId, // hidden from others if they chose so
     ...(id === me && { hideSpecialId: u.hideSpecialId, showSeatMedal: u.showSeatMedal }),
     avatarUrl: visibleAvatar(u.avatarUrl, svip), // a GIF only while they have SVIP3+
@@ -536,6 +543,8 @@ account.get("/me/visitors", async (c) => {
 account.post("/users/:userId/follow", async (c) => {
   const user = c.get("user");
   const followedId = await target(c, user.id);
+  const [t] = await db.select({ phone: users.phone }).from(users).where(eq(users.id, followedId));
+  if (t?.phone === SYSTEM_PHONE) throw new AppError("SYSTEM_ACCOUNT", 403, "You can't follow this account");
   // No following across a block, either way.
   const [block] = await db
     .select({ blockerId: blocks.blockerId })

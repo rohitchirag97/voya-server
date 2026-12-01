@@ -9,7 +9,7 @@ import { ANIMATED_GIFTS } from "./giftsSeed";
 import { SVGA_GIFTS } from "./svgaGifts";
 import { DEFAULT_THRESHOLDS, loadLevels } from "../lib/levels";
 import { rechargeBot } from "../services/dmPush";
-import { badges, cosmetics, giftCatalog, levelThresholds } from "./schema";
+import { badges, cosmetics, follows, giftCatalog, levelThresholds } from "./schema";
 
 export async function migrateAndSeed() {
   await migrate(db, { migrationsFolder: `${import.meta.dir}/../../drizzle` });
@@ -39,7 +39,8 @@ export async function migrateAndSeed() {
     .values(DEFAULT_THRESHOLDS.map((xpRequired, i) => ({ level: i + 1, xpRequired })))
     .onConflictDoNothing();
   await loadLevels();
-  await rechargeBot(); // reserves the "Recharge Notification" name before any user can take it
+  const bot = await rechargeBot(); // reserves the "Recharge Notification" name before any user can take it
+  await db.delete(follows).where(eq(follows.followedId, bot.id)); // it can't be followed (follows from before that rule)
 }
 
 if (import.meta.main) {

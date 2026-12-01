@@ -1,7 +1,7 @@
 import { and, asc, desc, eq, gte, inArray, isNull, lt, ne, or, sql } from "drizzle-orm";
 import { config } from "../config";
 import { db, isUniqueViolation, type Tx } from "../db";
-import { blocks, chatMessages, cosmetics, directMessages, follows, giftTransactions, levelThresholds, roomAdmins, roomKicks, roomParticipants, rooms, roomSeats, taskClaims, users, type User } from "../db/schema";
+import { blocks, chatMessages, cosmetics, directMessages, follows, giftTransactions, levelThresholds, roomAdmins, roomKicks, roomParticipants, rooms, roomSeats, SYSTEM_PHONE, taskClaims, users, type User } from "../db/schema";
 import { emitToRoom, io, isOnline, roomChannel, userChannel } from "../io";
 import { AppError } from "../lib/errors";
 import { can } from "./roles";
@@ -17,7 +17,7 @@ import { pushDm } from "./dmPush";
 const ZEGO_TOKEN_TTL_S = 3600;
 type Room = typeof rooms.$inferSelect;
 const levelSql = sql<number>`(select coalesce(max(${levelThresholds.level}), 0) from ${levelThresholds} where ${levelThresholds.xpRequired} <= ${users.xp})`.mapWith(Number);
-export const userSummary = { userId: users.id, displayName: users.displayName, avatarUrl: avatarSql, gender: users.gender, level: levelSql, staffRole: users.staffRole, svip: svipSql, frameId: frameSql, seatMedal: users.showSeatMedal };
+export const userSummary = { userId: users.id, displayName: users.displayName, avatarUrl: avatarSql, gender: users.gender, level: levelSql, staffRole: users.staffRole, svip: svipSql, frameId: frameSql, seatMedal: users.showSeatMedal, system: sql<boolean>`coalesce(${users.phone} = ${SYSTEM_PHONE}, false)` }; // system: the Recharge Notification account
 // Someone's Special ID as others see it: hidden if they chose so in Style.
 export const shownSpecialId = sql<string | null>`(case when ${users.hideSpecialId} then null else ${users.specialId} end)`;
 

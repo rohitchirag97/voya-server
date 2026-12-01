@@ -524,9 +524,14 @@ describe("levels and recharge", () => {
     expect(notices).toEqual([
       expect.objectContaining({
         notice: { kind: "RECHARGE", status: "SUCCESS", coins: 9900, balance: before + 9900, txnId: expect.stringMatching(/^TXN\d+$/), paidRupees: 99 },
-        sender: expect.objectContaining({ displayName: "Recharge Notification", staffRole: "SUPPORT" }),
+        sender: expect.objectContaining({ displayName: "Recharge Notification", staffRole: "SUPPORT", system: true }),
       }),
     ]);
+    // The system sender can't be visited, followed or found.
+    const botId = notices[0].senderId;
+    expect((await api("GET", `/users/${botId}`, u.token)).body.error.code).toBe("SYSTEM_ACCOUNT");
+    expect((await api("POST", `/users/${botId}/follow`, u.token)).body.error.code).toBe("SYSTEM_ACCOUNT");
+    expect((await api("POST", "/users/cards", u.token, { ids: [botId] })).body.profiles[0]).toMatchObject({ system: true });
     expect((await api("GET", "/wallet", u.token)).body.balance).toBe(before + 9900);
     expect((await buy("coins_49900", "r1")).body.error.code).toBe("IDEMPOTENCY_CONFLICT");
     expect((await buy("nope", "r9")).body.error.code).toBe("INVALID_PACKAGE");

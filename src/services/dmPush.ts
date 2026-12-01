@@ -1,6 +1,6 @@
 import { and, eq, inArray, lt } from "drizzle-orm";
 import { db } from "../db";
-import { directMessages, dmUnsends, users, type CoinNotice } from "../db/schema";
+import { directMessages, dmUnsends, SYSTEM_PHONE, users, type CoinNotice } from "../db/schema";
 import { io, userChannel } from "../io";
 
 // Inbox messages live on phones, not here: the server only holds each one until the recipient's phone has it
@@ -41,7 +41,7 @@ export async function purgeUndelivered() {
 // System sender for coin notices, shown as Support staff. Its phone fails the E.164 check (+ then 0), so no OTP can ever be
 // requested for it, and it has no Google account: nobody can sign in as it. Created on first use; migrate seeds it to
 // reserve the name.
-const RECHARGE_BOT_PHONE = "+0000000000";
+const RECHARGE_BOT_PHONE = SYSTEM_PHONE;
 export async function rechargeBot() {
   const find = () => db.select().from(users).where(eq(users.phone, RECHARGE_BOT_PHONE));
   const [bot] = await find();

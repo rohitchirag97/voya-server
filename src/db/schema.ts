@@ -73,6 +73,10 @@ export const cosmetics = pgTable("cosmetics", {
 // Video mode playback. Now = position + (playing ? seconds since `at` : 0). videoId null = mode on, nothing picked yet.
 export type VideoState = { videoId: string | null; title: string | null; position: number; playing: boolean; at: string };
 
+// The Recharge Notification account: the app's system sender (coin receipts). Its phone fails E.164, so nobody can sign
+// in as it. It can't be visited, followed or found, and the app shows it with a verified tick.
+export const SYSTEM_PHONE = "+0000000000";
+
 export const users = pgTable(
   "users",
   {
