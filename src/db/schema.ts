@@ -1230,7 +1230,7 @@ export const staffRoles = pgTable("staff_roles", {
 
 // SVIP animations by tier (admin panel > SVIP): the entry banner, seat medal, name shimmer and profile title badge each
 // tier plays. The app reads this list, so a new design needs no app update. No row: that tier has none.
-export type SvipFxKind = "entry" | "seat" | "name" | "badge";
+export type SvipFxKind = "entry" | "fullEntry" | "seat" | "name" | "badge"; // fullEntry: optional full-screen entrance, only tiers given one
 export const svipAssets = pgTable(
   "svip_assets",
   {

@@ -15,7 +15,7 @@ export const svipRoutes = new Hono<Env>();
 svipRoutes.use("/admin/svip", requireAuth, requirePerm("svip.manage"));
 svipRoutes.use("/admin/svip/*", requireAuth, requirePerm("svip.manage"));
 
-const KINDS: SvipFxKind[] = ["entry", "seat", "name", "badge"];
+const KINDS: SvipFxKind[] = ["entry", "fullEntry", "seat", "name", "badge"];
 const tierOf = (raw: string) => {
   const t = Number(raw);
   if (!Number.isInteger(t) || t < 1 || t > 6) throw new AppError("VALIDATION_ERROR", 400, "Tier 1 to 6");
@@ -26,10 +26,10 @@ const kindOf = (raw: string) => {
   return raw as SvipFxKind;
 };
 
-// For the app (no sign-in needed: it's only design): { entry: { "1": "games/...svga", ... }, seat, name, badge }.
+// For the app (no sign-in needed: it's only design): { entry: { "1": "games/...svga", ... }, fullEntry, seat, name, badge }.
 svipRoutes.get("/svip/assets", async (c) => {
   const rows = await db.select().from(svipAssets);
-  const out: Record<string, Record<string, string>> = { entry: {}, seat: {}, name: {}, badge: {} };
+  const out: Record<string, Record<string, string>> = { entry: {}, fullEntry: {}, seat: {}, name: {}, badge: {} };
   for (const r of rows) out[r.kind]![String(r.tier)] = r.svga;
   return c.json({ assets: out });
 });
