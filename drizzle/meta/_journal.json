@@ -722,6 +722,20 @@
       "when": 1796144204811,
       "tag": "0102_special_id_style",
       "breakpoints": true
+    },
+    {
+      "idx": 103,
+      "version": "7",
+      "when": 1796146739223,
+      "tag": "0103_grant_revoke",
+      "breakpoints": true
+    },
+    {
+      "idx": 104,
+      "version": "7",
+      "when": 1796146868016,
+      "tag": "0104_privacy",
+      "breakpoints": true
     }
   ]
 }

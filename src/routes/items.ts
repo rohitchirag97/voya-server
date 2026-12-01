@@ -6,7 +6,7 @@ import { users } from "../db/schema";
 import { json, requireAuth, type Env } from "../http";
 import { AppError } from "../lib/errors";
 import { requirePerm } from "../services/roles";
-import { createItem, giveToUser, listItems, recentGrants, updateItem, type ItemKind } from "../services/items";
+import { createItem, giveToUser, listItems, recentGrants, revokeGrant, updateItem, type ItemKind } from "../services/items";
 import { normalizeSpecialId } from "../services/specialIds";
 import { rewardItem } from "./events";
 
@@ -73,6 +73,7 @@ itemRoutes.patch("/admin/items/:kind{BADGE|AVATAR_FRAME|CARD_DECOR|CHAT_BUBBLE|E
 // ---------- give to user (owner only) ----------
 
 itemRoutes.use("/admin/grants", requireAuth, requirePerm("grants.give"));
+itemRoutes.use("/admin/grants/*", requireAuth, requirePerm("grants.give"));
 // Recent grants, and every item that can be given (so this works without the Items switch).
 itemRoutes.get("/admin/grants", async (c) => c.json({ grants: await recentGrants(), items: await listItems() }));
 itemRoutes.post("/admin/grants", async (c) => {
@@ -85,4 +86,10 @@ itemRoutes.post("/admin/grants", async (c) => {
     .where(id !== null ? or(eq(users.publicId, id), eq(users.specialId, b.user)) : eq(users.specialId, normalizeSpecialId(b.user)));
   if (!u) throw new AppError("USER_NOT_FOUND", 404, "No user with that ID");
   return c.json({ ...(await giveToUser(c.get("user"), u.id, b.items, b.reason)), user: u });
+
+// Take a grant back (coins that are left, badges, items, SVIP time, the Special ID voucher).
+itemRoutes.post("/admin/grants/:id/revoke", async (c) => {
+  const id = z.coerce.number().int().positive().parse(c.req.param("id"));
+  return c.json(await revokeGrant(c.get("user"), id));
+});
 });

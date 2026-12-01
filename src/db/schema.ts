@@ -109,6 +109,10 @@ export const users = pgTable(
     // Style choices: hide my Special ID from others (it still finds me in search), and my SVIP seat medal on or off.
     hideSpecialId: boolean("hide_special_id").notNull().default(false),
     showSeatMedal: boolean("show_seat_medal").notNull().default(true),
+    // Privacy (Settings > Privacy): let others open my followers/following/friends lists; let others see my online and
+    // last-seen status.
+    showFollows: boolean("show_follows").notNull().default(true),
+    showLastSeen: boolean("show_last_seen").notNull().default(true),
     // Staff role (null = regular user): a staff_roles id. "OWNER" is the owner's fixed role; the others are made in the
     // admin panel > Roles. Drives what they can do (services/roles.ts) and how they look (tick, badge, frame).
     staffRole: text("staff_role").references((): AnyPgColumn => staffRoles.id),
@@ -1250,6 +1254,10 @@ export const adminGrants = pgTable(
     reason: text("reason").notNull(),
     grantedBy: uuid("granted_by").notNull().references(() => users.id),
     failures: jsonb("failures").$type<string[]>().notNull().default([]),
+    // Revoked (admin panel > Give to user): when, by whom, and how many coins came back (the rest was already spent).
+    revokedAt: ts("revoked_at"),
+    revokedBy: uuid("revoked_by").references(() => users.id),
+    revokedCoins: integer("revoked_coins"),
     createdAt: createdAt(),
   },
   (t) => [index("admin_grants_created").on(t.createdAt)],

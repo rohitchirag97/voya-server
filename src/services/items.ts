@@ -7,7 +7,7 @@ import { config } from "../config";
 import { db, isUniqueViolation } from "../db";
 import { adminGrants, badges, cosmetics, notices, specialIdVouchers, svipGrants, userCosmetics, users, walletAccounts, walletLedger, type RewardItem, type User } from "../db/schema";
 import { AppError } from "../lib/errors";
-import { grantBadge } from "./badges";
+import { grantBadge, revokeBadge } from "./badges";
 import { checkEffect } from "./giftAdmin";
 import { normalizeSpecialId } from "./specialIds";
 
@@ -414,9 +414,50 @@ export async function giveToUser(actor: User, userId: string, items: RewardItem[
   return { id: grant.id, failures };
 }
 
+// Take back a direct grant: coins back from the wallet (what's left of them; the wallet never goes below 0), badges and
+// items removed (and unequipped), the grant's SVIP time ended, its Special ID voucher withdrawn (or the ID claimed with
+// it removed). The grant is claimed first, so it's revoked only once.
+export async function revokeGrant(actor: User, grantId: number) {
+  const [g] = await db.select().from(adminGrants).where(eq(adminGrants.id, grantId));
+  if (!g) throw new AppError("NOT_FOUND", 404, "No such grant");
+  const coins = g.items.reduce((n, i) => n + (i.type === "COINS" ? i.amount : 0), 0);
+  const taken = await db.transaction(async (tx) => {
+    const [claimed] = await tx
+      .update(adminGrants)
+      .set({ revokedAt: now(), revokedBy: actor.id })
+      .where(and(eq(adminGrants.id, grantId), isNull(adminGrants.revokedAt)))
+      .returning({ id: adminGrants.id });
+    if (!claimed) throw new AppError("ALREADY_REVOKED", 409, "This grant was already revoked");
+    let back = 0;
+    if (coins > 0) {
+      const [w] = await tx.select({ balance: walletAccounts.balance }).from(walletAccounts).where(eq(walletAccounts.userId, g.userId)).for("update");
+      back = Math.min(coins, w?.balance ?? 0);
+      if (back > 0) {
+        await tx.update(walletAccounts).set({ balance: sql`${walletAccounts.balance} - ${back}`, version: sql`${walletAccounts.version} + 1` }).where(eq(walletAccounts.userId, g.userId));
+        await tx.insert(walletLedger).values({ userId: g.userId, entryType: "ADMIN_REVOKE", amount: -back, referenceType: "ADMIN_GRANT", referenceId: String(grantId) });
+      }
+    }
+    await tx.update(adminGrants).set({ revokedCoins: back }).where(eq(adminGrants.id, grantId));
+    return back;
+  });
+  const source = `grant:${grantId}`;
+  for (const item of g.items) {
+    if (item.type === "BADGE") await revokeBadge(g.userId, item.id);
+    else if (item.type === "ITEM") await db.delete(userCosmetics).where(and(eq(userCosmetics.userId, g.userId), eq(userCosmetics.cosmeticId, item.id)));
+    else if (item.type === "SVIP") await db.delete(svipGrants).where(and(eq(svipGrants.userId, g.userId), eq(svipGrants.source, source)));
+    else if (item.type === "SPECIAL_ID") {
+      const vouchers = await db.delete(specialIdVouchers).where(and(eq(specialIdVouchers.userId, g.userId), eq(specialIdVouchers.source, source))).returning();
+      for (const v of vouchers)
+        if (v.specialId) await db.update(users).set({ specialId: null, specialIdExpiresAt: null, updatedAt: now() }).where(and(eq(users.id, g.userId), eq(users.specialId, v.specialId)));
+    }
+  }
+  await sweepExpired(); // takes off anything they were wearing that they no longer own
+  return { coinsTaken: taken, coinsShort: coins - taken };
+}
+
 export const recentGrants = () =>
   db
-    .select({ id: adminGrants.id, items: adminGrants.items, reason: adminGrants.reason, failures: adminGrants.failures, createdAt: adminGrants.createdAt, userId: adminGrants.userId, userName: users.displayName, publicId: users.publicId, by: sql<string | null>`(select display_name from users g where g.id = ${adminGrants.grantedBy})` })
+    .select({ id: adminGrants.id, items: adminGrants.items, reason: adminGrants.reason, failures: adminGrants.failures, createdAt: adminGrants.createdAt, revokedAt: adminGrants.revokedAt, revokedCoins: adminGrants.revokedCoins, userId: adminGrants.userId, userName: users.displayName, publicId: users.publicId, by: sql<string | null>`(select display_name from users g where g.id = ${adminGrants.grantedBy})` })
     .from(adminGrants)
     .innerJoin(users, eq(users.id, adminGrants.userId))
     .orderBy(desc(adminGrants.id))

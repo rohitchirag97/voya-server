@@ -27,6 +27,7 @@ export const SVIP_PERKS = {
   seatBadge: 1, // the tier's medal plays over your seat as you take it
   gifAvatar: 3, // animated GIF profile picture (hidden again if the tier lapses)
   invisibleVisits: 4, // opening a profile doesn't add you to its Visitors
+  privacy: 4, // hide your followers/following lists and your online/last seen (Settings > Privacy)
   nameDecor: 4, // an animated shimmer on your name (profile, profile card, seat)
   antiKick: 5, // room owners/admins with a lower tier can't kick, mute or unseat you
   profileBadge: 5, // an animated title badge on your profile and profile card
@@ -42,6 +43,7 @@ export const SVIP_PERK_TEXT: { key: keyof typeof SVIP_PERKS; title: string; deta
   { key: "profileBadge", title: "Profile title badge", detail: "An animated title badge on your profile and profile card" },
   { key: "gifAvatar", title: "Animated profile picture", detail: "Use a GIF as your profile picture" },
   { key: "invisibleVisits", title: "Invisible visits", detail: "Visit profiles without showing in their Visitors" },
+  { key: "privacy", title: "Privacy", detail: "Hide your followers, following and last seen from others" },
   { key: "antiKick", title: "Kick protection", detail: "Owners and admins below your tier can't kick, mute or unseat you" },
 ];
 

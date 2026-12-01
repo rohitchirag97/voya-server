@@ -4030,6 +4030,18 @@ describe("give to user", () => {
     expect((await api("GET", `/notices/${receipt.id}`, other.token)).status).toBe(404);
     expect((await api("GET", "/notices/inbox", other.token)).body.notices.some((n: any) => n.id === receipt.id)).toBe(false);
     expect((await api("GET", "/notices", lucky.token)).body.notices.some((n: any) => n.id === receipt.id)).toBe(false);
+
+    // Revoke: owner only; coins come back (only what's left), items go and are taken off; only once.
+    const grantId = (await api("GET", "/admin/grants", boss.token)).body.grants[0].id;
+    expect((await api("POST", `/admin/grants/${grantId}/revoke`, adm.token)).status).toBe(403);
+    const revoked = await api("POST", `/admin/grants/${grantId}/revoke`, boss.token);
+    expect(revoked.body).toMatchObject({ coinsTaken: 700, coinsShort: 0 });
+    expect((await api("GET", "/wallet", lucky.token)).body.balance).toBe(before);
+    const mine = (await api("GET", "/me/items", lucky.token)).body;
+    expect(mine.items.some((i: any) => i.id === mallFrame || i.id === card)).toBe(false);
+    expect(mine.equipped).toMatchObject({ avatarFrameId: null, cardDecorId: null });
+    expect((await api("POST", `/admin/grants/${grantId}/revoke`, boss.token)).body.error.code).toBe("ALREADY_REVOKED");
+    expect((await api("GET", "/admin/grants", boss.token)).body.grants[0]).toMatchObject({ id: grantId, revokedCoins: 700, revokedAt: expect.any(String) });
   });
 });
 
@@ -4329,4 +4341,33 @@ test("coin audit shows both sides of a gift: coins out for the sender, diamonds 
   expect(diamonds.rows[0].txnId).toStartWith("DTX");
   expect(diamonds.rows[0].reference).toContain(`gift from ${fan.handle}`);
   expect(diamonds.check.diamonds.mismatched).toBe(0);
+});
+
+describe("privacy", () => {
+  test("hidden follower lists and hidden last seen: others are refused or see nothing; I still see mine", async () => {
+    const [a, b] = [await signup("pva"), await signup("pvb")];
+    await api("POST", `/users/${a.id}/follow`, b.token);
+    // Default: visible.
+    expect((await api("GET", `/users/${a.id}/followers`, b.token)).body.people).toHaveLength(1);
+    expect((await api("GET", `/users/${a.id}`, b.token)).body.followsHidden).toBe(false);
+
+    // An SVIP4 perk: refused below it.
+    expect((await api("PATCH", "/me/style", a.token, { showFollows: false })).body.error.code).toBe("SVIP_REQUIRED");
+    const svip4 = () =>
+      db.execute(sql`insert into recharges (user_id, package_id, coins, price_paise, provider, idempotency_key, created_at)
+        values (${a.id}, 'test', 60_00_000, 60_00_000, 'DEV', ${crypto.randomUUID()}, now())`);
+    await svip4();
+    expect((await api("PATCH", "/me/style", a.token, { showFollows: false, showLastSeen: false })).body).toMatchObject({ showFollows: false, showLastSeen: false });
+    for (const list of ["followers", "following", "friends"])
+      expect((await api("GET", `/users/${a.id}/${list}`, b.token)).body.error.code).toBe("FOLLOWS_HIDDEN");
+    expect((await api("GET", `/users/${a.id}/followers`, a.token)).body.people).toHaveLength(1); // still mine to see
+    const seen = (await api("GET", `/users/${a.id}`, b.token)).body;
+    expect(seen).toMatchObject({ followsHidden: true, online: false, lastSeenAt: null, followers: 1 }); // counts still show
+    expect((await api("POST", "/users/presence", b.token, { ids: [a.id] })).body.presence[0]).toEqual({ userId: a.id, lastSeenAt: null, online: false });
+    expect((await api("GET", `/users/${a.id}`, a.token)).body).toMatchObject({ showFollows: false, showLastSeen: false, followsHidden: false });
+    // The tier lapses (its recharge moves to an older month): the privacy stops applying, the setting stays.
+    await db.execute(sql`update recharges set created_at = created_at - interval '40 days' where user_id = ${a.id}`);
+    expect((await api("GET", `/users/${a.id}/followers`, b.token)).body.people).toHaveLength(1);
+    expect((await api("GET", `/users/${a.id}`, b.token)).body.followsHidden).toBe(false);
+  });
 });

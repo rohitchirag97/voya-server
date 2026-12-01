@@ -19,7 +19,7 @@ import { onBlock, relationshipsOf } from "../services/cp";
 import { myFamily } from "../services/families";
 import { pushDm } from "../services/dmPush";
 import { ejectBlocked, findRoomByNumber, shownSpecialId, userSummary } from "../services/rooms";
-import { cosmeticMinSvip, SVIP_PERKS, svipOf, svipStatus, visibleAvatar, wearable } from "../services/svip";
+import { cosmeticMinSvip, SVIP_PERKS, svipOf, svipSql, svipStatus, visibleAvatar, wearable } from "../services/svip";
 import { claimSpecialId, openVouchers, ownedCosmetics, ownsCosmetic } from "../services/items";
 import { permissionsOf, publicRoles } from "../services/roles";
 import { nameError, normalizeName } from "../lib/displayName";
@@ -321,11 +321,18 @@ account.patch("/me/cosmetics", async (c) => {
   return c.json({ ...publicUser(u!), ...(await decorationsOf(u!)) });
 });
 
-// Style switches: hide my Special ID from others; show my SVIP seat medal or not.
+// Style and privacy switches: hide my Special ID from others; show my SVIP seat medal or not; let others see my
+// followers/following and my online/last-seen status.
 account.patch("/me/style", async (c) => {
-  const b = await json(c, z.object({ hideSpecialId: z.boolean().optional(), showSeatMedal: z.boolean().optional() }));
+  const b = await json(
+    c,
+    z.object({ hideSpecialId: z.boolean().optional(), showSeatMedal: z.boolean().optional(), showFollows: z.boolean().optional(), showLastSeen: z.boolean().optional() }),
+  );
+  // Hiding lists or last seen is an SVIP perk; showing them again is always allowed.
+  if ((b.showFollows === false || b.showLastSeen === false) && (await svipOf(c.get("user").id)) < SVIP_PERKS.privacy)
+    throw new AppError("SVIP_REQUIRED", 403, `Privacy settings are an SVIP${SVIP_PERKS.privacy} perk`);
   const [u] = await db.update(users).set({ ...b, updatedAt: new Date() }).where(eq(users.id, c.get("user").id)).returning();
-  return c.json({ hideSpecialId: u!.hideSpecialId, showSeatMedal: u!.showSeatMedal });
+  return c.json({ hideSpecialId: u!.hideSpecialId, showSeatMedal: u!.showSeatMedal, showFollows: u!.showFollows, showLastSeen: u!.showLastSeen });
 });
 
 // My items: frames, profile cards, bubbles and entry effects I own (won, given, or bought) (with when each ends), what I'm wearing, and Special ID
@@ -409,7 +416,8 @@ async function profileOf(u: typeof users.$inferSelect, me: string) {
     ...publicUser(u),
     system: u.phone === SYSTEM_PHONE, // the Recharge Notification account: not visitable, shown verified
     specialId: u.hideSpecialId && id !== me ? null : u.specialId, // hidden from others if they chose so
-    ...(id === me && { hideSpecialId: u.hideSpecialId, showSeatMedal: u.showSeatMedal }),
+    ...(id === me && { hideSpecialId: u.hideSpecialId, showSeatMedal: u.showSeatMedal, showFollows: u.showFollows, showLastSeen: u.showLastSeen }),
+    followsHidden: id !== me && !u.showFollows && svip >= SVIP_PERKS.privacy, // their lists are private (counts still show)
     avatarUrl: visibleAvatar(u.avatarUrl, svip), // a GIF only while they have SVIP3+
     followers: followers!.n,
     following: following!.n,
@@ -424,8 +432,8 @@ async function profileOf(u: typeof users.$inferSelect, me: string) {
     ...(await badgesWithWall(u)),
     svip,
     inRoom: await currentRoom(u.id), // the live room they're in right now, so visitors can join them
-    online: isOnline(u.id), // app open right now
-    lastSeenAt: u.lastSeenAt, // when they were last around (shown when not online)
+    online: (isMe || u.showLastSeen || svip < SVIP_PERKS.privacy) && isOnline(u.id), // app open right now (hidden if they chose so, while SVIP4+)
+    lastSeenAt: isMe || u.showLastSeen || svip < SVIP_PERKS.privacy ? u.lastSeenAt : null, // when they were last around (shown when not online)
     week: await weeklyGiftStats(u.id), // gift contribution / charisma since Monday
     relationships: await relationshipsOf(u.id), // active CPs (Love, Best friends, Brother/Sister)
     family: (await myFamily(u.id)).family, // { familyId, name, role } or null
@@ -436,6 +444,12 @@ async function profileOf(u: typeof users.$inferSelect, me: string) {
 
 // People lists, newest first. Cursor = the last row's timestamp (ISO). isFollowing = do I follow them; followsMe = do
 // they follow me (both = friends).
+// Someone who keeps their lists private: only they can open them.
+async function assertFollowsVisible(id: string, me: string) {
+  if (id === me) return;
+  const [u] = await db.select({ showFollows: users.showFollows, svip: svipSql }).from(users).where(eq(users.id, id));
+  if (u && !u.showFollows && u.svip >= SVIP_PERKS.privacy) throw new AppError("FOLLOWS_HIDDEN", 403, "They keep their followers and following private");
+}
 const pageQuery = z.object({ cursor: z.iso.datetime().optional(), limit: z.coerce.number().int().min(1).max(50).default(30) });
 const iFollow = (me: string) => sql<boolean>`exists(select 1 from ${follows} f2 where f2.follower_id = ${me} and f2.followed_id = ${users.id})`;
 const followsMe = (me: string) => sql<boolean>`exists(select 1 from ${follows} f3 where f3.follower_id = ${users.id} and f3.followed_id = ${me})`;
@@ -448,6 +462,7 @@ const page = <T extends { at: Date }>(rows: T[], limit: number) => ({
 account.get("/users/:userId/followers", async (c) => {
   const id = schemas.uuid.parse(c.req.param("userId"));
   const q = pageQuery.parse(c.req.query());
+  await assertFollowsVisible(id, c.get("user").id);
   const rows = await db
     .select({ ...personCols(c.get("user").id), at: follows.createdAt })
     .from(follows)
@@ -461,6 +476,7 @@ account.get("/users/:userId/followers", async (c) => {
 account.get("/users/:userId/following", async (c) => {
   const id = schemas.uuid.parse(c.req.param("userId"));
   const q = pageQuery.parse(c.req.query());
+  await assertFollowsVisible(id, c.get("user").id);
   const rows = await db
     .select({ ...personCols(c.get("user").id), at: follows.createdAt })
     .from(follows)
@@ -475,6 +491,7 @@ account.get("/users/:userId/following", async (c) => {
 account.get("/users/:userId/friends", async (c) => {
   const id = schemas.uuid.parse(c.req.param("userId"));
   const q = pageQuery.parse(c.req.query());
+  await assertFollowsVisible(id, c.get("user").id);
   const rows = await db
     .select({ ...personCols(c.get("user").id), at: follows.createdAt })
     .from(follows)
@@ -495,15 +512,20 @@ account.get("/users/:userId/friends", async (c) => {
 // Online now / last seen, for a list of people (inbox rows, chat header).
 account.post("/users/presence", async (c) => {
   const { ids } = await json(c, z.object({ ids: z.array(schemas.uuid).min(1).max(100) }));
-  const rows = await db.select({ userId: users.id, lastSeenAt: users.lastSeenAt }).from(users).where(inArray(users.id, [...new Set(ids)]));
-  return c.json({ presence: rows.map((r) => ({ ...r, online: isOnline(r.userId) })) });
+  const me = c.get("user").id;
+  const rows = await db
+    .select({ userId: users.id, lastSeenAt: users.lastSeenAt, show: sql<boolean>`(${users.showLastSeen} or ${svipSql} < ${SVIP_PERKS.privacy})` })
+    .from(users)
+    .where(inArray(users.id, [...new Set(ids)]));
+  // Someone who hides it shows neither (to others).
+  return c.json({ presence: rows.map(({ show, ...r }) => (show || r.userId === me ? { ...r, online: isOnline(r.userId) } : { userId: r.userId, lastSeenAt: null, online: false })) });
 });
 
 // My friends (we follow each other), for inviting them to a room.
 account.get("/me/friends", async (c) => {
   const me = c.get("user").id;
   const friends = await db
-    .select(userSummary)
+    .select({ ...userSummary, show: sql<boolean>`(${users.showLastSeen} or ${svipSql} < ${SVIP_PERKS.privacy})` })
     .from(users)
     .where(
       sql`${users.id} in (select a.followed_id from ${follows} a join ${follows} b on b.follower_id = a.followed_id and b.followed_id = a.follower_id where a.follower_id = ${me})`,
@@ -511,7 +533,7 @@ account.get("/me/friends", async (c) => {
     .orderBy(asc(users.displayName))
     .limit(500);
   // Online first (they can get an invite banner right now), then by name.
-  return c.json({ friends: friends.map((f) => ({ ...f, online: isOnline(f.userId) })).sort((a, b) => Number(b.online) - Number(a.online)) });
+  return c.json({ friends: friends.map(({ show, ...f }) => ({ ...f, online: show && isOnline(f.userId) })).sort((a, b) => Number(b.online) - Number(a.online)) });
 });
 
 // Who liked my profile, newest first, with when. Only the owner sees it.
