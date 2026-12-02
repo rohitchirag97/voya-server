@@ -509,16 +509,21 @@ account.get("/users/:userId/friends", async (c) => {
 });
 
 // Only your own visitors: most recent visit first, with how many times they came.
-// Online now / last seen, for a list of people (inbox rows, chat header).
+// Online now / last seen, and who they are now, for a list of people (inbox rows, chat header).
 account.post("/users/presence", async (c) => {
   const { ids } = await json(c, z.object({ ids: z.array(schemas.uuid).min(1).max(100) }));
   const me = c.get("user").id;
   const rows = await db
-    .select({ userId: users.id, lastSeenAt: users.lastSeenAt, show: sql<boolean>`(${users.showLastSeen} or ${svipSql} < ${SVIP_PERKS.privacy})` })
+    .select({ user: userSummary, lastSeenAt: users.lastSeenAt, show: sql<boolean>`(${users.showLastSeen} or ${svipSql} < ${SVIP_PERKS.privacy})` })
     .from(users)
     .where(inArray(users.id, [...new Set(ids)]));
-  // Someone who hides it shows neither (to others).
-  return c.json({ presence: rows.map(({ show, ...r }) => (show || r.userId === me ? { ...r, online: isOnline(r.userId) } : { userId: r.userId, lastSeenAt: null, online: false })) });
+  // Someone who hides it shows neither (to others). `user`: their name, level, SVIP… as of now, so a saved chat's copy
+  // can be brought up to date.
+  return c.json({
+    presence: rows.map(({ show, user, lastSeenAt }) =>
+      show || user.userId === me ? { userId: user.userId, lastSeenAt, online: isOnline(user.userId), user } : { userId: user.userId, lastSeenAt: null, online: false, user },
+    ),
+  });
 });
 
 // My friends (we follow each other), for inviting them to a room.

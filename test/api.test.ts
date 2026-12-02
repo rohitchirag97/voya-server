@@ -327,7 +327,7 @@ describe("svip", () => {
     await new Promise<void>((r) => s.once("connect", () => r()));
     const got: any[] = [];
     s.on("app:announce", (a) => got.push(a));
-    await paid(u.id, 4_600, "this"); // 4,60,000 coins so far; the ₹499 package (49,900 coins) crosses 5,00,000 → SVIP1
+    await paid(u.id, 4_700, "this"); // 4,70,000 coins so far; the ₹499 package (42,415 coins) crosses 5,00,000 → SVIP1
     expect((await api("POST", "/wallet/recharge", u.token, { packageId: "coins_49900" }, { "Idempotency-Key": crypto.randomUUID() })).status).toBe(200);
     await Bun.sleep(300);
     expect(got).toEqual(
@@ -509,13 +509,13 @@ describe("levels and recharge", () => {
     const me = async () => (await api("GET", "/me", u.token)).body;
     expect((await me()).level).toMatchObject({ level: 0, xp: 0 });
     const packages = (await api("GET", "/wallet/packages", u.token)).body;
-    expect(packages.map((p: any) => [p.coins, p.pricePaise])).toEqual([[1000, 1000], [5000, 5000], [9900, 9900], [49900, 49900], [99900, 99900], [499900, 499900]]); // ₹1 = 100 coins, no bonus
+    expect(packages.map((p: any) => [p.coins, p.pricePaise])).toEqual([[850, 1000], [4250, 5000], [8415, 9900], [42415, 49900], [84915, 99900], [424915, 499900]]); // ₹1 = 85 coins in the app, no bonus
 
     const buy = (packageId: string, key: string) => api("POST", "/wallet/recharge", u.token, { packageId }, { "Idempotency-Key": key });
     const before = (await api("GET", "/wallet", u.token)).body.balance;
-    // ₹99 for 9,900 coins → 9,900 XP: level 0 → Lv 1 (Lv 2 needs 10,000).
+    // ₹99 for 8,415 coins → 8,415 XP: level 0 → Lv 1 (Lv 2 needs 10,000).
     const r1 = await buy("coins_9900", "r1");
-    expect(r1.body).toMatchObject({ balance: before + 9900, leveledUp: true, level: { level: 1, xp: 9900 } });
+    expect(r1.body).toMatchObject({ balance: before + 8415, leveledUp: true, level: { level: 1, xp: 8415 } });
     // Retry: no second credit.
     expect((await buy("coins_9900", "r1")).body.replayed).toBe(true);
     await Bun.sleep(100);
@@ -523,7 +523,7 @@ describe("levels and recharge", () => {
     const notices = (await api("GET", "/dm/pending", u.token)).body.messages;
     expect(notices).toEqual([
       expect.objectContaining({
-        notice: { kind: "RECHARGE", status: "SUCCESS", coins: 9900, balance: before + 9900, txnId: expect.stringMatching(/^TXN\d+$/), paidRupees: 99 },
+        notice: { kind: "RECHARGE", status: "SUCCESS", coins: 8415, balance: before + 8415, txnId: expect.stringMatching(/^TXN\d+$/), paidRupees: 99 },
         sender: expect.objectContaining({ displayName: "Recharge Notification", staffRole: "SUPPORT", system: true }),
       }),
     ]);
@@ -532,13 +532,13 @@ describe("levels and recharge", () => {
     expect((await api("GET", `/users/${botId}`, u.token)).body.error.code).toBe("SYSTEM_ACCOUNT");
     expect((await api("POST", `/users/${botId}/follow`, u.token)).body.error.code).toBe("SYSTEM_ACCOUNT");
     expect((await api("POST", "/users/cards", u.token, { ids: [botId] })).body.profiles[0]).toMatchObject({ system: true });
-    expect((await api("GET", "/wallet", u.token)).body.balance).toBe(before + 9900);
+    expect((await api("GET", "/wallet", u.token)).body.balance).toBe(before + 8415);
     expect((await buy("coins_49900", "r1")).body.error.code).toBe("IDEMPOTENCY_CONFLICT");
     expect((await buy("nope", "r9")).body.error.code).toBe("INVALID_PACKAGE");
 
-    // 9,900 + 49,900 = 59,800 XP → Lv 3 (needs 30,000; Lv 4 needs 60,000).
+    // 8,415 + 42,415 = 50,830 XP → Lv 3 (needs 30,000; Lv 4 needs 60,000).
     const r2 = await buy("coins_49900", "r2");
-    expect(r2.body).toMatchObject({ leveledUp: true, level: { level: 3, xp: 59_800, levelXp: 29_800, levelXpNeeded: 30_000 } });
+    expect(r2.body).toMatchObject({ leveledUp: true, level: { level: 3, xp: 50_830, levelXp: 20_830, levelXpNeeded: 30_000 } });
     expect((await me()).level.level).toBe(3);
 
     // Spending coins never lowers the level; the ledger still matches the balance.
@@ -1501,6 +1501,18 @@ describe("coin sellers", () => {
     expect((await api("GET", `/users/${a.id}`, b.token)).body.badges.some((x: any) => x.id === "coin_seller")).toBe(false);
     expect((await api("GET", "/coin-sellers", b.token)).body.sellers.some((s: any) => s.userId === a.id)).toBe(false);
   });
+
+  test("a seller sets the payments they accept; others can't", async () => {
+    const a = await signup("selpay");
+    const b = await signup("selpayb");
+    expect((await api("PUT", "/coin-sellers/me/pay-methods", a.token, { methods: ["upi"] })).body.error.code).toBe("NOT_A_SELLER");
+    await decideCoinSeller(a.id, true);
+    expect((await api("PUT", "/coin-sellers/me/pay-methods", a.token, { methods: ["cash"] })).status).toBe(400);
+    expect((await api("PUT", "/coin-sellers/me/pay-methods", a.token, { methods: ["bank", "upi", "bank"] })).body.payMethods).toEqual(["upi", "bank"]);
+    const list = (await api("GET", "/coin-sellers", b.token)).body.sellers;
+    expect(list.find((s: any) => s.userId === a.id).payMethods).toEqual(["upi", "bank"]);
+    expect((await api("GET", "/coin-sellers/wallet", a.token)).body.payMethods).toEqual(["upi", "bank"]);
+  });
 });
 
 describe("staff console and seller wallets", () => {
@@ -1573,7 +1585,7 @@ describe("staff console and seller wallets", () => {
     expect(await badgeIds(seller.id, buyer.token)).toContain("coin_seller");
 
     const k = key();
-    expect((await api("POST", `/admin/coin-sellers/${seller.id}/mint`, adm.token, { amount: 1000, idempotencyKey: k })).body.balance).toBe(1000);
+    expect((await api("POST", `/admin/coin-sellers/${seller.id}/mint`, adm.token, { amount: 1000, idempotencyKey: k })).body).toEqual({ balance: 1000, rupees: 8.5 }); // the seller pays ₹8.50 upfront
     expect((await api("POST", `/admin/coin-sellers/${seller.id}/mint`, adm.token, { amount: 1000, idempotencyKey: k })).body.error.code).toBe("DUPLICATE_REQUEST");
     expect((await api("POST", `/admin/coin-sellers/${buyer.id}/mint`, adm.token, { amount: 5, idempotencyKey: key() })).body.error.code).toBe("NOT_A_SELLER");
     expect((await api("POST", `/admin/coin-sellers/${seller.id}/mint`, seller.token, { amount: 5, idempotencyKey: key() })).status).toBe(403);
@@ -3251,17 +3263,20 @@ describe("Host month: mic time, diamonds and level", () => {
       (${h.id}, ${agencyId}, (${thisMonth} - interval '1 month')::date, 900000)`); // last month's pool: doesn't count
 
     const month = (await api("GET", "/agencies/me", h.token)).body.month;
-    expect(month).toMatchObject({ diamonds: 60000, micMinutes: 1630, level: 3, salary: 2600, paidIn: "CASH", agencyBonus: 260 });
-    expect(month.next).toMatchObject({ level: 4, diamonds: 100000, minutes: 1500 });
+    // 1630 min is short of level 1's 30 h, but level 2 (43,000) needs no mic time.
+    expect(month).toMatchObject({ diamonds: 60000, micMinutes: 1630, level: 2, salary: 215, agencyBonus: 53.75 });
+    expect(month.next).toMatchObject({ level: 3, diamonds: 74000, minutes: 0, salary: 370 });
+    expect((await api("GET", "/agencies/me", h.token)).body.salaryInCoins).toBe(false);
 
     const view = (await api("GET", "/agencies/owned", owner.token)).body;
-    expect(view.people[0]).toMatchObject({ userId: h.id, month: { level: 3 } });
-    expect(view.totals).toEqual({ diamonds: 60000, salaries: 2600, agencyBonus: 260 });
-    expect((await api("GET", "/agencies/levels", h.token)).body.levels).toHaveLength(15);
+    expect(view.people[0]).toMatchObject({ userId: h.id, month: { level: 2 } });
+    expect(view.totals).toEqual({ diamonds: 60000, salaries: 215, agencyBonus: 53.75 });
+    expect((await api("GET", "/agencies/levels", h.token)).body.levels).toHaveLength(30);
     // The same table, public, for the website's /salary page.
     const policy = (await api("GET", "/salary-policy")).body;
-    expect(policy.levels[2]).toMatchObject({ level: 3, diamonds: 50000, hours: 20, bonusPct: 4, bonusDiamonds: 2000, salary: 2600 });
-    expect(policy).toMatchObject({ coinLevels: 2, agencyShare: 0.1, rupeesPerDiamond: 0.05, diamondSharePercent: 70, rupeesPerCoin: 0.1, minWithdrawalRupees: 500 });
+    expect(policy.levels[0]).toMatchObject({ level: 1, diamonds: 15000, hours: 30, salary: 75 });
+    expect(policy.levels[29]).toMatchObject({ level: 30, diamonds: 52_000_000, hours: 0, salary: 260_000 });
+    expect(policy).toMatchObject({ agencyShare: 0.25, coinBonus: 0.2, agencyMinHosts: 10, rupeesPerDiamond: 0.005, diamondSharePercent: 70, rupeesPerCoin: 0.01, minWithdrawalRupees: 500 });
   });
 });
 
@@ -3294,17 +3309,18 @@ describe("Salaries and withdrawals", () => {
     expect(after[0]!.converted).toBe(350);
   });
 
-  test("staff pay a finished month once: salary minus early conversions, coins for levels 1-2, cash above, 10% to the owner", async () => {
+  test("staff pay a finished month once: salary minus early conversions, cash or coins +20% as chosen, 25% to the owner", async () => {
     const { adm, owner, h, agencyId } = await agencyWithHost("pay");
     const small = await signup("paysmall");
     await api("POST", "/agencies/owned/invite", owner.token, { user: small.handle });
     await api("POST", "/agencies/me/accept", small.token);
     const month = await lastMonth();
     const { roomId } = await liveRoom();
-    // Last month: h earned 60,000 (Level 3 with 20 h), converted 10,000 early; small earned 12,000 (Level 1 with 10 h).
+    // Last month: h earned 60,000 (Level 2, cash), converted 10,000 early; small earned 20,000 with 32 h (Level 1), takes coins.
     await db.execute(sql`insert into host_months (user_id, agency_id, month, earned, converted) values
-      (${h.id}, ${agencyId}, ${month + "-01"}, 60000, 10000), (${small.id}, ${agencyId}, ${month + "-01"}, 12000, 0)`);
-    for (const [u, days] of [[h.id, 11], [small.id, 6]] as const)
+      (${h.id}, ${agencyId}, ${month + "-01"}, 60000, 10000), (${small.id}, ${agencyId}, ${month + "-01"}, 20000, 0)`);
+    expect((await api("PUT", "/agencies/me/salary-payout", small.token, { inCoins: true })).body.salaryInCoins).toBe(true);
+    for (const [u, days] of [[h.id, 11], [small.id, 17]] as const)
       for (let d = 1; d < days; d++)
         await db.execute(sql`insert into mic_sessions (user_id, room_id, agency_id, started_at, last_at) values (${u}, ${roomId}, ${agencyId},
           (${month + "-01"}::timestamp + ${`${d} days 18:00`}::interval) at time zone 'Asia/Kolkata', (${month + "-01"}::timestamp + ${`${d} days 20:00`}::interval) at time zone 'Asia/Kolkata')`);
@@ -3312,10 +3328,10 @@ describe("Salaries and withdrawals", () => {
     const sheet = (await api("GET", `/admin/salaries/${month}`, adm.token)).body;
     expect(sheet.over).toBe(true);
     const line = (id: string) => sheet.hosts.find((x: any) => x.user.userId === id);
-    expect(line(h.id)).toMatchObject({ level: 3, micMinutes: 1200, grossPaise: 260000, converted: 10000, payPaise: 210000, paidIn: "CASH", paid: false });
-    expect(line(small.id)).toMatchObject({ level: 1, grossPaise: 50000, payPaise: 50000, paidIn: "COINS" });
+    expect(line(h.id)).toMatchObject({ level: 2, micMinutes: 1200, grossPaise: 21500, converted: 10000, payPaise: 16500, paidIn: "CASH", coins: 0, paid: false });
+    expect(line(small.id)).toMatchObject({ level: 1, micMinutes: 1920, grossPaise: 7500, payPaise: 7500, paidIn: "COINS", coins: 9000 });
     const ownerLine = sheet.owners.find((o: any) => o.agency.agencyId === agencyId); // the sheet covers every agency
-    expect(ownerLine).toMatchObject({ user: { userId: owner.id }, payPaise: 31000, paid: false }); // 10% of 2,600 + 500
+    expect(ownerLine).toMatchObject({ user: { userId: owner.id }, payPaise: 7250, leveledHosts: 2, belowMinimum: true, paid: false }); // 25% of 215 + 75
 
     const thisMonth = (await db.execute<{ m: string }>(sql`select to_char(now() at time zone 'Asia/Kolkata', 'YYYY-MM') as m`)).rows[0]!.m;
     expect((await api("POST", `/admin/salaries/${thisMonth}/pay`, adm.token)).body.error.code).toBe("MONTH_NOT_OVER");
@@ -3326,12 +3342,28 @@ describe("Salaries and withdrawals", () => {
     expect(paid.hosts.every((x: any) => x.paid)).toBe(true);
     expect((await api("POST", `/admin/salaries/${month}/pay`, adm.token)).body.error.code).toBe("ALREADY_PAID");
 
-    expect((await api("GET", "/cash", h.token)).body.balancePaise).toBe(210000);
-    expect((await api("GET", "/cash", owner.token)).body.balancePaise).toBe(31000);
-    expect((await api("GET", "/wallet", small.token)).body.balance).toBe(coinsBefore + 5000); // ₹500 as coins
+    expect((await api("GET", "/cash", h.token)).body.balancePaise).toBe(16500);
+    expect((await api("GET", "/cash", owner.token)).body.balancePaise).toBe(7250);
+    expect((await api("GET", "/wallet", small.token)).body.balance).toBe(coinsBefore + 9000); // ₹75 as coins, +20%
     const { rows } = await db.execute<{ n: number }>(sql`select count(*)::int as n from host_months where agency_id = ${agencyId} and settled_at is null`);
     expect(rows[0]!.n).toBe(0); // pools settled: what's left lapses
     expect((await api("GET", "/wallet/diamonds", h.token)).body.pool).toBe(0);
+  });
+
+  test("room owners get 15% of last week's room gift coins on Monday, once", async () => {
+    const { payRoomRewards } = await import("../src/services/roomRewards");
+    const { host, roomId } = await liveRoom();
+    const fan = await signup("rrfan");
+    const [gift] = (await db.execute<{ id: string }>(sql`select id from gift_catalog limit 1`)).rows;
+    const at = (offset: string) => sql`(date_trunc('week', now() at time zone 'Asia/Kolkata') + ${offset}::interval) at time zone 'Asia/Kolkata'`;
+    for (const [coins, when] of [[1000, "-6 days"], [2001, "-1 minute"], [5000, "1 minute"], [9000, "-8 days"]] as const) // last week: 3,001; this week and the week before: not yet / not counted
+      await db.execute(sql`insert into gift_transactions (sender_id, recipient_id, gift_id, room_id, recipient_seat_index, quantity, coins_debited, idempotency_key, created_at)
+        values (${fan.id}, ${host.id}, ${gift!.id}, ${roomId}, 0, 1, ${coins}, ${crypto.randomUUID()}, ${at(when)})`);
+    const before = (await api("GET", "/wallet", host.token)).body.balance;
+    await payRoomRewards();
+    expect((await api("GET", "/wallet", host.token)).body.balance).toBe(before + 450); // floor(3,001 × 15%)
+    await payRoomRewards(); // hourly runs: no second payment
+    expect((await api("GET", "/wallet", host.token)).body.balance).toBe(before + 450);
   });
 
   test("withdrawals: bank details first, ₹500 minimum, one at a time; staff pay or reject (money returns)", async () => {
@@ -4265,15 +4297,15 @@ describe("google play recharge", () => {
       const before = (await api("GET", "/wallet", u.token)).body.balance;
       const first = await buy(u.token, "ok");
       expect(first.status).toBe(200);
-      expect(first.body.balance).toBe(before + 1000);
+      expect(first.body.balance).toBe(before + 850);
       expect(first.body.recharge.provider).toBe("GOOGLE_TEST"); // license tester
-      expect((await buy(u.token, "ok")).body).toMatchObject({ replayed: true, balance: before + 1000 }); // app resends after a crash
+      expect((await buy(u.token, "ok")).body).toMatchObject({ replayed: true, balance: before + 850 }); // app resends after a crash
       expect((await buy(other.token, "ok")).status).toBe(400); // tagged with the buyer's ID
       expect((await buy(u.token, "pending")).status).toBe(409);
       expect((await buy(u.token, "used")).status).toBe(400);
       expect((await buy(u.token, "nope")).status).toBe(400);
       expect((await buy(u.token, "ok", "coins_5000")).status).toBe(409); // same token, different product
-      expect((await api("GET", "/wallet", u.token)).body.balance).toBe(before + 1000);
+      expect((await api("GET", "/wallet", u.token)).body.balance).toBe(before + 850);
 
       // Admin > Purchases lists it with Google's order number.
       const adm = await signup("gpadmin");
@@ -4281,7 +4313,7 @@ describe("google play recharge", () => {
       await db.execute(sql`update users set staff_role = 'OWNER' where id = ${adm.id}`);
       const list = (await api("GET", `/admin/purchases?source=test&user=${u.handle}`, adm.token)).body;
       expect(list.rows).toHaveLength(1);
-      expect(list.rows[0]).toMatchObject({ userId: u.id, packageId: "coins_1000", coins: 1000, rupees: 10, source: "GOOGLE_TEST", orderId: "GPA.1234-5678-9012-34567" });
+      expect(list.rows[0]).toMatchObject({ userId: u.id, packageId: "coins_1000", coins: 850, rupees: 10, source: "GOOGLE_TEST", orderId: "GPA.1234-5678-9012-34567" });
       expect(list.totals).toMatchObject({ count: 1, rupees: 10, buyers: 1 });
       expect((await api("GET", `/admin/purchases?source=google&user=${u.handle}`, adm.token)).body.rows).toHaveLength(0);
     } finally {
@@ -4363,11 +4395,47 @@ describe("privacy", () => {
     expect((await api("GET", `/users/${a.id}/followers`, a.token)).body.people).toHaveLength(1); // still mine to see
     const seen = (await api("GET", `/users/${a.id}`, b.token)).body;
     expect(seen).toMatchObject({ followsHidden: true, online: false, lastSeenAt: null, followers: 1 }); // counts still show
-    expect((await api("POST", "/users/presence", b.token, { ids: [a.id] })).body.presence[0]).toEqual({ userId: a.id, lastSeenAt: null, online: false });
+    expect((await api("POST", "/users/presence", b.token, { ids: [a.id] })).body.presence[0]).toMatchObject({ userId: a.id, lastSeenAt: null, online: false, user: { userId: a.id, level: expect.any(Number) } });
     expect((await api("GET", `/users/${a.id}`, a.token)).body).toMatchObject({ showFollows: false, showLastSeen: false, followsHidden: false });
     // The tier lapses (its recharge moves to an older month): the privacy stops applying, the setting stays.
     await db.execute(sql`update recharges set created_at = created_at - interval '40 days' where user_id = ${a.id}`);
     expect((await api("GET", `/users/${a.id}/followers`, b.token)).body.people).toHaveLength(1);
     expect((await api("GET", `/users/${a.id}`, b.token)).body.followsHidden).toBe(false);
+  });
+});
+
+describe("Cashfree (UPI and cards)", () => {
+  test("a paid order credits once, only its own account can check it, the amount must match, webhooks must be signed", async () => {
+    const [u, other] = [await signup("cfu"), await signup("cfo")];
+    const realFetch = globalThis.fetch;
+    const saved = { id: config.cashfreeAppId, secret: config.cashfreeSecret };
+    Object.assign(config, { cashfreeAppId: "test-app", cashfreeSecret: "test-secret" });
+    const orderId = `vl_${crypto.randomUUID().replaceAll("-", "")}`;
+    let amount = 10; // ₹10 = the coins_1000 package
+    let status = "ACTIVE";
+    globalThis.fetch = (async (input: any, init?: any) => {
+      const url = String(input?.url ?? input);
+      if (url.includes("cashfree.com/pg/orders/"))
+        return new Response(JSON.stringify({ cf_order_id: 555, order_id: orderId, order_amount: amount, order_status: status, payment_session_id: "s", order_tags: { userId: u.id, packageId: "coins_1000" } }));
+      return realFetch(input, init);
+    }) as typeof fetch;
+    try {
+      const check = (who: { token: string }) => api("POST", `/wallet/recharge/cashfree/${orderId}/check`, who.token);
+      const before = (await api("GET", "/wallet", u.token)).body.balance;
+      expect((await check(u)).body).toEqual({ status: "ACTIVE" }); // not paid yet: nothing moves
+      status = "PAID";
+      expect((await check(other)).body.error.code).toBe("NOT_FOUND"); // someone else's order
+      amount = 9;
+      expect((await check(u)).body.error.code).toBe("PAYMENT_MISMATCH");
+      amount = 10;
+      expect((await check(u)).body).toMatchObject({ status: "PAID", balance: before + 850 });
+      expect((await check(u)).body).toMatchObject({ status: "PAID", balance: before + 850 }); // again: no second credit
+      // Webhook: refused without a valid signature.
+      const res = await realFetch(`${base}/v1/pay/cashfree/webhook`, { method: "POST", headers: { "x-webhook-timestamp": "1", "x-webhook-signature": "nope" }, body: JSON.stringify({ data: { order: { order_id: orderId } } }) });
+      expect(res.status).toBe(401);
+    } finally {
+      globalThis.fetch = realFetch;
+      Object.assign(config, { cashfreeAppId: saved.id, cashfreeSecret: saved.secret });
+    }
   });
 });

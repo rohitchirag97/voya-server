@@ -21,6 +21,7 @@ import * as video from "../services/video";
 import * as rooms from "../services/rooms";
 import { AppError } from "../lib/errors";
 import { store } from "./posts";
+import * as cashfree from "../services/cashfree";
 
 export const roomRoutes = new Hono<Env>();
 roomRoutes.use("*", requireAuth);
@@ -273,7 +274,7 @@ roomRoutes.get("/wallet/diamonds", async (c) => {
   const id = c.get("user").id;
   return c.json({ ...(await diamonds.diamondBalance(id)), sharePercent: diamonds.DIAMOND_SHARE_PERCENT, diamondsPerCoin: diamonds.DIAMONDS_PER_COIN, history: await diamonds.diamondHistory(id) });
 });
-// Cash earnings (salaries from level 3, owner bonuses): balance, bank details, withdrawals.
+// Cash earnings (salaries taken as cash, owner bonuses): balance, bank details, withdrawals.
 roomRoutes.get("/cash", async (c) => c.json(await cash.cashOf(c.get("user").id)));
 roomRoutes.put("/cash/details", async (c) => {
   const b = await json(
@@ -299,6 +300,14 @@ roomRoutes.post("/wallet/recharge", async (c) => {
   const { packageId } = await json(c, z.object({ packageId: z.string().min(1).max(64) }));
   return c.json(await recharge.recharge(c.get("user"), packageId, c.req.header("Idempotency-Key")));
 });
+// Ways to pay in the app besides Google Play (which the app checks itself): UPI and cards, through Cashfree.
+roomRoutes.get("/wallet/methods", (c) => c.json({ upi: cashfree.cashfreeOn(), card: cashfree.cashfreeOn() }));
+roomRoutes.post("/wallet/recharge/cashfree", async (c) => {
+  const b = await json(c, z.object({ packageId: z.string().min(1).max(64), method: z.enum(["upi", "card"]) }));
+  return c.json(await cashfree.createOrder(c.get("user"), b.packageId, b.method));
+});
+// Back from checkout: is my order paid? Credits it if so (once).
+roomRoutes.post("/wallet/recharge/cashfree/:orderId/check", async (c) => c.json(await cashfree.settleOrder(c.req.param("orderId"), c.get("user").id)));
 roomRoutes.post("/wallet/recharge/google", async (c) => {
   const b = await json(c, z.object({ productId: z.string().min(1).max(64), purchaseToken: z.string().min(1).max(4096) }));
   return c.json(await recharge.rechargeGoogle(c.get("user"), b.productId, b.purchaseToken));

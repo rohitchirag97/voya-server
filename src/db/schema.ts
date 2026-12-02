@@ -105,6 +105,7 @@ export const users = pgTable(
     // Premium short ID: capital letters/digits (stored uppercase), granted by staff. New ones are 4-6 characters (older 3-9 ones stay), so they never clash with a 9-digit public id.
     specialId: text("special_id").unique(),
     specialIdStyle: text("special_id_style").$type<SpecialIdStyle>().notNull().default("purple"), // its badge colour, chosen in the admin panel
+    salaryInCoins: boolean("salary_in_coins").notNull().default(false), // agency host: take the monthly salary as coins (+20%) instead of cash
     specialIdExpiresAt: ts("special_id_expires_at"), // a Special ID won for N days; null = keeps it
     // Style choices: hide my Special ID from others (it still finds me in search), and my SVIP seat medal on or off.
     hideSpecialId: boolean("hide_special_id").notNull().default(false),
@@ -507,7 +508,8 @@ export const reports = pgTable("reports", {
 
 export type User = typeof users.$inferSelect;
 
-// Coin purchases. provider: "DEV" test (no money), "SELLER", "GOOGLE", "GOOGLE_TEST" (Play license tester, no money).
+// Coin purchases. provider: "DEV" test (no money), "SELLER", "GOOGLE", "GOOGLE_TEST" (Play license tester, no money),
+// "CASHFREE" (UPI or card, through Cashfree; orderId = Cashfree's cf_order_id).
 export const recharges = pgTable(
   "recharges",
   {
@@ -628,6 +630,8 @@ export const postLikes = pgTable(
 // Authorised coin sellers. A user applies (PENDING); staff approve or reject.
 // Each approved seller has a seller wallet (balance) that staff top up and the seller sells from.
 // Two levels only: a top seller (parentId null) can make sub sellers (parentId = that seller); sub sellers can't.
+// How a seller takes payment from buyers (shown on the sellers list; each seller picks theirs).
+export const SELLER_PAY_METHODS = ["upi", "phonepe", "paytm", "gpay", "bank"] as const;
 export const coinSellerStatus = pgEnum("coin_seller_status", ["PENDING", "APPROVED", "REJECTED"]);
 export const coinSellers = pgTable(
   "coin_sellers",
@@ -640,6 +644,7 @@ export const coinSellers = pgTable(
     parentId: uuid("parent_id").references(() => users.id),
     balance: integer("balance").notNull().default(0),
     ledgerTotal: bigint("ledger_total", { mode: "number" }).notNull().default(0), // as walletAccounts.ledgerTotal, for seller_ledger
+    payMethods: text("pay_methods").array().notNull().default(sql`'{}'`), // SELLER_PAY_METHODS
   },
   (t) => [
     index("coin_sellers_status").on(t.status),
@@ -890,7 +895,7 @@ export const familyMembers = pgTable(
 // ---------- Agencies ----------
 // Staff create an agency for an owner. Hosts join by applying (with the agency's code) or by accepting the owner's invite;
 // the owner approves applications. Leaving: the host asks, and it happens when the owner approves or after 3 months
-// with no activity on the account (see services/agencies.ts expireLeaves).
+// with no activity on the account (see services/agencies.ts expireLeaves). Hosts can't leave without the owner otherwise.
 export const agencyStatus = pgEnum("agency_status", ["ACTIVE", "SUSPENDED", "CLOSED"]);
 export const agencyHostStatus = pgEnum("agency_host_status", ["APPLIED", "INVITED", "ACTIVE", "LEAVING"]);
 
@@ -971,16 +976,30 @@ export const salaryLines = pgTable(
     level: integer("level").notNull(),
     diamonds: integer("diamonds").notNull(),
     micMinutes: integer("mic_minutes").notNull(),
-    grossPaise: integer("gross_paise").notNull(), // the level's salary (HOST) or 10% of the hosts' (OWNER)
+    grossPaise: integer("gross_paise").notNull(), // the level's salary (HOST) or 25% of the hosts' (OWNER)
     convertedDiamonds: integer("converted_diamonds").notNull(),
-    payPaise: integer("pay_paise").notNull(), // after early conversions
+    payPaise: integer("pay_paise").notNull(), // after early conversions (paid as coins: × 1.2, see salaryCoins)
     paidIn: text("paid_in").notNull(), // COINS | CASH | NONE
     createdAt: createdAt(),
   },
   (t) => [uniqueIndex("salary_lines_once").on(t.month, t.userId, t.agencyId, t.kind)],
 );
 
-// Withdrawable money (salaries from level 3 up, owner bonuses), in paise.
+// Room owners' weekly reward: 15% of the gift coins sent in their room in an India week (Monday start), paid as coins once.
+export const roomRewards = pgTable(
+  "room_rewards",
+  {
+    week: date("week").notNull(), // the Monday the week began
+    roomId: uuid("room_id").notNull().references(() => rooms.id),
+    ownerId: uuid("owner_id").notNull().references(() => users.id),
+    giftCoins: bigint("gift_coins", { mode: "number" }).notNull(),
+    rewardCoins: integer("reward_coins").notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [primaryKey({ columns: [t.week, t.roomId] })],
+);
+
+// Withdrawable money (host salaries taken as cash, owner bonuses), in paise.
 export const cashAccounts = pgTable(
   "cash_accounts",
   {

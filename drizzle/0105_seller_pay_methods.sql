@@ -1,0 +1,1 @@
+ALTER TABLE "coin_sellers" ADD COLUMN "pay_methods" text[] DEFAULT '{}' NOT NULL;

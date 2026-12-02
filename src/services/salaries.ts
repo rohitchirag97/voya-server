@@ -2,25 +2,23 @@ import { and, eq, inArray, sql } from "drizzle-orm";
 import { db, isUniqueViolation } from "../db";
 import { agencies, hostMonths, salaryLines, salaryRuns, users, walletAccounts, walletLedger, type User } from "../db/schema";
 import { AppError } from "../lib/errors";
-import { AGENCY_SHARE, COIN_LEVELS, RUPEES_PER_DIAMOND, standing } from "../lib/salaryLevels";
+import { AGENCY_MIN_HOSTS, AGENCY_SHARE, RUPEES_PER_DIAMOND, salaryCoins, standing } from "../lib/salaryLevels";
 import { creditCash } from "./cash";
 import { poolsOf } from "./hostMonth";
 import { userSummary } from "./rooms";
 
 // Monthly salaries. Staff open a finished month's sheet, check it, and pay it. Each host gets their level's salary minus
-// what they converted from that month's pool (₹0.005 a diamond): levels 1-2 as coins, higher as cash. The rest of the
-// pool lapses. Each owner gets 10% of their hosts' full level salaries, as cash. Paying is safe to repeat: every line is
-// written once, so a run that stopped halfway picks up where it left off.
-
-const PAISE_PER_COIN = 1; // ₹0.01, same as services/recharge
+// what they converted from that month's pool (₹0.005 a diamond), as cash, or as coins +20% if they chose coins (read at
+// payout). The rest of the pool lapses. Each owner gets 25% of their hosts' full level salaries, as cash. Paying is safe
+// to repeat: every line is written once, so a run that stopped halfway picks up where it left off.
 
 const IST_MONTH = sql<string>`to_char(now() at time zone 'Asia/Kolkata', 'YYYY-MM')`;
 const day1 = (month: string) => `${month}-01`;
 
-function hostPay(level: number, salaryRupees: number, converted: number) {
+function hostPay(level: number, salaryRupees: number, converted: number, inCoins: boolean) {
   const grossPaise = salaryRupees * 100;
   const payPaise = Math.max(0, grossPaise - Math.round(converted * RUPEES_PER_DIAMOND * 100));
-  return { grossPaise, payPaise, paidIn: level === 0 ? "NONE" : level <= COIN_LEVELS ? "COINS" : "CASH" };
+  return { grossPaise, payPaise, paidIn: level === 0 ? "NONE" : inCoins ? "COINS" : "CASH" };
 }
 
 async function isOver(month: string) {
@@ -28,7 +26,8 @@ async function isOver(month: string) {
   return month < r!.now;
 }
 
-// The sheet for a month: every host pool with what it pays, and each agency owner's bonus. Paid lines are marked.
+// The sheet for a month: every host pool with what it pays, and each agency owner's bonus (flagged when fewer than
+// AGENCY_MIN_HOSTS of their hosts reached a level). Paid lines are marked.
 export async function salarySheet(month: string) {
   const [pools, paid, [run], owners] = await Promise.all([
     poolsOf(sql`${day1(month)}::date`, { pool: sql`true`, mic: sql`true` }),
@@ -37,7 +36,7 @@ export async function salarySheet(month: string) {
     db.select({ agencyId: agencies.id, name: agencies.name, code: agencies.code, ownerId: agencies.ownerId }).from(agencies),
   ]);
   const ids = [...new Set([...pools.map((p) => p.userId), ...owners.map((o) => o.ownerId)])];
-  const people = new Map((ids.length ? await db.select({ ...userSummary, publicId: users.publicId }).from(users).where(inArray(users.id, ids)) : []).map((u) => [u.userId, u]));
+  const people = new Map((ids.length ? await db.select({ ...userSummary, publicId: users.publicId, salaryInCoins: users.salaryInCoins }).from(users).where(inArray(users.id, ids)) : []).map((u) => [u.userId, u]));
   const agencyOf = new Map(owners.map((o) => [o.agencyId, o]));
   const done = new Map(paid.map((l) => [`${l.kind}|${l.userId}|${l.agencyId}`, l]));
 
@@ -45,28 +44,35 @@ export async function salarySheet(month: string) {
     .filter((p) => p.diamonds > 0)
     .map((p) => {
       const line = done.get(`HOST|${p.userId}|${p.agencyId}`);
+      const { salaryInCoins, ...user } = people.get(p.userId)!;
+      const pay = line ? { grossPaise: line.grossPaise, payPaise: line.payPaise, paidIn: line.paidIn } : hostPay(p.level, p.salary, p.converted, salaryInCoins);
       return {
-        user: people.get(p.userId)!,
+        user,
         agency: agencyOf.get(p.agencyId)!,
         level: line?.level ?? p.level,
         diamonds: p.diamonds,
         micMinutes: p.micMinutes,
         converted: line?.convertedDiamonds ?? p.converted,
-        ...(line ? { grossPaise: line.grossPaise, payPaise: line.payPaise, paidIn: line.paidIn } : hostPay(p.level, p.salary, p.converted)),
+        ...pay,
+        coins: pay.paidIn === "COINS" ? salaryCoins(pay.payPaise) : 0,
         paid: !!line,
       };
     })
     .sort((a, b) => b.diamonds - a.diamonds);
 
-  const byAgency = new Map<string, number>();
-  for (const h of hosts) byAgency.set(h.agency.agencyId, (byAgency.get(h.agency.agencyId) ?? 0) + h.grossPaise);
-  const ownerLines = [...byAgency].map(([agencyId, gross]) => {
+  const byAgency = new Map<string, { gross: number; leveled: number }>();
+  for (const h of hosts) {
+    const t = byAgency.get(h.agency.agencyId) ?? { gross: 0, leveled: 0 };
+    byAgency.set(h.agency.agencyId, { gross: t.gross + h.grossPaise, leveled: t.leveled + (h.level > 0 ? 1 : 0) });
+  }
+  const ownerLines = [...byAgency].map(([agencyId, { gross, leveled }]) => {
     const a = agencyOf.get(agencyId)!;
     const line = done.get(`OWNER|${a.ownerId}|${agencyId}`);
-    return { user: people.get(a.ownerId)!, agency: a, payPaise: line?.payPaise ?? Math.round(gross * AGENCY_SHARE), paid: !!line };
+    const { salaryInCoins: _, ...user } = people.get(a.ownerId)!;
+    return { user, agency: a, payPaise: line?.payPaise ?? Math.round(gross * AGENCY_SHARE), leveledHosts: leveled, belowMinimum: leveled < AGENCY_MIN_HOSTS, paid: !!line };
   });
 
-  return { month, over: await isOver(month), run: run ?? null, hosts, owners: ownerLines };
+  return { month, over: await isOver(month), run: run ?? null, hosts, owners: ownerLines, agencyMinHosts: AGENCY_MIN_HOSTS };
 }
 
 export async function payMonth(staff: User, month: string) {
@@ -85,13 +91,14 @@ export async function payMonth(staff: User, month: string) {
       const [pool] = await tx.select().from(hostMonths).where(key).for("update");
       if (!pool || pool.settledAt) return;
       const s = standing(pool.earned, p.micMinutes);
-      const pay = hostPay(s.level, s.salary, pool.converted);
+      const [u] = await tx.select({ inCoins: users.salaryInCoins }).from(users).where(eq(users.id, p.userId));
+      const pay = hostPay(s.level, s.salary, pool.converted, !!u?.inCoins);
       const [line] = await tx
         .insert(salaryLines)
         .values({ month: day1(month), userId: p.userId, agencyId: p.agencyId, kind: "HOST", level: s.level, diamonds: pool.earned, micMinutes: p.micMinutes, convertedDiamonds: pool.converted, ...pay })
         .returning();
       if (pay.payPaise > 0 && pay.paidIn === "COINS") {
-        const coins = Math.floor(pay.payPaise / PAISE_PER_COIN);
+        const coins = salaryCoins(pay.payPaise);
         await tx.update(walletAccounts).set({ balance: sql`${walletAccounts.balance} + ${coins}`, version: sql`${walletAccounts.version} + 1` }).where(eq(walletAccounts.userId, p.userId));
         await tx.insert(walletLedger).values({ userId: p.userId, entryType: "SALARY", amount: coins, referenceType: "SALARY_LINE", referenceId: String(line!.id) });
       }

@@ -5,7 +5,7 @@ import { AppError, toSafeError } from "../lib/errors";
 import { levelOf } from "../lib/levels";
 import { grantBadge, revokeBadge } from "./badges";
 import { notifyCoins } from "./dmPush";
-import { announceRecharge, sellerPricePaise } from "./recharge";
+import { announceRecharge, sellerCostPaise, sellerPricePaise } from "./recharge";
 import { userSummary } from "./rooms";
 
 // Seller wallets. Coins enter only through mint (staff); they leave to a user's main wallet (sale) or down to a sub seller.
@@ -41,7 +41,7 @@ const credit = (tx: Tx, sellerId: string, amount: number) =>
     .where(eq(coinSellers.userId, sellerId))
     .returning({ balance: coinSellers.balance });
 
-// Staff top-up of any approved seller's wallet (top or sub).
+// Staff top-up of any approved seller's wallet (top or sub), after the seller paid upfront (rupees: what to collect).
 export const mint = (actor: User, sellerId: string, amount: number, key: string) =>
   once(async (tx) => {
     await tx.insert(sellerLedger).values({ sellerId, kind: "MINT", amount, actorId: actor.id, idempotencyKey: key });
@@ -51,7 +51,7 @@ export const mint = (actor: User, sellerId: string, amount: number, key: string)
       .where(and(eq(coinSellers.userId, sellerId), eq(coinSellers.status, "APPROVED")))
       .returning({ balance: coinSellers.balance });
     if (!row) throw new AppError("NOT_A_SELLER", 404, "That user is not an approved coin seller");
-    return { balance: row.balance };
+    return { balance: row.balance, rupees: sellerCostPaise(amount) / 100 };
   });
 
 // Seller wallet -> any user's main wallet, the seller's own included. Same perks as an app recharge (level points, SVIP).
@@ -171,7 +171,7 @@ export async function sellerWallet(user: User) {
     .where(eq(sellerLedger.sellerId, user.id))
     .orderBy(desc(sellerLedger.id))
     .limit(50);
-  return { balance: me.balance, isSub: !!me.parentId, parent: parent ?? null, subSellers, history };
+  return { balance: me.balance, payMethods: me.payMethods, isSub: !!me.parentId, parent: parent ?? null, subSellers, history };
 }
 
 // Staff: approve (or directly appoint) a top seller, or revoke any seller. A revoked wallet keeps its balance, frozen.

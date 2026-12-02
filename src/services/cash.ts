@@ -5,7 +5,7 @@ import { AppError } from "../lib/errors";
 import { rateLimit } from "../lib/rateLimit";
 import { userSummary } from "./rooms";
 
-// Withdrawable money in paise: host salaries from level 3 up and agency owner bonuses. Paid out by staff to a bank account.
+// Withdrawable money in paise: host salaries taken as cash and agency owner bonuses. Paid out by staff to a bank account.
 export const MIN_WITHDRAWAL_PAISE = 500_00; // ₹500
 
 export async function creditCash(tx: Tx, userId: string, paise: number, kind: string, referenceType: string, referenceId: string) {

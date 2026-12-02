@@ -9,6 +9,8 @@ import { eventRoutes } from "./routes/events";
 import { noticeRoutes } from "./routes/notices";
 import { itemRoutes } from "./routes/items";
 import { svipRoutes } from "./routes/svip";
+import * as cashfree from "./services/cashfree";
+import { config } from "./config";
 import { levelBadgeRoutes } from "./routes/levelBadges";
 import { splashRoutes } from "./routes/splashes";
 import { ITEM_FILES_DIR } from "./services/items";
@@ -51,6 +53,33 @@ app.onError((e, c) => {
 app.notFound((c) => c.json({ error: { code: "NOT_FOUND", message: "Not found", requestId: c.get("requestId") } }, 404));
 
 app.get("/health", (c) => c.json({ ok: true }));
+
+// ---------- Cashfree (UPI and cards) ----------
+// The webhook: signed by Cashfree; the order is then asked about directly before any coins move (services/cashfree.ts).
+app.post("/v1/pay/cashfree/webhook", async (c) => {
+  const raw = await c.req.text();
+  if (!cashfree.webhookSignatureOk(raw, c.req.header("x-webhook-timestamp"), c.req.header("x-webhook-signature"))) return c.json({ ok: false }, 401);
+  const orderId = (JSON.parse(raw) as { data?: { order?: { order_id?: string } } }).data?.order?.order_id;
+  if (orderId?.startsWith("vl_")) await cashfree.settleOrder(orderId); // a failure answers 500, so Cashfree sends it again
+  return c.json({ ok: true });
+});
+// Checkout: opened in the phone's browser (so UPI apps open from it); hands straight over to Cashfree's own page.
+app.get("/pay/cashfree", (c) => {
+  const session = c.req.query("session") ?? "";
+  if (!/^[A-Za-z0-9_\-]{10,400}$/.test(session)) return c.text("Bad link", 400);
+  return c.html(`<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>VoyaLive payment</title>
+<style>body{font-family:system-ui,sans-serif;display:grid;place-items:center;min-height:90vh;color:#333}</style></head>
+<body><p>Opening secure payment…</p>
+<script src="https://sdk.cashfree.com/js/v3/cashfree.js"></script>
+<script>Cashfree({ mode: ${JSON.stringify(config.cashfreeEnv)} }).checkout({ paymentSessionId: ${JSON.stringify(session)}, redirectTarget: "_self" });</script>
+</body></html>`);
+});
+// Where Cashfree sends the browser afterwards: back to the app, which checks the order and shows the coins.
+app.get("/pay/return", (c) =>
+  c.html(`<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>VoyaLive payment</title>
+<style>body{font-family:system-ui,sans-serif;display:grid;place-items:center;min-height:90vh;text-align:center;color:#222}a{display:inline-block;margin-top:16px;padding:14px 28px;border-radius:999px;background:#0a8f9c;color:#fff;font-weight:700;text-decoration:none}</style></head>
+<body><div><h2>Payment finished</h2><p>Go back to VoyaLive: your coins show in your wallet once the payment is confirmed.</p><a href="voyalive://pay">Back to VoyaLive</a></div></body></html>`),
+);
 // Public (no login): the host salary policy for the website's /salary page. Registered before the /v1 routers, whose
 // auth middleware would otherwise cover it.
 app.get("/v1/salary-policy", (c) =>

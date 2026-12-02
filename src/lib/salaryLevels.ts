@@ -1,40 +1,34 @@
-// Host salary levels (draft numbers; the website's /salary page shows the same table).
+// Host salary levels (the website's /salary page shows the same table). Targets follow the market's 30-level ladder.
 // A host reaches the highest level whose diamond AND mic-hour targets they met this month, and is paid that level's
-// fixed salary: (target + bonus) diamonds × ₹0.005. Diamonds above the target don't add to it.
+// fixed salary: target diamonds × ₹0.005 (35% of the gifts' price). Diamonds above the target don't add to it.
 
 export const RUPEES_PER_DIAMOND = 0.005;
-export const AGENCY_SHARE = 0.1; // the owner earns 10% of each host's salary
-export const COIN_LEVELS = 2; // levels 1..2 are paid in coins, higher levels in cash
+export const AGENCY_SHARE = 0.25; // the owner earns 25% of each host's salary
+export const COIN_BONUS = 0.2; // a host who takes their salary as coins gets 20% more
+export const AGENCY_MIN_HOSTS = 10; // hosts at level 1+ an agency should have each month (flagged to staff, not enforced)
 
 export const MIC = { minSessionMinutes: 10, maxMinutesPerDay: 120 }; // shorter stretches don't count; each India day caps at 2 h
 
-export const LEVELS = [
-  { level: 1, diamonds: 100_000, hours: 10, bonusPct: 0 },
-  { level: 2, diamonds: 250_000, hours: 15, bonusPct: 2 },
-  { level: 3, diamonds: 500_000, hours: 20, bonusPct: 4 },
-  { level: 4, diamonds: 1_000_000, hours: 25, bonusPct: 5 },
-  { level: 5, diamonds: 2_000_000, hours: 30, bonusPct: 6 },
-  { level: 6, diamonds: 3_500_000, hours: 35, bonusPct: 7 },
-  { level: 7, diamonds: 5_000_000, hours: 0, bonusPct: 8 },
-  { level: 8, diamonds: 7_500_000, hours: 0, bonusPct: 9 },
-  { level: 9, diamonds: 10_000_000, hours: 0, bonusPct: 10 },
-  { level: 10, diamonds: 15_000_000, hours: 0, bonusPct: 11 },
-  { level: 11, diamonds: 20_000_000, hours: 0, bonusPct: 12 },
-  { level: 12, diamonds: 30_000_000, hours: 0, bonusPct: 13 },
-  { level: 13, diamonds: 50_000_000, hours: 0, bonusPct: 14 },
-  { level: 14, diamonds: 75_000_000, hours: 0, bonusPct: 15 },
-  { level: 15, diamonds: 100_000_000, hours: 0, bonusPct: 16 },
+// [diamonds, mic hours]
+const TARGETS: [number, number][] = [
+  [15_000, 30], [43_000, 0], [74_000, 0], [120_000, 0], [170_000, 0], [220_000, 0], [300_000, 0], [450_000, 0], [590_000, 0], [730_000, 0],
+  [880_000, 0], [1_100_000, 0], [1_300_000, 0], [1_400_000, 0], [1_700_000, 0], [2_200_000, 0], [2_900_000, 0], [3_600_000, 0], [4_300_000, 0], [5_700_000, 0],
+  [7_100_000, 0], [8_500_000, 0], [9_900_000, 0], [11_000_000, 0], [13_000_000, 0], [14_000_000, 0], [22_000_000, 0], [29_000_000, 0], [44_000_000, 0], [52_000_000, 0],
 ];
+export const LEVELS = TARGETS.map(([diamonds, hours], i) => ({ level: i + 1, diamonds, hours }));
 type Level = (typeof LEVELS)[number];
 
-export const salaryOf = (l: Level) => Math.round(l.diamonds * (1 + l.bonusPct / 100) * RUPEES_PER_DIAMOND);
+export const salaryOf = (l: Level) => Math.round(l.diamonds * RUPEES_PER_DIAMOND);
+// Coins for a salary paid as coins (₹0.01 a coin, plus the bonus).
+export const salaryCoins = (paise: number) => Math.floor(paise * (1 + COIN_BONUS));
 
 // Everything the app and the website's /salary page show about levels. This file is the only copy of these numbers.
 export const levelTable = () => ({
-  levels: LEVELS.map((l) => ({ ...l, bonusDiamonds: Math.round((l.diamonds * l.bonusPct) / 100), salary: salaryOf(l) })),
+  levels: LEVELS.map((l) => ({ ...l, salary: salaryOf(l) })),
   mic: MIC,
-  coinLevels: COIN_LEVELS,
   agencyShare: AGENCY_SHARE,
+  coinBonus: COIN_BONUS,
+  agencyMinHosts: AGENCY_MIN_HOSTS,
   rupeesPerDiamond: RUPEES_PER_DIAMOND,
 });
 
@@ -46,7 +40,6 @@ export function standing(diamonds: number, micMinutes: number) {
   return {
     level: level?.level ?? 0,
     salary, // ₹
-    paidIn: level ? (level.level <= COIN_LEVELS ? "COINS" : "CASH") : null,
     agencyBonus: Math.round(salary * AGENCY_SHARE * 100) / 100, // ₹
     next: next && { level: next.level, diamonds: next.diamonds, minutes: next.hours * 60, salary: salaryOf(next) },
   };

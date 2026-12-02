@@ -3,6 +3,7 @@ import { config } from "./config";
 import { loadLevels, watchLevels } from "./lib/levels";
 import { runCpLoop } from "./services/cp";
 import { runMicLoop } from "./services/hostMonth";
+import { runRoomRewardLoop } from "./services/roomRewards";
 import { purgeUndelivered } from "./services/dmPush";
 import { runGreedyLoop } from "./services/greedy";
 import { runLudoLoop } from "./services/ludo";
@@ -35,6 +36,7 @@ void runWheelLoop();
 void runCarromLoop();
 runCpLoop();
 runMicLoop();
+runRoomRewardLoop(); // Monday: 15% of last week's room gifts to each room owner
 runItemSweep(); // prize items and Special IDs that ran out
 void repairBadgeShapes().catch((e) => console.error(JSON.stringify({ level: "error", msg: "badge-repair-failed", err: String(e) })));
 runEventLoop(); // weekly/monthly events open their next period

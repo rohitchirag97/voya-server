@@ -104,8 +104,15 @@ export async function myAgency(userId: string) {
       ? { ...publicAgency(m.agencies), hostStatus: m.agency_hosts.status, requestedAt: m.agency_hosts.requestedAt, joinedAt: m.agency_hosts.joinedAt, leaveRequestedAt: m.agency_hosts.leaveRequestedAt }
       : null,
     month: m?.agency_hosts.joinedAt ? await monthForHost(userId, m.agencies.id) : null, // my diamonds, mic time and level this month
+    salaryInCoins: (await db.select({ v: users.salaryInCoins }).from(users).where(eq(users.id, userId)))[0]?.v ?? false,
     inactiveMonths: INACTIVE_MONTHS,
   };
+}
+
+// How a host takes their monthly salary: cash (default) or coins with the bonus. Read when the month is paid.
+export async function setSalaryInCoins(user: User, inCoins: boolean) {
+  await db.update(users).set({ salaryInCoins: inCoins }).where(eq(users.id, user.id));
+  return myAgency(user.id);
 }
 
 // Look an agency up by the code people share, to apply.

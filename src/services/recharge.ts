@@ -9,10 +9,22 @@ import { notifyCoins } from "./dmPush";
 import * as googlePlay from "./googlePlay";
 import { announceToAllRooms, monthCoinsOf, tierFor } from "./svip";
 
-// One flat price for every amount, no bonus coins: ₹1 = 100 coins. (Coin sellers resell at this price.)
+// A coin's value is ₹0.01 (₹1 = 100 coins): what coin sellers sell at, and what salaries and diamonds are worth.
 export const PAISE_PER_COIN = 1;
-// Coin packages (price in paise). Each ₹1 paid also earns 1 level point (XP).
-export const PACKAGES = [10, 50, 99, 499, 999, 4999].map((rupees) => ({ id: `coins_${rupees * 100}`, coins: rupees * 100, pricePaise: rupees * 100 }));
+// Sellers pay VoyaLive upfront for the coins staff mint them, at 15% off: ₹8.50 per 1,000. That payment is our revenue;
+// what they later sell for is theirs.
+export const SELLER_DISCOUNT = 0.15;
+export const sellerCostPaise = (coins: number) => Math.round(coins * PAISE_PER_COIN * (1 - SELLER_DISCOUNT));
+// Buying in the app (Google Play, UPI, cards) costs more, so sellers have a margin: ₹1 = 85 coins, no bonus coins.
+export const APP_COINS_PER_RUPEE = 85;
+// Coin packages (price in paise). Each coin bought also earns 1 level point (XP). Each way to pay has its own amounts:
+// UPI and cards (Cashfree): add any amount here. Google Play: only amounts that exist as products in Play Console.
+// Package IDs keep their old ₹1 = 100 coins names (Play product IDs can't be renamed): ₹10 = coins_1000 = 850 coins.
+const UPI_CARD_RUPEES = [10, 50, 99, 499, 999, 4999];
+const PLAY_RUPEES = [10, 50, 99, 499, 999, 4999];
+export const PACKAGES = [...new Set([...UPI_CARD_RUPEES, ...PLAY_RUPEES])]
+  .sort((a, b) => a - b)
+  .map((rupees) => ({ id: `coins_${rupees * 100}`, coins: rupees * APP_COINS_PER_RUPEE, pricePaise: rupees * 100, upi: UPI_CARD_RUPEES.includes(rupees), play: PLAY_RUPEES.includes(rupees) }));
 
 // Coins bought from a seller count as a recharge at the user's price: same level points and SVIP.
 export const sellerPricePaise = (coins: number) => coins * PAISE_PER_COIN;
@@ -46,7 +58,7 @@ export async function recharge(user: User, packageId: string, key: string | unde
 // Google Play coin purchase. The product ID is the package ID. The app finishes (consumes) the purchase only after
 // this returns, and resends unfinished ones on start, so a crash between payment and credit is retried.
 export async function rechargeGoogle(user: User, productId: string, purchaseToken: string) {
-  const pkg = PACKAGES.find((p) => p.id === productId);
+  const pkg = PACKAGES.find((p) => p.id === productId && p.play);
   if (!pkg) throw new AppError("INVALID_PACKAGE", 400);
   const key = `gp:${new Bun.CryptoHasher("sha256").update(purchaseToken).digest("hex")}`;
   const prior = await replay(user.id, key, productId);
@@ -63,7 +75,7 @@ export async function rechargeGoogle(user: User, productId: string, purchaseToke
   return credit(user, pkg, p.purchaseType === 0 ? "GOOGLE_TEST" : "GOOGLE", key, p.orderId ?? null);
 }
 
-async function credit(user: User, pkg: (typeof PACKAGES)[number], provider: string, key: string, orderId: string | null = null) {
+export async function credit(user: User, pkg: (typeof PACKAGES)[number], provider: string, key: string, orderId: string | null = null) {
   try {
     const result = await db.transaction(async (tx) => {
       const [r] = await tx

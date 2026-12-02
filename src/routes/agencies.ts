@@ -19,6 +19,7 @@ agencyRoutes.post("/agencies/:agencyId/apply", async (c) => c.json(await agencie
 agencyRoutes.post("/agencies/me/cancel", async (c) => c.json(await agencies.cancelRequest(c.get("user"))));
 agencyRoutes.post("/agencies/me/accept", async (c) => c.json(await agencies.acceptInvite(c.get("user"))));
 agencyRoutes.post("/agencies/me/leave", async (c) => c.json(await agencies.requestLeave(c.get("user"))));
+agencyRoutes.put("/agencies/me/salary-payout", async (c) => c.json(await agencies.setSalaryInCoins(c.get("user"), (await json(c, z.object({ inCoins: z.boolean() }))).inCoins)));
 
 // The agency I own.
 agencyRoutes.get("/agencies/owned", async (c) => c.json(await agencies.ownerView(c.get("user"))));

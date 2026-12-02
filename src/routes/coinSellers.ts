@@ -1,13 +1,14 @@
-import { asc, eq } from "drizzle-orm";
+import { and, asc, eq } from "drizzle-orm";
 import { Hono } from "hono";
 import { z } from "zod";
 import { db } from "../db";
-import { coinSellers, users } from "../db/schema";
+import { coinSellers, SELLER_PAY_METHODS, users } from "../db/schema";
 import { json, requireAuth, schemas, type Env } from "../http";
 import { rateLimit } from "../lib/rateLimit";
 import { findUserByRef } from "../services/auth";
 import { createSub, removeSub, sell, sellerWallet, topUpSub } from "../services/sellers";
 import { userSummary } from "../services/rooms";
+import { AppError } from "../lib/errors";
 
 export const coinSellerRoutes = new Hono<Env>();
 coinSellerRoutes.use("/coin-sellers", requireAuth);
@@ -16,7 +17,7 @@ coinSellerRoutes.use("/coin-sellers/*", requireAuth);
 // Approved sellers, longest-serving first.
 coinSellerRoutes.get("/coin-sellers", async (c) => {
   const rows = await db
-    .select({ ...userSummary, publicId: users.publicId, specialId: users.specialId, since: coinSellers.decidedAt })
+    .select({ ...userSummary, publicId: users.publicId, specialId: users.specialId, since: coinSellers.decidedAt, payMethods: coinSellers.payMethods })
     .from(coinSellers)
     .innerJoin(users, eq(users.id, coinSellers.userId))
     .where(eq(coinSellers.status, "APPROVED"))
@@ -34,6 +35,19 @@ coinSellerRoutes.get("/coin-sellers/me", async (c) => {
 });
 
 // No applying from the app: staff appoint sellers (admin panel > Users & roles, or Coin sellers).
+
+// A seller sets the ways they take payment (shown on the sellers list).
+coinSellerRoutes.put("/coin-sellers/me/pay-methods", async (c) => {
+  const { methods } = await json(c, z.object({ methods: z.array(z.enum(SELLER_PAY_METHODS)).max(SELLER_PAY_METHODS.length) }));
+  const payMethods = SELLER_PAY_METHODS.filter((m) => methods.includes(m)); // fixed order, no repeats
+  const [row] = await db
+    .update(coinSellers)
+    .set({ payMethods })
+    .where(and(eq(coinSellers.userId, c.get("user").id), eq(coinSellers.status, "APPROVED")))
+    .returning({ payMethods: coinSellers.payMethods });
+  if (!row) throw new AppError("NOT_A_SELLER", 403, "You are not an approved coin seller");
+  return c.json(row);
+});
 
 // ---------- seller wallet (approved sellers only; each call re-checks) ----------
 

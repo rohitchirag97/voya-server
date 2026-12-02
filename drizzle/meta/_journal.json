@@ -736,6 +736,20 @@
       "when": 1796146868016,
       "tag": "0104_privacy",
       "breakpoints": true
+    },
+    {
+      "idx": 105,
+      "version": "7",
+      "when": 1796190793714,
+      "tag": "0105_seller_pay_methods",
+      "breakpoints": true
+    },
+    {
+      "idx": 106,
+      "version": "7",
+      "when": 1796208438407,
+      "tag": "0106_salary_policy_2026",
+      "breakpoints": true
     }
   ]
 }

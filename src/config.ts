@@ -24,6 +24,13 @@ export const config = {
   googlePlayServiceAccount: process.env.GOOGLE_PLAY_SERVICE_ACCOUNT_B64 ?? "",
   googlePlayPackage: process.env.GOOGLE_PLAY_PACKAGE ?? "com.voyalive",
   uploadsDir:process.env.UPLOADS_DIR ?? "uploads",
+  // Cashfree payments (UPI and cards): app id and secret from the Cashfree dashboard; CASHFREE_ENV "production" or
+  // "sandbox". Unset = UPI and Card are hidden in the app.
+  cashfreeAppId: process.env.CASHFREE_APP_ID ?? "",
+  cashfreeSecret: process.env.CASHFREE_SECRET ?? "",
+  cashfreeEnv: process.env.CASHFREE_ENV === "production" ? "production" : "sandbox",
+  // This server's public address (payment return pages and webhooks).
+  publicUrl: (process.env.PUBLIC_URL ?? "https://voyalive.tech").replace(/\/$/, ""),
   // Where shared room links send people without the app: the Play Store page once published; empty = our /download page.
   appStoreUrl: process.env.APP_STORE_URL ?? "",
 };
