@@ -291,6 +291,16 @@ export async function grantItem(userId: string, item: RewardItem, source: string
   }
 }
 
+// The SVIP perk: one 30-day Special ID voucher per month (India time), however many recharges follow.
+export async function giveSvipId(userId: string) {
+  const source = `svip:${new Date(Date.now() + 5.5 * 3_600_000).toISOString().slice(0, 7)}`;
+  const [had] = await db
+    .select({ id: specialIdVouchers.id })
+    .from(specialIdVouchers)
+    .where(and(eq(specialIdVouchers.userId, userId), eq(specialIdVouchers.source, source)));
+  if (!had) await grantItem(userId, { type: "SPECIAL_ID", days: 30 }, source);
+}
+
 // ---------- what I own ----------
 
 const live = (col: typeof userCosmetics.expiresAt) => or(isNull(col), gt(col, sql`now()`));

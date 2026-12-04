@@ -8,6 +8,7 @@ import { AppError } from "../lib/errors";
 import * as ev from "../services/events";
 import { requirePerm } from "../services/roles";
 import { listItems } from "../services/items";
+import { TOP_TIER } from "../services/svip";
 
 // Events: the app reads live ones (banners) and an event's page; the admin panel (owner/admin) makes and runs them.
 export const eventRoutes = new Hono<Env>();
@@ -28,7 +29,7 @@ export const rewardItem = z.discriminatedUnion("type", [
   z.object({ type: z.literal("BADGE"), id: z.string().min(1).max(64), days }),
   z.object({ type: z.literal("ITEM"), id: z.string().min(1).max(64), days }),
   z.object({ type: z.literal("SPECIAL_ID"), days }),
-  z.object({ type: z.literal("SVIP"), tier: z.number().int().min(1).max(6), days: z.number().int().min(1).max(365) }),
+  z.object({ type: z.literal("SVIP"), tier: z.number().int().min(1).max(TOP_TIER), days: z.number().int().min(1).max(365) }),
 ]);
 const reward = z.object({ items: z.array(rewardItem).max(10) });
 const filter = z.discriminatedUnion("type", [

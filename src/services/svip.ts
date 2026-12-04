@@ -1,21 +1,25 @@
-import { eq, inArray, sql } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import { db } from "../db";
 import { cosmetics, recharges, users } from "../db/schema";
 import { io } from "../io";
 import { AppError, toSafeError } from "../lib/errors";
 
-// SVIP: tier from the coins recharged (app or coin seller) between the 1st and the last day of the current calendar month
-// (India time).
-// It runs out when the month ends; recharging in the new month earns it again. Perk minimums: see SVIP_PERKS.
-// SVIP6 is the top tier.
-export const SVIP_TIERS = [
+// SVIP: tier from the coins recharged (app or coin seller) in a calendar month (India time), kept until the end of the
+// next month. Perk minimums: see SVIP_PERKS.
+// SVIP7 is built but hidden: nobody can reach it and the app doesn't list it. To open it, set SVIP7_OPEN to true, add its
+// designs in the admin panel > SVIP, and add 7 to the tiers in the panel's EventBuilder.
+const SVIP7_OPEN: boolean = false;
+const ALL_TIERS = [
   { tier: 1, coins: 5_00_000 }, // ₹5,000 at ₹1 = 100 coins
   { tier: 2, coins: 15_00_000 },
   { tier: 3, coins: 30_00_000 },
   { tier: 4, coins: 60_00_000 },
   { tier: 5, coins: 1_20_00_000 },
   { tier: 6, coins: 2_50_00_000 },
+  { tier: 7, coins: 5_00_00_000 },
 ] as const;
+export const SVIP_TIERS = ALL_TIERS.filter((t) => t.tier < 7 || SVIP7_OPEN);
+export const TOP_TIER = SVIP_TIERS.at(-1)!.tier;
 
 // Each tier's animations (entry, frame, seat badge, name decoration, profile badge) are SVGAs in
 // public/games/fx/svip/<kind>/<tier>.svga; the app picks them by tier.
@@ -25,12 +29,15 @@ export const SVIP_PERKS = {
   bubble: 1, // the tier's own chat bubble
   entrance: 1, // the tier's entry banner + "SVIP1 X entered" notice, even when the room hides join notices
   seatBadge: 1, // the tier's medal plays over your seat as you take it
-  gifAvatar: 3, // animated GIF profile picture (hidden again if the tier lapses)
+  gifAvatar: 2, // animated GIF profile picture (hidden again if the tier lapses)
+  specialId: 3, // a free 30-day Special ID, once for each month the recharges reach this tier
+  hideRank: 4, // "Hidden user" to others on leaderboards (Settings > Privacy)
   invisibleVisits: 4, // opening a profile doesn't add you to its Visitors
   privacy: 4, // hide your followers/following lists and your online/last seen (Settings > Privacy)
   nameDecor: 4, // an animated shimmer on your name (profile, profile card, seat)
   antiKick: 5, // room owners/admins with a lower tier can't kick, mute or unseat you
   profileBadge: 5, // an animated title badge on your profile and profile card
+  ghostEntry: 6, // enter rooms unannounced and unlisted until you take a seat (Settings > Privacy)
 } as const;
 
 export const SVIP_PERK_TEXT: { key: keyof typeof SVIP_PERKS; title: string; detail: string }[] = [
@@ -42,9 +49,12 @@ export const SVIP_PERK_TEXT: { key: keyof typeof SVIP_PERKS; title: string; deta
   { key: "nameDecor", title: "Name shimmer", detail: "An animated shimmer on your name" },
   { key: "profileBadge", title: "Profile title badge", detail: "An animated title badge on your profile and profile card" },
   { key: "gifAvatar", title: "Animated profile picture", detail: "Use a GIF as your profile picture" },
+  { key: "specialId", title: "Free Special ID", detail: "Pick your own ID for 30 days, every month you recharge to this tier" },
+  { key: "hideRank", title: "Hidden on leaderboards", detail: "Others see your rank, but not your name or picture" },
   { key: "invisibleVisits", title: "Invisible visits", detail: "Visit profiles without showing in their Visitors" },
   { key: "privacy", title: "Privacy", detail: "Hide your followers, following and last seen from others" },
   { key: "antiKick", title: "Kick protection", detail: "Owners and admins below your tier can't kick, mute or unseat you" },
+  { key: "ghostEntry", title: "Invisible entry", detail: "Enter rooms without a notice or a place in the list, until you take a seat" },
 ];
 
 export const tierFor = (coins: number) => SVIP_TIERS.filter((t) => coins >= t.coins).at(-1)?.tier ?? 0;
@@ -52,31 +62,39 @@ export const tierFor = (coins: number) => SVIP_TIERS.filter((t) => coins >= t.co
 const IST = sql.raw(`'Asia/Kolkata'`);
 const monthStart = sql`(date_trunc('month', now() at time zone ${IST}) at time zone ${IST})`;
 const tierValues = sql.raw(SVIP_TIERS.map((t) => `(${t.tier},${t.coins})`).join(","));
+const lastMonthStart = sql`((date_trunc('month', now() at time zone ${IST}) - interval '1 month') at time zone ${IST})`;
 const monthCoinsSql = sql`(select coalesce(sum(r.coins), 0) from ${recharges} r where r.user_id = ${users.id} and r.status = 'SUCCESS' and r.created_at >= ${monthStart})`;
+const lastCoinsSql = sql`(select coalesce(sum(r.coins), 0) from ${recharges} r where r.user_id = ${users.id} and r.status = 'SUCCESS' and r.created_at >= ${lastMonthStart} and r.created_at < ${monthStart})`;
 
 // SVIP won as a prize (svip_grants), still running: the highest such tier.
 // ("users"."id" spelled out: drizzle can drop the table name, which would then mean svip_grants.id.)
 const grantTierSql = sql`(select coalesce(max(g.tier), 0) from svip_grants g where g.user_id = "users"."id" and g.expires_at > now())`;
 
-// Tier as a column, for any query that selects from users: from this month's recharges, or a prize, whichever is higher.
-// shortcut: one small sum per row; cache tiers in a column if lists of users get slow.
-export const svipSql = sql<number>`greatest((select coalesce(max(t.tier), 0) from (values ${tierValues}) t(tier, coins) where t.coins <= ${monthCoinsSql}), ${grantTierSql})`.mapWith(Number);
+// Tier as a column, for any query that selects from users: from this month's or last month's recharges, or a prize, whichever is higher.
+// shortcut: two small sums per row; cache tiers in a column if lists of users get slow.
+export const svipSql = sql<number>`greatest((select coalesce(max(t.tier), 0) from (values ${tierValues}) t(tier, coins) where t.coins <= greatest(${monthCoinsSql}, ${lastCoinsSql})), ${grantTierSql})`.mapWith(Number);
 
 export async function svipOf(userId: string) {
   const [row] = await db.select({ svip: svipSql }).from(users).where(eq(users.id, userId));
   return row?.svip ?? 0;
 }
 
+// Coins recharged this month and last month.
 export async function monthCoinsOf(userId: string) {
-  const [row] = await db.select({ coins: sql<number>`${monthCoinsSql}`.mapWith(Number) }).from(users).where(eq(users.id, userId));
-  return row?.coins ?? 0;
+  const [row] = await db
+    .select({ month: sql<number>`${monthCoinsSql}`.mapWith(Number), last: sql<number>`${lastCoinsSql}`.mapWith(Number) })
+    .from(users)
+    .where(eq(users.id, userId));
+  return row ?? { month: 0, last: 0 };
 }
 
-// Your SVIP page: tier, this month's progress, and when the month (and so the tier) ends.
+// Your SVIP page: tier, this month's progress, when the tier ends, and what keeps it.
 export async function svipStatus(userId: string) {
   const [row] = await db
     .select({
       coins: sql<number>`${monthCoinsSql}`.mapWith(Number),
+      lastCoins: sql<number>`${lastCoinsSql}`.mapWith(Number),
+      nextMonthEnd: sql<string>`((date_trunc('month', now() at time zone ${IST}) + interval '2 months') at time zone ${IST})`,
       monthEnd: sql<string>`((date_trunc('month', now() at time zone ${IST}) + interval '1 month') at time zone ${IST})`,
       grantTier: sql<number>`${grantTierSql}`.mapWith(Number),
       grantEnds: sql<string | null>`(select g.expires_at from svip_grants g where g.user_id = "users"."id" and g.expires_at > now() order by g.tier desc, g.expires_at desc limit 1)`,
@@ -84,15 +102,20 @@ export async function svipStatus(userId: string) {
     .from(users)
     .where(eq(users.id, userId));
   const earned = tierFor(row!.coins);
-  const tier = Math.max(earned, row!.grantTier);
-  // A prize tier above what recharges earned lasts until the prize ends; otherwise until the month ends.
-  const validUntil = tier === 0 ? null : row!.grantTier > earned && row!.grantEnds ? new Date(row!.grantEnds) : new Date(row!.monthEnd);
+  const kept = tierFor(row!.lastCoins);
+  const tier = Math.max(earned, kept, row!.grantTier);
+  // Earned this month: lasts through next month. Earned last month: through this one. A prize: until the prize ends.
+  const validUntil = tier === 0 ? null : new Date(earned === tier ? row!.nextMonthEnd : kept === tier ? row!.monthEnd : row!.grantEnds!);
+  const keepCoins = SVIP_TIERS.find((t) => t.tier === kept)?.coins ?? 0;
   const next = SVIP_TIERS.find((t) => t.tier > tier) ?? null;
   return {
     tier,
     thisMonthCoins: row!.coins,
     validUntil,
     next: next && { tier: next.tier, coins: next.coins, remaining: next.coins - row!.coins },
+    // On last month's tier: what this month still needs for it to carry on.
+    keep: kept === tier && kept > earned ? { tier: kept, remaining: keepCoins - row!.coins } : null,
+    perks: SVIP_PERK_TEXT.map(({ key, title, detail }) => ({ key, title, detail, tier: SVIP_PERKS[key] })).sort((a, b) => a.tier - b.tier),
     tiers: SVIP_TIERS.map((t) => ({ ...t, perks: SVIP_PERK_TEXT.filter((p) => SVIP_PERKS[p.key] <= t.tier).map(({ title, detail }) => ({ title, detail })) })),
   };
 }
@@ -142,3 +165,27 @@ export const frameSql = sql<string | null>`(select c.id from ${cosmetics} c
 const isGif = (url: string | null) => !!url && url.endsWith(".gif");
 export const visibleAvatar = (url: string | null, svip: number) => (isGif(url) && svip < SVIP_PERKS.gifAvatar ? null : url);
 export const avatarSql = sql<string | null>`(case when ${users.avatarUrl} like '%.gif' and ${svipSql} < ${SVIP_PERKS.gifAvatar} then null else ${users.avatarUrl} end)`;
+
+// Entered unseen: the setting is on and they still have the tier.
+export const ghostSql = sql<boolean>`(${users.ghostEntry} and ${svipSql} >= ${SVIP_PERKS.ghostEntry})`;
+export async function isGhost(userId: string) {
+  const [row] = await db.select({ ghost: ghostSql }).from(users).where(eq(users.id, userId));
+  return !!row?.ghost;
+}
+
+// Leaderboard rows as `viewerId` sees them: people who hide their rank keep the place and score, nothing that names them.
+export async function maskHidden<T extends { userId: string }>(rows: T[], viewerId: string): Promise<T[]> {
+  const ids = rows.map((r) => r.userId).filter((id) => id !== viewerId);
+  if (!ids.length) return rows;
+  const hidden = await db
+    .select({ id: users.id })
+    .from(users)
+    .where(and(inArray(users.id, ids), eq(users.hideRank, true), sql`${svipSql} >= ${SVIP_PERKS.hideRank}`));
+  const set = new Set(hidden.map((h) => h.id));
+  const blank = { displayName: "Hidden user", avatarUrl: null, gender: null, level: 0, staffRole: null, svip: 0, frameId: null };
+  return rows.map((r, i) => {
+    if (!set.has(r.userId)) return r;
+    const shown = Object.fromEntries(Object.entries(blank).filter(([k]) => k in r));
+    return { ...r, ...shown, userId: `hidden-${i}` };
+  });
+}

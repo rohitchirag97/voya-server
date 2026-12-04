@@ -14,7 +14,7 @@ import { grantBadge } from "../src/services/badges";
 import { setOfficialId, setSpecialId } from "../src/services/specialIds";
 import { decideCoinSeller } from "../src/services/sellers";
 import { levelInfo, levelOf, loadLevels, maxLevel, xpToReach } from "../src/lib/levels";
-import { tierFor } from "../src/services/svip";
+import { maskHidden, tierFor } from "../src/services/svip";
 import * as ludo from "../src/services/ludo";
 import * as chat from "../src/services/chat";
 import { announceDoneTasks } from "../src/services/tasks";
@@ -263,28 +263,36 @@ describe("svip", () => {
         (date_trunc('month', now() at time zone 'Asia/Kolkata') at time zone 'Asia/Kolkata')
           + ${when === "this" ? sql`interval '1 minute'` : when === "last" ? sql`interval '-1 day'` : sql`interval '-40 days'`})`);
 
-  test("only recharges from the 1st to the last day of the current month count, and the tier ends with the month", async () => {
+  test("a month's recharges set the tier, and it's kept through the next month; SVIP7 stays hidden", async () => {
     // Tiers are coins recharged this month: SVIP1 5,00,000 … SVIP6 2,50,00,000 (₹5,000 … ₹2,50,000 at ₹1 = 100 coins).
     expect([4_99_999, 5_00_000, 14_99_999, 15_00_000, 2_50_00_000, 9_99_99_999].map(tierFor)).toEqual([0, 1, 1, 2, 6, 6]); // SVIP6 is the top
     const a = await signup("sva");
     expect((await api("GET", "/me/svip", a.token)).body).toMatchObject({ tier: 0, validUntil: null, next: { tier: 1, remaining: 5_00_000 } });
 
-    await paid(a.id, 2_50_000, "last"); // last month, however big, doesn't count
-    await paid(a.id, 50_000, "older");
+    await paid(a.id, 2_50_000, "older"); // two months back, however big, doesn't count
     expect((await api("GET", "/me/svip", a.token)).body).toMatchObject({ tier: 0, thisMonthCoins: 0 });
+    // Last month's tier carries on through this month, and the page says what keeps it.
+    const k = await signup("svkeep");
+    await paid(k.id, 30_000, "last"); // SVIP3
+    const kept = (await api("GET", "/me/svip", k.token)).body;
+    expect(kept).toMatchObject({ tier: 3, thisMonthCoins: 0, keep: { tier: 3, remaining: 30_00_000 } });
+    expect((await api("GET", `/users/${k.id}`, a.token)).body.svip).toBe(3);
+    const istMonth = (iso: string) => new Date(new Date(iso).getTime() + 5.5 * 3600_000).getUTCMonth();
+    expect(istMonth(kept.validUntil)).toBe((istMonth(new Date().toISOString()) + 1) % 12); // the 1st of next month
     await paid(a.id, 6_000, "this");
     expect((await api("GET", "/me/svip", a.token)).body).toMatchObject({ tier: 1, thisMonthCoins: 6_00_000, next: { tier: 2, remaining: 9_00_000 } });
     await paid(a.id, 54_000, "this"); // ₹60,000 this month → SVIP4
     const up = (await api("GET", "/me/svip", a.token)).body;
     expect(up.tier).toBe(4);
-    // Active until the 1st of next month, 00:00 India time.
+    // Active until the end of next month (00:00 on the 1st after it, India time).
+    expect(istMonth(up.validUntil)).toBe((istMonth(new Date().toISOString()) + 2) % 12);
     const end = new Date(up.validUntil);
     expect(end.getTime()).toBeGreaterThan(Date.now());
     expect(new Date(end.getTime() + 5.5 * 3600_000).toISOString().slice(8, 16)).toBe("01T00:00");
-    expect(up.tiers).toHaveLength(6);
-    // One new perk per tier: GIF picture at SVIP3, invisible visits at SVIP4, kick protection at SVIP5.
+    expect(up.tiers).toHaveLength(6); // SVIP7 is hidden
+    expect(new Set(up.perks.map((p: any) => p.tier))).toEqual(new Set([1, 2, 3, 4, 5, 6])); // every tier adds something
     const perks = (t: number) => up.tiers[t - 1].perks.map((p: any) => p.title);
-    expect(perks(3)).toContain("Animated profile picture");
+    expect(perks(2)).toContain("Animated profile picture");
     expect(perks(3)).not.toContain("Invisible visits");
     expect(perks(4)).toContain("Invisible visits");
     expect(perks(4)).not.toContain("Kick protection");
@@ -307,15 +315,15 @@ describe("svip", () => {
     expect(items.filter((x: any) => x.minSvip > 0).map((x: any) => x.id)).toEqual(
       expect.arrayContaining(["svip1_frame", "svip6_frame", "svip1_bubble", "svip6_bubble"]),
     );
-    expect(items.map((x: any) => x.id)).not.toContain("svip7_frame"); // SVIP7 is gone
+    expect(items.map((x: any) => x.id)).not.toContain("svip7_frame"); // SVIP7 is hidden
     expect((await api("PATCH", "/me/cosmetics", a.token, { avatarFrameId: "svip3_frame" })).body.error.code).toBe("SVIP_REQUIRED");
     await paid(a.id, 30_000, "this"); // SVIP3
     expect((await api("PATCH", "/me/cosmetics", a.token, { avatarFrameId: "svip3_frame", chatBubbleId: "svip2_bubble" })).status).toBe(200);
     expect((await api("PATCH", "/me/cosmetics", a.token, { avatarFrameId: "svip4_frame" })).body.error.code).toBe("SVIP_REQUIRED");
     expect((await api("GET", `/users/${a.id}`, b.token)).body.avatarFrame).toMatchObject({ id: "svip3_frame", svga: "games/fx/svip/frame/3.svga" });
     expect(items.find((x: any) => x.id === "svip6_frame").svga).toBe("games/fx/svip/frame/6.svga");
-    // The month rolls over (simulated by moving the recharge to last month): the frame stops showing.
-    await db.execute(sql`update recharges set created_at = created_at - interval '40 days' where user_id = ${a.id}`);
+    // The month rolls over (simulated by moving the recharge back two months): the frame stops showing.
+    await db.execute(sql`update recharges set created_at = created_at - interval '70 days' where user_id = ${a.id}`);
     const lapsed = (await api("GET", `/users/${a.id}`, b.token)).body;
     expect(lapsed).toMatchObject({ svip: 0, avatarFrame: null, chatBubble: null });
   });
@@ -364,6 +372,48 @@ describe("svip", () => {
     expect((await api("POST", `/rooms/${roomId}/participants/${vip.id}/remove`, host.token)).body.error.code).toBe("SVIP_PROTECTED");
     await paid(host.id, 2_50_000, "this"); // a higher tier (SVIP6) owner can
     expect((await api("POST", `/rooms/${roomId}/participants/${vip.id}/remove`, host.token)).status).toBe(200);
+  });
+});
+
+describe("svip privacy perks", () => {
+  const coins = (userId: string, n: number) =>
+    db.execute(sql`insert into recharges (user_id, package_id, coins, price_paise, provider, idempotency_key) values (${userId}, 'test', ${n}, ${n}, 'DEV', ${crypto.randomUUID()})`);
+
+  test("invisible entry (SVIP6): no notice and not listed until they take a seat", async () => {
+    const { host, roomId } = await liveRoom();
+    const ghost = await signup("pghost");
+    expect((await api("PATCH", "/me/style", ghost.token, { ghostEntry: true })).body.error.code).toBe("SVIP_REQUIRED");
+    await coins(ghost.id, 2_50_00_000);
+    expect((await api("PATCH", "/me/style", ghost.token, { ghostEntry: true })).body.ghostEntry).toBe(true);
+    expect((await api("POST", `/rooms/${roomId}/join`, ghost.token)).status).toBe(200);
+    const listed = async () => (await api("GET", `/rooms/${roomId}`, host.token)).body.participants.map((p: any) => p.userId);
+    expect(await listed()).not.toContain(ghost.id);
+    expect((await api("GET", `/rooms/${roomId}/messages?limit=50`, host.token)).body.messages.filter((m: any) => m.payload?.userId === ghost.id)).toEqual([]);
+    expect((await api("GET", `/users/${ghost.id}`, host.token)).body.inRoom).toBeNull();
+    await db.execute(sql`update room_seats set occupant_user_id = ${ghost.id} where room_id = ${roomId} and seat_index = 3`);
+    expect(await listed()).toContain(ghost.id);
+  });
+
+  test("hidden rank (SVIP4): others see the place but not who; they still see themselves", async () => {
+    const shy = await signup("pshy");
+    const other = await signup("pother");
+    expect((await api("PATCH", "/me/style", shy.token, { hideRank: true })).body.error.code).toBe("SVIP_REQUIRED");
+    await coins(shy.id, 60_00_000);
+    await api("PATCH", "/me/style", shy.token, { hideRank: true });
+    const rows = [{ userId: shy.id, displayName: "Shy", coins: 5 }, { userId: other.id, displayName: "Other", coins: 3 }];
+    expect(await maskHidden(rows, other.id)).toEqual([{ userId: "hidden-0", displayName: "Hidden user", coins: 5 }, rows[1]!]);
+    expect(await maskHidden(rows, shy.id)).toEqual(rows);
+  });
+
+  test("SVIP3 gives one Special ID voucher a month, not one per recharge", async () => {
+    const u = await signup("pvid");
+    await coins(u.id, 30_00_000);
+    const buy = () => api("POST", "/wallet/recharge", u.token, { packageId: "coins_1000" }, { "Idempotency-Key": crypto.randomUUID() });
+    await buy();
+    await Bun.sleep(200);
+    await buy();
+    await Bun.sleep(200);
+    expect((await api("GET", "/me/items", u.token)).body.vouchers).toMatchObject([{ days: 30 }]);
   });
 });
 
@@ -2647,12 +2697,12 @@ describe("animated profile pictures", () => {
   };
   const recharge = (userId: string, rupees: number) =>
     db.execute(sql`insert into recharges (user_id, package_id, coins, price_paise, provider, idempotency_key, created_at)
-      values (${userId}, 'test', 1, ${rupees * 100}, 'DEV', ${crypto.randomUUID()}, now())`);
+      values (${userId}, 'test', ${rupees * 100}, ${rupees * 100}, 'DEV', ${crypto.randomUUID()}, now())`);
 
-  test("GIF profile pictures need SVIP3; covers stay JPEG/PNG; a lapsed tier hides the GIF", async () => {
+  test("GIF profile pictures need SVIP2; covers stay JPEG/PNG; a lapsed tier hides the GIF", async () => {
     const a = await signup("gifa");
     const b = await signup("gifb");
-    expect((await send("/me/avatar", a.token, gif)).body.error).toMatchObject({ code: "SVIP_REQUIRED", message: "Animated profile pictures are an SVIP3 perk" });
+    expect((await send("/me/avatar", a.token, gif)).body.error).toMatchObject({ code: "SVIP_REQUIRED", message: "Animated profile pictures are an SVIP2 perk" });
     await recharge(a.id, 30_000); // SVIP3
     const up = await send("/me/avatar", a.token, gif);
     expect(up.body.avatarUrl).toMatch(/\.gif$/);
@@ -2666,12 +2716,12 @@ describe("animated profile pictures", () => {
     const following = async () => (await api("GET", `/users/${b.id}/following`, b.token)).body.people[0];
     expect((await following()).avatarUrl).toBe(up.body.avatarUrl);
 
-    // The month rolls over: the GIF hides everywhere until SVIP3 again.
-    await db.execute(sql`update recharges set created_at = created_at - interval '40 days' where user_id = ${a.id}`);
+    // The month rolls over: the GIF hides everywhere until SVIP2 again.
+    await db.execute(sql`update recharges set created_at = created_at - interval '70 days' where user_id = ${a.id}`);
     expect((await api("GET", `/users/${a.id}`, b.token)).body.avatarUrl).toBeNull();
     expect((await following()).avatarUrl).toBeNull();
     expect((await api("GET", "/me", a.token)).body.avatarUrl).toBeNull();
-    expect((await api("GET", "/me/svip", a.token)).body.tiers[2].perks.map((p: any) => p.title)).toContain("Animated profile picture");
+    expect((await api("GET", "/me/svip", a.token)).body.tiers[1].perks.map((p: any) => p.title)).toContain("Animated profile picture");
   });
 });
 
@@ -3789,7 +3839,7 @@ describe("support chats", () => {
     expect((await api("GET", "/support", user.token)).body.chats[0].unread).toBe(0); // opening read it
 
     // SVIP desk: the user becomes SVIP; support staff can't see it, admins can.
-    await db.execute(sql`insert into recharges (user_id, package_id, coins, price_paise, provider, idempotency_key) values (${user.id}, 'test', 1, 1000000, 'DEV', ${crypto.randomUUID()})`);
+    await db.execute(sql`insert into recharges (user_id, package_id, coins, price_paise, provider, idempotency_key) values (${user.id}, 'test', 1000000, 1000000, 'DEV', ${crypto.randomUUID()})`);
     expect((await api("GET", "/support", user.token)).body.chats.map((c: any) => c.desk)).toEqual(["GENERAL", "SVIP"]);
     expect((await api("POST", "/support/svip/messages", user.token, { body: "VIP question", clientMessageId: "v1" })).status).toBe(201);
     expect((await api("GET", "/support-desk/svip", helper.token)).status).toBe(403);
@@ -4166,7 +4216,7 @@ describe("svip designs", () => {
     const up = await send(adm.token, "POST", "/admin/svip/fx/entry/1", { svga: svga() });
     expect(up.body.svga).toMatch(/^games\/items\/.+\.svga$/);
     expect((await api("GET", "/svip/assets", fan.token)).body.assets.entry["1"]).toBe(up.body.svga);
-    expect((await send(adm.token, "POST", "/admin/svip/fx/entry/7", { svga: svga() })).status).toBe(400);
+    expect((await send(adm.token, "POST", "/admin/svip/fx/entry/8", { svga: svga() })).status).toBe(400); // 7 is allowed, to prepare the hidden tier
     // A picture works too (shown still), e.g. a PNG profile title badge.
     expect((await send(adm.token, "POST", "/admin/svip/fx/badge/5", { svga: png() })).body.svga).toMatch(/^games\/items\/.+\.png$/);
     await db.execute(sql`update svip_assets set svga = 'games/fx/svip/badge/5.svga' where kind = 'badge' and tier = 5`);

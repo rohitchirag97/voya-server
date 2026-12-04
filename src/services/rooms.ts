@@ -10,7 +10,7 @@ import { rateLimit } from "../lib/rateLimit";
 import { MAX_MINUTES_PER_VISIT, POINTS_PER_LISTENER_MINUTE, roomLevel } from "../lib/roomLevels";
 import { generateToken04, roomPrivilege } from "../lib/zegoToken";
 import { assertCanParticipate } from "./auth";
-import { assertNotSvipProtected, avatarSql, frameSql, SVIP_PERKS, svipOf, svipSql } from "./svip";
+import { assertNotSvipProtected, avatarSql, frameSql, ghostSql, isGhost, SVIP_PERKS, svipOf, svipSql } from "./svip";
 import { cancelOpenPks, pkActive } from "./live";
 import { pushDm } from "./dmPush";
 
@@ -74,7 +74,14 @@ export async function getSnapshot(roomId: string) {
       .select({ ...userSummary, role: roomParticipants.role, presence: roomParticipants.presence })
       .from(roomParticipants)
       .innerJoin(users, eq(users.id, roomParticipants.userId))
-      .where(and(eq(roomParticipants.roomId, roomId), isNull(roomParticipants.leftAt))),
+      // Invisible entry (SVIP perk): not listed until they take a seat. The owner always shows.
+      .where(
+        and(
+          eq(roomParticipants.roomId, roomId),
+          isNull(roomParticipants.leftAt),
+          sql`(not ${ghostSql} or ${users.id} = ${room.hostUserId} or exists (select 1 from ${roomSeats} s where s.room_id = ${roomId} and s.occupant_user_id = ${users.id}))`,
+        ),
+      ),
     db.select({ userId: roomAdmins.userId }).from(roomAdmins).where(eq(roomAdmins.roomId, roomId)),
     // Whose room this is, even when they aren't in it (the side panel shows it).
     db.select({ ...userSummary, publicId: users.publicId, specialId: shownSpecialId }).from(users).where(eq(users.id, room.hostUserId)),
@@ -681,7 +688,7 @@ export async function joinRoom(user: User, roomId: string, password?: string) {
   });
 
   const entryFx = await entryEffectOf(user);
-  if (isNew) {
+  if (isNew && !(await isGhost(user.id))) {
     const svip = await svipOf(user.id);
     emitToRoom(roomId, "room:participant:joined", {
       roomId,

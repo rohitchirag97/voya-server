@@ -8,6 +8,7 @@ import { AppError, toSafeError } from "../lib/errors";
 import { rateLimit } from "../lib/rateLimit";
 import { assertCanParticipate } from "./auth";
 import { announceWin } from "./gameWins";
+import { maskHidden } from "./svip";
 
 // The 8 things you can bet on. A winning item always pays its own multiplier; weight is how often it wins alone.
 // Ids are stored in bets and results, so names/art can change freely but ids and odds must not.
@@ -146,7 +147,7 @@ export async function todayLeaderboard(userId: string, game: Game = "jungle", pe
         (select count(distinct b.user_id)::int from ${greedyBets} b join ${greedyRounds} r on r.id = b.round_id where r.game = ${game} and r.created_at >= ${from}) as players`)
   ).rows as [{ resetsAt: Date; players: number }];
   const top = rows.filter((r) => r.rank <= LEADERBOARD_SIZE).slice(0, LEADERBOARD_SIZE);
-  return { players, resetsAt, rows: top, me: rows.find((r) => r.userId === userId) ?? null };
+  return { players, resetsAt, rows: await maskHidden(top, userId), me: rows.find((r) => r.userId === userId) ?? null };
 }
 
 export async function placeBet(user: User, input: z.infer<typeof betSchema>) {

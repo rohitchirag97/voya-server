@@ -22,6 +22,7 @@ import * as rooms from "../services/rooms";
 import { AppError } from "../lib/errors";
 import { store } from "./posts";
 import * as cashfree from "../services/cashfree";
+import { maskHidden } from "../services/svip";
 
 export const roomRoutes = new Hono<Env>();
 roomRoutes.use("*", requireAuth);
@@ -194,7 +195,7 @@ roomRoutes.get("/rooms/:roomId/top-gifters", async (c) => {
   const id = roomId(c);
   const { period } = z.object({ period: z.enum(["week", "month"]).default("week") }).parse(c.req.query());
   await rooms.assertMember(id, c.get("user").id);
-  return c.json(await gifts.topGifters(id, period));
+  return c.json(await maskHidden(await gifts.topGifters(id, period), c.get("user").id));
 });
 
 // Weekly rank among all rooms and the heart level (room members).

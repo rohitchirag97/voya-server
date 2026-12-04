@@ -1,5 +1,5 @@
 import { gamesOn } from "../services/flags";
-import { and, asc, count, desc, eq, inArray, isNull, lt, ne, or, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, inArray, isNull, lt, lte, ne, or, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import { z } from "zod";
 import { db, isUniqueViolation, pgCode } from "../db";
@@ -19,7 +19,7 @@ import { onBlock, relationshipsOf } from "../services/cp";
 import { myFamily } from "../services/families";
 import { pushDm } from "../services/dmPush";
 import { ejectBlocked, findRoomByNumber, shownSpecialId, userSummary } from "../services/rooms";
-import { cosmeticMinSvip, SVIP_PERKS, svipOf, svipSql, svipStatus, visibleAvatar, wearable } from "../services/svip";
+import { cosmeticMinSvip, isGhost, SVIP_PERKS, TOP_TIER, svipOf, svipSql, svipStatus, visibleAvatar, wearable } from "../services/svip";
 import { claimSpecialId, openVouchers, ownedCosmetics, ownsCosmetic } from "../services/items";
 import { permissionsOf, publicRoles } from "../services/roles";
 import { nameError, normalizeName } from "../lib/displayName";
@@ -161,12 +161,12 @@ account.get("/me/svip", async (c) => c.json(await svipStatus(c.get("user").id)))
 account.get("/profile-options", (c) => c.json({ interests: INTERESTS, maxInterests: MAX_INTERESTS, maxPinnedBadges: MAX_PINNED_BADGES, minAge: MIN_AGE, maxCovers: MAX_COVERS }));
 
 // Profile picture and cover photos: JPEG/PNG uploads (multipart "file"), stored like post photos.
-// `gif`: "allow" accepts an animated GIF; "svip3" refuses it with the SVIP3 perk message (profile picture below SVIP3); "no" = JPEG/PNG only.
-const uploadedImage = async (c: { req: { formData: () => Promise<FormData> } }, gif: "allow" | "svip3" | "no" = "no") => {
+// `gif`: "allow" accepts an animated GIF; "svip" refuses it with the SVIP perk message (profile picture below that tier); "no" = JPEG/PNG only.
+const uploadedImage = async (c: { req: { formData: () => Promise<FormData> } }, gif: "allow" | "svip" | "no" = "no") => {
   const file = (await c.req.formData().catch(() => null))?.get("file");
   if (!(file instanceof File)) throw new AppError("FILE_REQUIRED", 400, "Choose a photo");
   const isGif = mediaExt(new Uint8Array(await file.slice(0, 16).arrayBuffer())) === "gif";
-  if (isGif && gif === "svip3") throw new AppError("SVIP_REQUIRED", 403, `Animated profile pictures are an SVIP${SVIP_PERKS.gifAvatar} perk`);
+  if (isGif && gif === "svip") throw new AppError("SVIP_REQUIRED", 403, `Animated profile pictures are an SVIP${SVIP_PERKS.gifAvatar} perk`);
   return `/v1/uploads/${(await store(file, gif === "allow" ? ["image", "gif"] : ["image"])).name}`;
 };
 const setMe = async (id: string, patch: Partial<typeof users.$inferInsert>) =>
@@ -174,7 +174,7 @@ const setMe = async (id: string, patch: Partial<typeof users.$inferInsert>) =>
 
 account.post("/me/avatar", async (c) => {
   const me = c.get("user");
-  const gif = (await svipOf(me.id)) >= SVIP_PERKS.gifAvatar ? "allow" : "svip3";
+  const gif = (await svipOf(me.id)) >= SVIP_PERKS.gifAvatar ? "allow" : "svip";
   return c.json(await setMe(me.id, { avatarUrl: await uploadedImage(c, gif) }));
 });
 account.delete("/me/avatar", async (c) => c.json(await setMe(c.get("user").id, { avatarUrl: null })));
@@ -291,7 +291,7 @@ account.get("/cosmetics", async (c) =>
     await db
       .select({ id: cosmetics.id, kind: cosmetics.kind, name: cosmetics.name, svg: cosmetics.svg, svga: cosmetics.svga, style: cosmetics.style, minSvip: cosmetics.minSvip, exclusive: cosmetics.exclusive })
       .from(cosmetics)
-      .where(eq(cosmetics.enabled, true))
+      .where(and(eq(cosmetics.enabled, true), lte(cosmetics.minSvip, TOP_TIER)))
       .orderBy(asc(cosmetics.kind), asc(cosmetics.sortOrder)),
   ),
 );
@@ -326,13 +326,15 @@ account.patch("/me/cosmetics", async (c) => {
 account.patch("/me/style", async (c) => {
   const b = await json(
     c,
-    z.object({ hideSpecialId: z.boolean().optional(), showSeatMedal: z.boolean().optional(), showFollows: z.boolean().optional(), showLastSeen: z.boolean().optional() }),
+    z.object({ hideSpecialId: z.boolean().optional(), showSeatMedal: z.boolean().optional(), showFollows: z.boolean().optional(), showLastSeen: z.boolean().optional(), hideRank: z.boolean().optional(), ghostEntry: z.boolean().optional() }),
   );
   // Hiding lists or last seen is an SVIP perk; showing them again is always allowed.
   if ((b.showFollows === false || b.showLastSeen === false) && (await svipOf(c.get("user").id)) < SVIP_PERKS.privacy)
     throw new AppError("SVIP_REQUIRED", 403, `Privacy settings are an SVIP${SVIP_PERKS.privacy} perk`);
+  for (const [key, what] of [["hideRank", "Hiding on leaderboards"], ["ghostEntry", "Invisible entry"]] as const)
+    if (b[key] && (await svipOf(c.get("user").id)) < SVIP_PERKS[key]) throw new AppError("SVIP_REQUIRED", 403, `${what} is an SVIP${SVIP_PERKS[key]} perk`);
   const [u] = await db.update(users).set({ ...b, updatedAt: new Date() }).where(eq(users.id, c.get("user").id)).returning();
-  return c.json({ hideSpecialId: u!.hideSpecialId, showSeatMedal: u!.showSeatMedal, showFollows: u!.showFollows, showLastSeen: u!.showLastSeen });
+  return c.json({ hideSpecialId: u!.hideSpecialId, showSeatMedal: u!.showSeatMedal, showFollows: u!.showFollows, showLastSeen: u!.showLastSeen, hideRank: u!.hideRank, ghostEntry: u!.ghostEntry });
 });
 
 // My items: frames, profile cards, bubbles and entry effects I own (won, given, or bought) (with when each ends), what I'm wearing, and Special ID
@@ -416,9 +418,9 @@ async function profileOf(u: typeof users.$inferSelect, me: string) {
     ...publicUser(u),
     system: u.phone === SYSTEM_PHONE, // the Recharge Notification account: not visitable, shown verified
     specialId: u.hideSpecialId && id !== me ? null : u.specialId, // hidden from others if they chose so
-    ...(id === me && { hideSpecialId: u.hideSpecialId, showSeatMedal: u.showSeatMedal, showFollows: u.showFollows, showLastSeen: u.showLastSeen }),
+    ...(id === me && { hideSpecialId: u.hideSpecialId, showSeatMedal: u.showSeatMedal, showFollows: u.showFollows, showLastSeen: u.showLastSeen, hideRank: u.hideRank, ghostEntry: u.ghostEntry }),
     followsHidden: id !== me && !u.showFollows && svip >= SVIP_PERKS.privacy, // their lists are private (counts still show)
-    avatarUrl: visibleAvatar(u.avatarUrl, svip), // a GIF only while they have SVIP3+
+    avatarUrl: visibleAvatar(u.avatarUrl, svip), // a GIF only while they have the SVIP perk
     followers: followers!.n,
     following: following!.n,
     friends: friendCount!.n,
@@ -431,7 +433,7 @@ async function profileOf(u: typeof users.$inferSelect, me: string) {
     ...(await decorationsOf(u)),
     ...(await badgesWithWall(u)),
     svip,
-    inRoom: await currentRoom(u.id), // the live room they're in right now, so visitors can join them
+    inRoom: !isMe && (await isGhost(u.id)) ? null : await currentRoom(u.id), // the live room they're in right now, so visitors can join them
     online: (isMe || u.showLastSeen || svip < SVIP_PERKS.privacy) && isOnline(u.id), // app open right now (hidden if they chose so, while SVIP4+)
     lastSeenAt: isMe || u.showLastSeen || svip < SVIP_PERKS.privacy ? u.lastSeenAt : null, // when they were last around (shown when not online)
     week: await weeklyGiftStats(u.id), // gift contribution / charisma since Monday

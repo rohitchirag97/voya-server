@@ -8,6 +8,7 @@ import { cpPairs, eventPayouts, events, users, walletAccounts, walletLedger, typ
 import { AppError } from "../lib/errors";
 import { grantItem, itemLabels } from "./items";
 import { userSummary } from "./rooms";
+import { maskHidden } from "./svip";
 
 // Events (schema: events). Counting is live from what the server already records, only inside the event's window:
 // gift coins (sent, received, per room), coins from recharges, game winnings, CP points; narrowed by optional filters
@@ -168,9 +169,19 @@ async function labels(metric: EventCounting["metric"], keys: string[]): Promise<
   return new Map(people.map((p) => [p.userId, p as Record<string, unknown>]));
 }
 
+// People who hide their rank (SVIP perk), alone or as half of a CP pair, as this viewer sees them.
+async function maskNames(names: Map<string, Record<string, unknown>>, viewer: string) {
+  type Person = { userId: string };
+  const people = [...names.values()].flatMap((n) => ("pairId" in n ? [n.a, n.b] : [n])).filter((p): p is Person => !!(p as Person | null)?.userId);
+  const shown = new Map<unknown, unknown>((await maskHidden(people, viewer)).map((p, i) => [people[i], p]));
+  const see = (p: unknown) => shown.get(p) ?? p;
+  for (const [key, n] of names) names.set(key, "pairId" in n ? { ...n, a: see(n.a), b: see(n.b) } : (see(n) as Record<string, unknown>));
+}
+
 async function board(e: Event, b: Board, me?: string) {
   const rows = await totals(e, b, { limit: b.size });
   const names = await labels(b.metric, rows.map((r) => r.key));
+  if (me) await maskNames(names, me);
   let mine: { rank: number | null; value: number; displayName?: unknown; avatarUrl?: unknown } | null = null;
   if (me && b.metric !== "ROOM_GIFTS") {
     const [own] = await totals(e, b, { userId: me }); // my row (my best pair for CP)

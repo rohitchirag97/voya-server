@@ -114,6 +114,8 @@ export const users = pgTable(
     // last-seen status.
     showFollows: boolean("show_follows").notNull().default(true),
     showLastSeen: boolean("show_last_seen").notNull().default(true),
+    hideRank: boolean("hide_rank").notNull().default(false), // SVIP: no name or picture on leaderboards
+    ghostEntry: boolean("ghost_entry").notNull().default(false), // SVIP: enter rooms unseen
     // Staff role (null = regular user): a staff_roles id. "OWNER" is the owner's fixed role; the others are made in the
     // admin panel > Roles. Drives what they can do (services/roles.ts) and how they look (tick, badge, frame).
     staffRole: text("staff_role").references((): AnyPgColumn => staffRoles.id),
@@ -1244,7 +1246,7 @@ export const svipGrants = pgTable(
     source: text("source").notNull(),
     createdAt: createdAt(),
   },
-  (t) => [index("svip_grants_user").on(t.userId, t.expiresAt), check("svip_grant_tier", sql`${t.tier} between 1 and 6`)],
+  (t) => [index("svip_grants_user").on(t.userId, t.expiresAt), check("svip_grant_tier", sql`${t.tier} between 1 and 7`)],
 );
 
 // A won Special ID: the winner picks any free ID in the app before claimBy; it lasts `days` (null = forever).
@@ -1307,7 +1309,7 @@ export const svipAssets = pgTable(
     svga: text("svga").notNull(), // games/fx/svip/... (built in) or games/items/<file> (uploaded: an SVGA or a picture)
     updatedAt: ts("updated_at").notNull().defaultNow(),
   },
-  (t) => [primaryKey({ columns: [t.kind, t.tier] }), check("svip_asset_tier", sql`${t.tier} between 1 and 6`)],
+  (t) => [primaryKey({ columns: [t.kind, t.tier] }), check("svip_asset_tier", sql`${t.tier} between 1 and 7`)],
 );
 
 // Splash screens (admin panel > Splash screens): full-screen artwork the app shows on opening, between startsAt and

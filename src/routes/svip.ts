@@ -18,7 +18,7 @@ svipRoutes.use("/admin/svip/*", requireAuth, requirePerm("svip.manage"));
 const KINDS: SvipFxKind[] = ["entry", "fullEntry", "seat", "name", "badge"];
 const tierOf = (raw: string) => {
   const t = Number(raw);
-  if (!Number.isInteger(t) || t < 1 || t > 6) throw new AppError("VALIDATION_ERROR", 400, "Tier 1 to 6");
+  if (!Number.isInteger(t) || t < 1 || t > 7) throw new AppError("VALIDATION_ERROR", 400, "Tier 1 to 7");
   return t;
 };
 const kindOf = (raw: string) => {

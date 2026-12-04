@@ -38,7 +38,7 @@ export function mediaExt(head: Uint8Array) {
 }
 
 // Saves an uploaded photo/video under uploadsDir after sniffing its real type; also used for room covers.
-// "gif" is its own kind: only allowed where asked for (SVIP3+ profile pictures).
+// "gif" is its own kind: only allowed where asked for (SVIP2+ profile pictures).
 export async function store(file: File, allowed: ("image" | "video" | "gif")[]) {
   const ext = mediaExt(new Uint8Array(await file.slice(0, 16).arrayBuffer()));
   const isVideo = ext === "mp4" || ext === "mov";

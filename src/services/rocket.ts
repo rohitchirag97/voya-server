@@ -8,6 +8,7 @@ import { AppError, toSafeError } from "../lib/errors";
 import { rateLimit } from "../lib/rateLimit";
 import { assertCanParticipate } from "./auth";
 import { announceWin } from "./gameWins";
+import { maskHidden } from "./svip";
 
 // Crash game. The multiplier grows as e^(K·seconds) from 1.00x: 2x at ~9.9s, 10x at ~33s, 100x at ~66s.
 // Multipliers are integers in hundredths (245 = 2.45x) so money math never touches floats beyond one floor().
@@ -246,7 +247,7 @@ export async function todayLeaderboard(userId: string) {
       select (${dayStart} + interval '1 day') as "resetsAt",
         (select count(distinct b.user_id)::int from ${rocketBets} b join ${rocketRounds} r on r.id = b.round_id where r.created_at >= ${dayStart}) as players`)
   ).rows as [{ resetsAt: Date; players: number }];
-  return { players, resetsAt, rows: rows.filter((r) => r.rank <= LEADERBOARD_SIZE).slice(0, LEADERBOARD_SIZE), me: rows.find((r) => r.userId === userId) ?? null };
+  return { players, resetsAt, rows: await maskHidden(rows.filter((r) => r.rank <= LEADERBOARD_SIZE).slice(0, LEADERBOARD_SIZE), userId), me: rows.find((r) => r.userId === userId) ?? null };
 }
 
 // shortcut: the loop runs in this process, so only one server instance may run it; elect a leader before scaling out.

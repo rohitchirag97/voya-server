@@ -24,6 +24,7 @@ import { assertCanPlay } from "./services/flags";
 import * as roulette from "./services/roulette";
 import * as slots from "./services/slots";
 import * as rooms from "./services/rooms";
+import { isGhost } from "./services/svip";
 
 // shortcut: grace timers live in memory, so a restart forgets them; add a stale-session reconciler job before scaling out.
 const graceTimers = new Map<string, Timer>();
@@ -97,7 +98,7 @@ io.on("connection", (socket: Socket) => {
     socket.join(roomChannel(roomId));
     cancelGrace(roomId, user.id);
     // Back after a dropped connection (bad network, switching networks): announce them again.
-    if (await rooms.setPresence(roomId, user.id, "CONNECTED")) await rooms.announceEntry(roomId, user);
+    if ((await rooms.setPresence(roomId, user.id, "CONNECTED")) && !(await isGhost(user.id))) await rooms.announceEntry(roomId, user);
     return rooms.getSnapshot(roomId);
   });
 

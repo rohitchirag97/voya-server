@@ -7,7 +7,8 @@ import { levelInfo, levelOf } from "../lib/levels";
 import { rateLimit } from "../lib/rateLimit";
 import { notifyCoins } from "./dmPush";
 import * as googlePlay from "./googlePlay";
-import { announceToAllRooms, monthCoinsOf, tierFor } from "./svip";
+import { giveSvipId } from "./items";
+import { announceToAllRooms, monthCoinsOf, SVIP_PERKS, tierFor } from "./svip";
 
 // A coin's value is ₹0.01 (₹1 = 100 coins): what coin sellers sell at, and what salaries and diamonds are worth.
 export const PAISE_PER_COIN = 1;
@@ -117,7 +118,8 @@ export async function credit(user: User, pkg: (typeof PACKAGES)[number], provide
 // Tell every open room about this recharge (app or seller) and any SVIP tier-up it caused.
 export async function announceRecharge(user: User, coins: number, level: number, leveledUp: boolean) {
   announceToAllRooms(user, { kind: "RECHARGE", level, leveledUp });
-  const month = await monthCoinsOf(user.id);
+  const { month, last } = await monthCoinsOf(user.id);
   const tier = tierFor(month);
-  if (tier > tierFor(month - coins)) announceToAllRooms(user, { kind: "SVIP_UP", tier });
+  if (tier > Math.max(tierFor(month - coins), tierFor(last))) announceToAllRooms(user, { kind: "SVIP_UP", tier });
+  if (tier >= SVIP_PERKS.specialId) await giveSvipId(user.id);
 }
