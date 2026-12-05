@@ -31,26 +31,47 @@ export const OUTCOMES = [
   { id: 8, wins: [0, 1, 2, 3], weight: 15, special: true }, // all ×5 items win
   { id: 9, wins: [4, 5, 6, 7], weight: 13, special: true }, // all big items win
 ];
-const TOTAL_WEIGHT = OUTCOMES.reduce((s, o) => s + o.weight, 0);
 
-// Each game is a skin over the same odds, with its own rounds, history and leaderboard. Names by item id, then the two specials.
-export const GAMES = {
+// Fortune Wheel: Marigold ×2 and Lotus ×2, each landing just under half the time and returning 99.95% of what is bet;
+// and the Golden Elephant ×50, kept rare on purpose (the owner's choice): 1 round in 1,920, so with 30 s rounds (20 s
+// betting + 10 s reveal) about 1.5 a day. It returns only ~2.6% of what is bet on it. Changing the round length changes
+// how often it lands per day. No specials.
+export const FORTUNE_ITEMS = [
+  { id: 0, mult: 2, weight: 11_514 },
+  { id: 1, mult: 2, weight: 11_514 },
+  { id: 2, mult: 50, weight: 12 }, // of 23,040
+] as const;
+const FORTUNE_OUTCOMES = FORTUNE_ITEMS.map((i) => ({ id: i.id, wins: [i.id] as number[], weight: i.weight, special: false }));
+
+type Item = { id: number; mult: number; weight: number };
+type Outcome = { id: number; wins: number[]; weight: number; special: boolean };
+type Skin = { names: readonly string[]; specials: readonly { name: string; blurb: string }[]; items: readonly Item[]; outcomes: readonly Outcome[]; betMs: number };
+
+// Each game has its own rounds, history and leaderboard. Jungle and Galaxy are skins over the same 8-item odds; the
+// Fortune Wheel has its own 3 picks. Names by item id, then the specials.
+export const GAMES: Record<"jungle" | "galaxy" | "fortune", Skin> = {
   jungle: {
     names: ["Rabbit", "Monkey", "Parrot", "Turtle", "Zebra", "Elephant", "Rhino", "Lion"],
     specials: [{ name: "Meadow", blurb: "All small animals win" }, { name: "Kingdom", blurb: "All big animals win" }],
+    items: ITEMS,
+    outcomes: OUTCOMES,
+    betMs: Number(process.env.GREEDY_BET_MS ?? 30_000),
   },
   galaxy: {
     names: ["Mercury", "Venus", "Earth", "Mars", "Neptune", "Uranus", "Jupiter", "Saturn"],
     specials: [{ name: "Inner Orbit", blurb: "All inner planets win" }, { name: "Giants", blurb: "All giant planets win" }],
+    items: ITEMS,
+    outcomes: OUTCOMES,
+    betMs: Number(process.env.GREEDY_BET_MS ?? 30_000),
   },
-} as const;
+  fortune: { names: ["Marigold", "Lotus", "Golden Elephant"], specials: [], items: FORTUNE_ITEMS, outcomes: FORTUNE_OUTCOMES, betMs: Number(process.env.FORTUNE_BET_MS ?? 20_000) },
+};
 export type Game = keyof typeof GAMES;
-export const gameSchema = z.enum(["jungle", "galaxy"]).default("jungle");
+export const gameSchema = z.enum(["jungle", "galaxy", "fortune"]).default("jungle");
 export const channel = (game: Game) => `game:greedy:${game}`;
 export const CHIPS = [100, 1000, 10000, 100000] as const; // quick picks; any amount from 1 to MAX_ITEM_BET is allowed
 // Per user, per animal, per round. ×45 of this must fit the int wallet columns.
 export const MAX_ITEM_BET = 10_000_000;
-export const BET_MS = Number(process.env.GREEDY_BET_MS ?? 30_000);
 export const REVEAL_MS = 10_000; // spin animation + winners board before the next round
 const WINNERS_SHOWN = 50;
 
@@ -60,9 +81,17 @@ export const betSchema = z.object({
   amount: z.number().int().min(1).max(MAX_ITEM_BET),
 });
 
-export function draw() {
-  let r = randomInt(TOTAL_WEIGHT);
-  return OUTCOMES.find((o) => (r -= o.weight) < 0)!;
+export function draw(game: Game = "jungle") {
+  const { outcomes } = GAMES[game];
+  let r = randomInt(outcomes.reduce((s, o) => s + o.weight, 0));
+  return outcomes.find((o) => (r -= o.weight) < 0)!;
+}
+
+// The exact share of what is bet that comes back, for each item (tests and the help page).
+export function rtp(game: Game) {
+  const { items, outcomes } = GAMES[game];
+  const total = outcomes.reduce((s, o) => s + o.weight, 0);
+  return items.map((i) => (outcomes.filter((o) => o.wins.includes(i.id)).reduce((s, o) => s + o.weight, 0) / total) * i.mult);
 }
 
 const balanceOf = async (userId: string) =>
@@ -98,9 +127,9 @@ export async function getState(userId: string, game: Game = "jungle") {
     : [];
   return {
     game,
-    items: ITEMS.map(({ id, mult }) => ({ id, mult, name: skin.names[id] })),
-    outcomes: OUTCOMES.map(({ weight, ...o }) =>
-      o.special ? { ...o, ...skin.specials[o.id - ITEMS.length]! } : { ...o, name: skin.names[o.id] },
+    items: skin.items.map(({ id, mult }) => ({ id, mult, name: skin.names[id] })),
+    outcomes: skin.outcomes.map(({ weight, ...o }) =>
+      o.special ? { ...o, ...skin.specials[o.id - skin.items.length]! } : { ...o, name: skin.names[o.id] },
     ),
     chips: CHIPS,
     maxBet: MAX_ITEM_BET,
@@ -126,8 +155,8 @@ export async function todayLeaderboard(userId: string, game: Game = "jungle", pe
   const from = period === "month" ? monthStart : dayStart;
   const next = period === "month" ? sql`interval '1 month'` : sql`interval '1 day'`;
   // Built from constants only, so safe to inline: each animal's multiplier, and "this bet won" for every outcome.
-  const mults = sql.raw(`(array[${ITEMS.map((i) => i.mult).join(",")}])`);
-  const betWon = sql.raw(OUTCOMES.map((o) => `(r.result_item = ${o.id} and b.item in (${o.wins.join(",")}))`).join(" or "));
+  const mults = sql.raw(`(array[${GAMES[game].items.map((i) => i.mult).join(",")}])`);
+  const betWon = sql.raw(GAMES[game].outcomes.map((o) => `(r.result_item = ${o.id} and b.item in (${o.wins.join(",")}))`).join(" or "));
   const { rows } = await db.execute<{ userId: string; displayName: string | null; avatarUrl: string | null; won: number; bet: number; rank: number }>(sql`
     with totals as (
       select b.user_id,
@@ -158,11 +187,12 @@ export async function placeBet(user: User, input: z.infer<typeof betSchema>) {
     // Lock order: round -> wallet. Settlement takes the round FOR UPDATE, so it waits for in-flight bets,
     // and a bet that waited re-checks settled_at and is refused.
     const [round] = await tx
-      .select({ id: greedyRounds.id })
+      .select({ id: greedyRounds.id, game: greedyRounds.game })
       .from(greedyRounds)
       .where(and(eq(greedyRounds.id, input.roundId), isNull(greedyRounds.settledAt), gt(greedyRounds.betEndsAt, sql`now()`)))
       .for("share");
     if (!round) throw new AppError("BETTING_CLOSED", 409, "Betting is closed for this round");
+    if (input.item >= GAMES[round.game as Game].items.length) throw new AppError("VALIDATION_ERROR", 400, "No such pick in this game");
 
     const [wallet] = await tx
       .update(walletAccounts)
@@ -188,7 +218,7 @@ export async function openRound(game: Game = "jungle") {
   // Round numbers count per game and start again from 1 at midnight India time (the leaderboard's day). Only this game's
   // loop inserts its rounds, so count + 1 cannot race.
   const number = sql<number>`(select count(*) + 1 from ${greedyRounds} where ${greedyRounds.game} = ${game} and ${greedyRounds.createdAt} >= ${dayStart})`;
-  const [round] = await db.insert(greedyRounds).values({ game, number, betEndsAt: new Date(Date.now() + BET_MS) }).returning();
+  const [round] = await db.insert(greedyRounds).values({ game, number, betEndsAt: new Date(Date.now() + GAMES[game].betMs) }).returning();
   io.to(channel(game)).emit("greedy:round", { roundId: round!.id, number: round!.number, betEndsAt: round!.betEndsAt, serverNow: new Date() });
   return round!;
 }
@@ -199,7 +229,8 @@ export async function settleRound(roundId: number, forcedOutcome?: number) {
   return db.transaction(async (tx) => {
     const [round] = await tx.select().from(greedyRounds).where(eq(greedyRounds.id, roundId)).for("update");
     if (!round || round.settledAt) return null;
-    const outcome = forcedOutcome === undefined ? draw() : OUTCOMES[forcedOutcome]!;
+    const skin = GAMES[round.game as Game];
+    const outcome = forcedOutcome === undefined ? draw(round.game as Game) : skin.outcomes[forcedOutcome]!;
     const bets = await tx
       .select({ userId: greedyBets.userId, item: greedyBets.item, amount: greedyBets.amount })
       .from(greedyBets)
@@ -208,7 +239,7 @@ export async function settleRound(roundId: number, forcedOutcome?: number) {
 
     // A special can pay one player on several animals; they get one credit for the total.
     const payouts = new Map<string, number>();
-    for (const b of bets) payouts.set(b.userId, (payouts.get(b.userId) ?? 0) + b.amount * ITEMS[b.item]!.mult);
+    for (const b of bets) payouts.set(b.userId, (payouts.get(b.userId) ?? 0) + b.amount * skin.items[b.item]!.mult);
 
     const winners: { userId: string; payout: number; balance: number }[] = [];
     for (const [userId, payout] of payouts) {

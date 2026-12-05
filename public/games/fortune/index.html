@@ -1,0 +1,499 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
+<title>Fortune Wheel</title>
+<style>
+  :root { --gold: #FFD36B; --gold-2: #F2A93B; --ink: #120A26; --text: #FFF6E0; --muted: rgba(255,246,224,.7); --glass: rgba(18,10,38,.62); --hair: rgba(255,211,107,.28); }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; user-select: none; }
+  html, body { margin: 0; height: 100%; overflow: hidden; color: var(--text); background: var(--ink) url(art/background.webp) center / cover no-repeat;
+    font: 600 14px/1.3 Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; font-variant-numeric: tabular-nums; }
+  button { font: inherit; color: inherit; cursor: pointer; border: 0; background: none; padding: 0; }
+  button:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+  .i { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+  main { height: 100%; display: flex; flex-direction: column; align-items: center; padding: 10px 12px max(10px, env(safe-area-inset-bottom)); gap: 8px; }
+
+  header { width: 100%; display: flex; align-items: center; gap: 6px; }
+  .ghost { width: 34px; height: 34px; border-radius: 17px; display: grid; place-items: center; background: var(--glass); border: 1px solid var(--hair); }
+  .balance { margin-right: auto; display: flex; align-items: center; gap: 6px; height: 34px; padding: 0 12px 0 8px; border-radius: 17px; background: var(--glass); border: 1px solid var(--hair); color: var(--gold); }
+
+  .strip { width: 100%; max-width: 440px; display: flex; gap: 4px; padding: 3px 8px; min-height: 30px; flex: none; border-radius: 17px; background: var(--glass); border: 1px solid var(--hair); overflow: hidden; align-items: center; cursor: pointer; }
+  .strip img { width: 22px; height: 22px; object-fit: contain; flex: none; }
+  .strip .label { font-size: 10.5px; color: var(--muted); margin-right: 4px; text-transform: uppercase; letter-spacing: .1em; flex: none; }
+
+  /* Wheel: segments are an SVG disc under the gold ring; the pointer stays still at the top. */
+  .wheelBox { position: relative; width: min(80vw, calc(100vh - 330px), 400px); aspect-ratio: 1; flex: none; margin: -4px 0 10px; }
+  .disc { position: absolute; inset: 12%; border-radius: 50%; transition: transform 5.2s cubic-bezier(.12,.72,.12,1); will-change: transform; filter: drop-shadow(0 0 18px rgba(255,170,40,.35)); }
+  .disc svg { width: 100%; height: 100%; display: block; }
+  .ring { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+  .hub { position: absolute; left: 50%; top: 50%; width: 26%; transform: translate(-50%,-50%); pointer-events: none; }
+  .pointer { position: absolute; left: 50%; top: -3%; width: 12%; transform: translateX(-50%); pointer-events: none; filter: drop-shadow(0 3px 4px rgba(0,0,0,.5)); z-index: 2; }
+  .wheelBox.landed .pointer { animation: bob .5s ease-out 2; }
+  @keyframes bob { 50% { transform: translateX(-50%) translateY(6%); } }
+  .timer { position: absolute; left: 50%; bottom: -4%; transform: translateX(-50%); min-width: 132px; padding: 5px 14px; border-radius: 999px; background: linear-gradient(#3a1a6a, #1c0f3a); border: 2px solid var(--gold); text-align: center; z-index: 2; box-shadow: 0 4px 12px rgba(0,0,0,.5); }
+  .timer b { font-size: 20px; font-weight: 800; color: var(--gold); margin-right: 6px; }
+  .timer span { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: .1em; }
+  .timer.hurry b { color: #ff7a6b; }
+
+  /* Bet cards */
+  .cards { width: 100%; max-width: 440px; display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; flex: none; }
+  .card { position: relative; height: clamp(110px, 20vh, 160px); border-style: solid; border-width: 18px 16px; border-image: url(art/card.webp) 95 75 fill / 18px 16px stretch; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; transition: transform .12s; }
+  .card.gold { border-image-source: url(art/card-gold.webp); }
+  .card:active { transform: scale(.96); }
+  .card img { height: 58%; margin-top: -4px; aspect-ratio: 1; object-fit: contain; filter: drop-shadow(0 3px 4px rgba(0,0,0,.4)); }
+  .card .mult { font-size: clamp(18px, 6vw, 26px); font-weight: 900; color: var(--gold); text-shadow: 0 2px 0 #5a2a00; line-height: 1; }
+  .card .name { font-size: 9.5px; white-space: nowrap; color: var(--muted); }
+  .card .rare { position: absolute; z-index: 1; top: -12px; right: -8px; padding: 1px 6px; border-radius: 6px; background: #c81d4e; color: #fff; font-size: 9px; letter-spacing: .08em; font-weight: 800; }
+  .card .mine { position: absolute; left: 50%; bottom: -16px; transform: translateX(-50%); padding: 1px 8px; border-radius: 999px; background: var(--gold); color: #3a1d00; font-size: 11px; font-weight: 800; white-space: nowrap; box-shadow: 0 2px 6px rgba(0,0,0,.5); }
+  .card .mine:empty { display: none; }
+  .card .mine.won { background: #34c26a; color: #fff; }
+  .cards.closed .card { filter: saturate(.55) brightness(.75); }
+  .card.win { animation: glow 0.7s ease-in-out 4 alternate; filter: none !important; }
+  @keyframes glow { to { transform: scale(1.06); filter: drop-shadow(0 0 14px #ffd36b) brightness(1.15); } }
+  .float { position: absolute; left: 50%; top: 30%; transform: translateX(-50%); font-weight: 900; color: var(--gold); text-shadow: 0 2px 0 #5a2a00; animation: up .8s ease-out forwards; pointer-events: none; }
+  @keyframes up { to { top: 0; opacity: 0; } }
+
+  /* Chips */
+  .chips { display: flex; gap: 10px; align-items: center; justify-content: center; margin-top: auto; padding-top: 8px; }
+  .chip { position: relative; width: clamp(46px, 8vh, 60px); aspect-ratio: 1; background: center / contain no-repeat; display: grid; place-items: center; font-weight: 900; font-size: 13px; color: #fff; text-shadow: 0 1px 2px rgba(0,0,0,.8); transition: transform .15s, filter .15s; }
+  .chip[aria-pressed="true"] { transform: translateY(-8px) scale(1.08); filter: drop-shadow(0 0 10px #ffd36b); }
+  /* Custom amount: the purple chip. Shows "Custom" or the amount (2.5K); the number field only shows while typing. */
+  .chip.custom { background-image: url(art/chip-custom.webp); cursor: text; }
+  .chip.custom .val { position: absolute; left: 0; right: 0; top: 50%; transform: translateY(-50%); display: block; text-align: center; white-space: nowrap; font-size: 12px; pointer-events: none; }
+  .chip.custom .val.blank { color: var(--gold); font-size: clamp(7px, 1.25vh, 8.5px); letter-spacing: -.02em; }
+  .chip.custom input { position: absolute; left: 18%; right: 18%; top: 50%; transform: translateY(-50%); border: 0; outline: 0; background: none; color: transparent; caret-color: transparent; font: inherit; font-size: 12px; text-align: center; padding: 0; user-select: text; -moz-appearance: textfield; }
+  .chip.custom.editing .val { visibility: hidden; }
+  .chip.custom.editing input { color: #fff; caret-color: var(--gold); }
+  .chip.custom input::-webkit-outer-spin-button, .chip.custom input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+
+  .toast { position: fixed; left: 50%; top: 40%; transform: translate(-50%,-50%) scale(.9); padding: 10px 16px; border-radius: 12px; background: rgba(0,0,0,.82); opacity: 0; transition: .2s; pointer-events: none; z-index: 30; text-align: center; max-width: 80vw; }
+  .toast.show { opacity: 1; transform: translate(-50%,-50%) scale(1); }
+
+  /* Result card */
+  .overlay { position: fixed; inset: 0; display: grid; place-items: center; background: rgba(8,4,20,.6); opacity: 0; pointer-events: none; transition: opacity .25s; z-index: 20; }
+  .overlay.show { opacity: 1; pointer-events: auto; }
+  .result { width: min(86vw, 340px); padding: 18px 16px 14px; border-radius: 20px; background: linear-gradient(#3a1a6a, #1c0f3a); border: 2px solid var(--gold); text-align: center; box-shadow: 0 10px 40px rgba(0,0,0,.6); }
+  .result.rare { background: linear-gradient(#7a1040, #2a0a3a); box-shadow: 0 0 60px rgba(255,200,80,.6); }
+  .result img { width: 96px; height: 96px; object-fit: contain; }
+  .result .what { font-size: 22px; font-weight: 900; color: var(--gold); }
+  .result .round { font-size: 11px; color: var(--muted); }
+  .amt { font-size: 26px; font-weight: 900; margin: 6px 0; }
+  .amt.up { color: #4be08a; } .amt.down { color: #ff7a6b; } .amt.none { font-size: 14px; color: var(--muted); }
+  ol.rows { list-style: none; margin: 8px 0 0; padding: 0; text-align: left; }
+  .row { display: flex; align-items: center; gap: 8px; padding: 6px 4px; border-top: 1px solid rgba(255,255,255,.08); }
+  .row.me { background: rgba(255,211,107,.1); border-radius: 8px; }
+  .rank { width: 20px; text-align: center; color: var(--muted); } .rank.top3 { color: var(--gold); font-weight: 900; }
+  .avatar { width: 28px; height: 28px; border-radius: 50%; background: #4a2a80; display: grid; place-items: center; overflow: hidden; flex: none; font-size: 12px; }
+  .avatar img { width: 100%; height: 100%; object-fit: cover; }
+  .row .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .row .sub2 { display: block; font-size: 10.5px; color: var(--muted); font-weight: 500; }
+  .row .amount { color: #4be08a; } .row .amount.zero { color: var(--muted); }
+  .row .when { font-size: 11px; color: var(--muted); }
+  .row .sym { width: 30px; height: 30px; object-fit: contain; }
+  .empty { padding: 18px; text-align: center; color: var(--muted); }
+
+  /* Winners / history sheet */
+  .sheet { position: fixed; left: 0; right: 0; bottom: 0; max-height: 78%; display: flex; flex-direction: column; padding: 14px 14px max(14px, env(safe-area-inset-bottom)); border-radius: 20px 20px 0 0; background: #1c0f3a; border-top: 2px solid var(--gold); transform: translateY(105%); transition: transform .25s; z-index: 25; }
+  .sheet.show { transform: none; }
+  .sheet .top { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+  .sheet h2 { flex: 1; margin: 0; font-size: 17px; color: var(--gold); }
+  .sheet .scroll { overflow: auto; }
+  .tabs { display: flex; gap: 6px; margin-bottom: 6px; }
+  .tabs button { padding: 5px 12px; border-radius: 999px; border: 1px solid var(--hair); color: var(--muted); }
+  .tabs button[aria-selected="true"] { background: var(--gold); color: #3a1d00; }
+  .summary { font-size: 11.5px; color: var(--muted); }
+  .more { display: block; margin: 10px auto 0; padding: 7px 16px; border-radius: 999px; border: 1px solid var(--hair); }
+  .help p { margin: 0 0 8px; color: var(--muted); font-weight: 500; line-height: 1.45; }
+  .help b { color: var(--text); }
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-coin" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5v9M9.5 10c0-1.2 1.1-2 2.5-2s2.5.7 2.5 1.8c0 2.6-5 1.6-5 4.3 0 1.1 1.1 1.9 2.5 1.9s2.5-.8 2.5-2"/></symbol>
+  <symbol id="i-trophy" viewBox="0 0 24 24"><path d="M8 4h8v5a4 4 0 0 1-8 0V4z"/><path d="M8 6H5a2 2 0 0 0 2 3.5M16 6h3a2 2 0 0 1-2 3.5M12 13v4M9 20h6M10 17h4"/></symbol>
+  <symbol id="i-history" viewBox="0 0 24 24"><path d="M4 12a8 8 0 1 0 2.4-5.7L4 8.5"/><path d="M4 4v4.5h4.5M12 8v4l2.8 1.8"/></symbol>
+  <symbol id="i-help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M9.6 9.6a2.5 2.5 0 1 1 3.4 2.3c-.6.3-1 .8-1 1.5v.6"/><path d="M12 16.8v.2"/></symbol>
+  <symbol id="i-sound" viewBox="0 0 24 24"><path d="M4 9.5h3l4.5-4v13l-4.5-4H4z"/><path d="M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11"/></symbol>
+  <symbol id="i-mute" viewBox="0 0 24 24"><path d="M4 9.5h3l4.5-4v13l-4.5-4H4z"/><path d="M16 9.5l5 5M21 9.5l-5 5"/></symbol>
+  <symbol id="i-min" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></symbol>
+  <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+</svg>
+<main>
+  <header>
+    <span class="balance" aria-label="Your coins"><svg class="i"><use href="#i-coin"/></svg><span id="balance">…</span></span>
+    <button class="ghost" id="openTrophies" aria-label="Winners"><svg class="i"><use href="#i-trophy"/></svg></button>
+    <button class="ghost" id="openHelp" aria-label="How to play"><svg class="i"><use href="#i-help"/></svg></button>
+    <button class="ghost" id="soundBtn"><svg class="i"><use id="soundIcon" href="#i-sound"/></svg></button>
+    <button class="ghost" id="minimizeGame" aria-label="Minimize game" hidden><svg class="i"><use href="#i-min"/></svg></button>
+    <button class="ghost" id="closeGame" aria-label="Close game" hidden><svg class="i"><use href="#i-close"/></svg></button>
+  </header>
+  <div class="wheelBox" id="wheelBox">
+    <div class="disc" id="disc"></div>
+    <img class="ring" src="art/ring.webp" alt="" draggable="false">
+    <img class="hub" src="art/hub.webp" alt="" draggable="false">
+    <img class="pointer" src="art/pointer.webp" alt="" draggable="false">
+    <div class="timer" id="timer" aria-live="polite"><b id="tBig">·</b><span id="tSmall">Connecting</span></div>
+  </div>
+  <div class="strip" id="strip" role="button" tabindex="0" aria-label="Recent results. Open history"><span class="label">Recent</span></div>
+  <div class="cards" id="cards"></div>
+  <div class="chips" id="chips" role="group" aria-label="Bet amount"></div>
+</main>
+
+<div class="overlay" id="result">
+  <div class="result" id="rCard">
+    <div class="round" id="rRound"></div>
+    <img id="rArt" alt="">
+    <div class="what" id="rWhat"></div>
+    <div class="amt" id="rMine"></div>
+    <ol class="rows" id="rTop"></ol>
+    <div class="summary" id="rCount"></div>
+  </div>
+</div>
+
+<section class="sheet" id="panel" inert aria-label="Winners">
+  <div class="top"><h2 id="panelTitle">Winners</h2><button class="ghost" id="closePanel" aria-label="Close"><svg class="i"><use href="#i-close"/></svg></button></div>
+  <div id="todayView">
+    <div class="tabs" role="tablist"><button id="periodDay" role="tab" aria-selected="true">Today</button><button id="periodMonth" role="tab" aria-selected="false">This month</button></div>
+    <div class="summary" id="todaySummary"></div>
+  </div>
+  <div class="scroll">
+    <ol class="rows" id="todayList"></ol><ol class="rows" id="todayMe"></ol>
+    <ol class="rows" id="historyList" hidden></ol><button class="more" id="historyMore" hidden>Load more</button>
+    <div class="help" id="helpView" hidden></div>
+  </div>
+</section>
+<div class="toast" id="toast" role="status"></div>
+
+<script src="/games/socket.io.min.js"></script>
+<script>
+const GAME = 'fortune';
+const ART = ['marigold', 'lotus', 'elephant']; // by item id
+const CHIP_ART = ['green', 'blue', 'red', 'gold'];
+const RESULT_MS = 3800;
+// Wheel layout, clockwise from the top: 16 alternating flower slices and one thin golden elephant slice. Only looks;
+// the server decides the result, the wheel just lands on a slice of that kind.
+const ELEPHANT_DEG = 12, FLOWER_DEG = (360 - ELEPHANT_DEG) / 16;
+const SLICES = [];
+for (let i = 0, a = 0; i < 17; i++) {
+  const item = i === 16 ? 2 : i % 2, size = item === 2 ? ELEPHANT_DEG : FLOWER_DEG;
+  SLICES.push({ item, from: a, to: a + size }); a += size;
+}
+const $ = (id) => document.getElementById(id);
+let items = [], outcomes = [], CHIPS = [], chip = 0, maxBet = 0, round = null, offset = 0, myBets = {}, phase = 'idle', me = null;
+let recent = [], pendingWin = null, nextAt = 0, rotation = 0;
+
+const pendingToken = [];
+window.voyaToken = (t) => pendingToken.splice(0).forEach((r) => r(t));
+function getToken() {
+  if (!window.ReactNativeWebView) return Promise.resolve(new URLSearchParams(location.hash.slice(1)).get('token') || '');
+  return new Promise((r) => { pendingToken.push(r); window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'token' })); });
+}
+function toast(msg) {
+  const t = $('toast'); t.textContent = msg; t.classList.add('show');
+  clearTimeout(toast.timer); toast.timer = setTimeout(() => t.classList.remove('show'), 1800);
+}
+const fmt = (n) => n >= 1e6 ? +(n / 1e6).toFixed(1) + 'M' : n >= 1000 ? +(n / 1000).toFixed(1) + 'K' : String(n);
+const num = (n) => n.toLocaleString();
+const pic = (id) => `art/${ART[id]}.webp`;
+
+// ---------- Wheel ----------
+function buildWheel() {
+  const R = 100, pt = (deg, r) => { const t = (deg - 90) * Math.PI / 180; return [R + r * Math.cos(t), R + r * Math.sin(t)]; };
+  const FILL = [['#F7A21B', '#E0620E'], ['#F06FA6', '#C93A78'], ['#FFE58A', '#E2A21F']];
+  let defs = '', body = '';
+  FILL.forEach(([a, b], i) => { defs += `<radialGradient id="g${i}" cx="100" cy="100" r="100" gradientUnits="userSpaceOnUse"><stop offset=".25" stop-color="${a}"/><stop offset="1" stop-color="${b}"/></radialGradient>`; });
+  for (const s of SLICES) {
+    const [x1, y1] = pt(s.from, R), [x2, y2] = pt(s.to, R), mid = (s.from + s.to) / 2;
+    body += `<path d="M100 100L${x1} ${y1}A${R} ${R} 0 0 1 ${x2} ${y2}Z" fill="url(#g${s.item})" stroke="#5a2a00" stroke-width="1"/>`;
+    const size = s.item === 2 ? 22 : 26, [cx, cy] = pt(mid, 72);
+    body += `<image href="${pic(s.item)}" x="${cx - size / 2}" y="${cy - size / 2}" width="${size}" height="${size}" transform="rotate(${mid} ${cx} ${cy})"/>`;
+  }
+  $('disc').innerHTML = `<svg viewBox="0 0 200 200" aria-hidden="true"><defs>${defs}</defs>${body}</svg>`;
+}
+// Turn the disc so a random slice of the winning kind ends under the pointer, after 6 full turns.
+function spin(item) {
+  return new Promise((done) => {
+    phase = 'result';
+    const choices = SLICES.filter((s) => s.item === item), s = choices[Math.floor(Math.random() * choices.length)];
+    const at = s.from + (s.to - s.from) * (0.2 + Math.random() * 0.6);
+    const base = rotation - (rotation % 360) + 360 * 6;
+    rotation = base + ((360 - at) % 360);
+    $('wheelBox').classList.remove('landed');
+    $('disc').style.transform = `rotate(${rotation}deg)`;
+    setTimer('·', 'Spinning');
+    sound.spin(5.2);
+    setTimeout(() => { $('wheelBox').classList.add('landed'); done(); }, 5300);
+  });
+}
+
+// ---------- Cards and chips ----------
+const cards = {};
+function buildCards() {
+  const box = $('cards'); box.innerHTML = '';
+  for (const it of items) {
+    const c = document.createElement('button');
+    c.className = 'card' + (it.mult >= 50 ? ' gold' : '');
+    c.setAttribute('aria-label', `Bet on ${it.name}, pays ×${it.mult}`);
+    c.innerHTML = `${it.mult >= 50 ? '<span class="rare">RARE</span>' : ''}<img src="${pic(it.id)}" alt="" draggable="false"><span class="mult">×${it.mult}</span><span class="name"></span><span class="mine"></span>`;
+    c.querySelector('.name').textContent = it.name;
+    c.onclick = () => bet(it.id);
+    box.append(c); cards[it.id] = c;
+  }
+}
+function buildChips() {
+  const box = $('chips'); box.innerHTML = '';
+  CHIPS.forEach((v, i) => {
+    const b = document.createElement('button');
+    b.className = 'chip'; b.style.backgroundImage = `url(art/chip-${CHIP_ART[i % 4]}.webp)`; b.textContent = fmt(v);
+    b.setAttribute('aria-label', `Bet ${num(v)} coins`); b.setAttribute('aria-pressed', String(i === chip));
+    b.onclick = () => { chip = i; [...box.children].forEach((x, j) => x.setAttribute('aria-pressed', String(j === i))); };
+    box.append(b);
+  });
+  const custom = document.createElement('label');
+  custom.className = 'chip custom'; custom.setAttribute('aria-pressed', String(chip === CHIPS.length));
+  custom.innerHTML = `<span class="val blank" aria-hidden="true">Custom</span><input id="customAmount" type="number" inputmode="numeric" min="1" max="${maxBet}" step="1" aria-label="Custom amount, 1 to ${num(maxBet)}">`;
+  box.append(custom);
+  const input = $('customAmount'), val = custom.querySelector('.val');
+  input.addEventListener('focus', () => { custom.classList.add('editing'); chip = CHIPS.length; [...box.children].forEach((x, j) => x.setAttribute('aria-pressed', String(j === chip))); });
+  input.addEventListener('blur', () => {
+    custom.classList.remove('editing');
+    const v = Number(input.value);
+    val.textContent = input.value && Number.isInteger(v) && v > 0 ? fmt(v) : 'Custom';
+    val.classList.toggle("blank", val.textContent === "Custom");
+  });
+  input.addEventListener('keydown', (e) => { if (e.key === 'Enter') input.blur(); });
+}
+// The amount to bet, or null (with a toast) when the custom field is not a whole number in range.
+function betAmount() {
+  if (chip < CHIPS.length) return CHIPS[chip];
+  const v = Number($('customAmount').value);
+  if (!Number.isInteger(v) || v < 1 || v > maxBet) { toast(`Enter a whole number from 1 to ${num(maxBet)}`); return null; }
+  return v;
+}
+function renderBets() {
+  for (const it of items) { const m = cards[it.id].querySelector('.mine'); m.textContent = myBets[it.id] ? fmt(myBets[it.id]) : ''; m.classList.remove('won'); }
+}
+function floatText(el, text) { const f = document.createElement('span'); f.className = 'float'; f.textContent = text; el.append(f); setTimeout(() => f.remove(), 800); }
+function renderRecent() {
+  const strip = $('strip'); strip.querySelectorAll('img').forEach((x) => x.remove());
+  for (const r of recent) { const i = new Image(); i.src = pic(r.item); i.alt = items[r.item]?.name ?? ''; strip.append(i); }
+}
+
+// ---------- Rounds ----------
+function setTimer(big, small, hurry = false) { $('tBig').textContent = big; $('tSmall').textContent = small; $('timer').classList.toggle('hurry', hurry); }
+function startRound(r, serverNow) {
+  round = r; offset = new Date(serverNow) - Date.now(); myBets = {}; phase = 'betting';
+  $('cards').classList.remove('closed');
+  for (const c of Object.values(cards)) c.classList.remove('win');
+  hideResult(); renderBets();
+}
+setInterval(() => {
+  if (!round || phase === 'result') return;
+  if (phase === 'reveal') return setTimer(String(Math.max(0, Math.ceil((nextAt - (Date.now() + offset)) / 1000))), 'Next round');
+  const msLeft = new Date(round.betEndsAt) - (Date.now() + offset);
+  if (phase === 'betting' && msLeft <= 0) { phase = 'closed'; $('cards').classList.add('closed'); }
+  if (phase === 'betting') setTimer(String(Math.ceil(msLeft / 1000)), 'Place bets', msLeft <= 5000);
+  else setTimer('·', 'Drawing');
+}, 200);
+
+async function bet(item) {
+  if (phase !== 'betting') return toast('Bets are closed. Next round starts shortly');
+  const amount = betAmount();
+  if (amount === null) return;
+  try {
+    // Never retried automatically: a timed-out bet may still have gone through.
+    const r = await socket.timeout(8000).emitWithAck('greedy:bet', { roundId: round.roundId, item, amount });
+    if (!r.ok) return toast(r.error.code === 'INSUFFICIENT_COINS' ? 'Not enough coins' : r.error.code === 'BETTING_CLOSED' ? 'Bets are closed' : r.error.message);
+    myBets[item] = r.data.itemTotal; $('balance').textContent = num(r.data.balance); renderBets(); sound.coin(); floatText(cards[item], `+${fmt(amount)}`);
+  } catch { toast('Connection is slow. Check your balance before betting again'); }
+}
+
+// ---------- Result card ----------
+function showResult(r, mine, myStake) {
+  const it = items[r.item];
+  $('rCard').className = 'result' + (it.mult >= 50 ? ' rare' : '');
+  $('rRound').textContent = `Round ${r.number}`;
+  $('rArt').src = pic(it.id);
+  $('rWhat').textContent = `${it.name} ×${it.mult}`;
+  const m = $('rMine');
+  m.className = 'amt ' + (mine ? 'up' : myStake ? 'down' : 'none');
+  m.textContent = mine ? `+${num(mine.payout)}` : myStake ? `−${num(myStake)}` : 'No bet this round';
+  const top = $('rTop'); top.innerHTML = '';
+  r.winners.slice(0, 3).forEach((w, i) => top.append(userRow(i + 1, w, w.payout)));
+  $('rCount').textContent = r.winnerCount ? `${r.winnerCount} winner${r.winnerCount > 1 ? 's' : ''} · ${num(r.totalPayout)} paid` : 'No winners this round';
+  $('result').classList.add('show');
+  clearTimeout(showResult.timer); showResult.timer = setTimeout(hideResult, RESULT_MS);
+}
+function hideResult() { $('result').classList.remove('show'); }
+$('result').onclick = hideResult;
+
+// Names come from users: textContent only, never innerHTML.
+function userRow(rank, u, amount) {
+  const row = document.createElement('li'); row.className = 'row' + (u.userId === me ? ' me' : '');
+  const rk = document.createElement('span'); rk.className = 'rank' + (rank <= 3 ? ' top3' : ''); rk.textContent = String(rank);
+  const av = document.createElement('span'); av.className = 'avatar';
+  const name = u.displayName ?? 'Player';
+  av.textContent = name.slice(0, 1).toUpperCase();
+  if (u.avatarUrl) { const img = new Image(); img.alt = ''; img.onload = () => { av.textContent = ''; av.append(img); }; img.src = u.avatarUrl; }
+  const n = document.createElement('span'); n.className = 'name'; n.textContent = u.userId === me ? `${name} (you)` : name;
+  const p = document.createElement('span'); p.className = 'amount' + (amount ? '' : ' zero'); p.textContent = amount ? `+${num(amount)}` : '0';
+  row.append(rk, av, n, p);
+  return row;
+}
+const empty = (text) => { const e = document.createElement('li'); e.className = 'empty'; e.textContent = text; return e; };
+
+// ---------- Sheet: winners, history, help ----------
+let period = 'day', historyBefore, tab = 'today';
+function untilText(ms) { const m = Math.max(0, Math.round(ms / 60000)); return m >= 60 ? `${Math.floor(m / 60)}h ${m % 60}m` : `${m}m`; }
+async function loadToday() {
+  const asked = period;
+  const r = await socket.timeout(8000).emitWithAck('greedy:today', { game: GAME, period: asked }).catch(() => null);
+  if (asked !== period) return;
+  if (!r?.ok) return void ($('todaySummary').textContent = 'Could not load the winners');
+  const d = r.data, resets = new Date(d.resetsAt);
+  $('todaySummary').textContent = `${d.players} player${d.players === 1 ? '' : 's'} · ` + (period === 'month'
+    ? `resets on ${resets.toLocaleDateString([], { day: 'numeric', month: 'short' })}`
+    : `resets at midnight (${untilText(resets - (Date.now() + offset))})`);
+  const list = $('todayList'); list.innerHTML = '';
+  if (!d.rows.length) list.append(empty(period === 'month' ? 'Nobody has played this month yet' : 'Nobody has played today yet'));
+  d.rows.forEach((u) => list.append(userRow(u.rank, u, u.won)));
+  const mine = $('todayMe'); mine.innerHTML = '';
+  if (d.me && !d.rows.some((u) => u.userId === me)) mine.append(userRow(d.me.rank, d.me, d.me.won));
+}
+function historyRow(h) {
+  const it = items[h.item];
+  const row = document.createElement('li'); row.className = 'row';
+  const i = new Image(); i.className = 'sym'; i.src = pic(h.item); i.alt = '';
+  const what = document.createElement('span'); what.className = 'name'; what.textContent = `${it.name} ×${it.mult}`;
+  const sub = document.createElement('span'); sub.className = 'sub2'; sub.textContent = `Round ${h.number}`; what.append(sub);
+  const when = document.createElement('span'); when.className = 'when';
+  const d = new Date(h.at), time = d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  when.textContent = d.toDateString() === new Date().toDateString() ? time : `${d.toLocaleDateString([], { day: 'numeric', month: 'short' })}, ${time}`;
+  row.append(i, what, when);
+  return row;
+}
+async function loadHistory(reset) {
+  if (reset) { historyBefore = undefined; $('historyList').innerHTML = ''; }
+  const btn = $('historyMore'); btn.disabled = true;
+  const r = await socket.timeout(8000).emitWithAck('greedy:history', { game: GAME, ...(historyBefore ? { before: historyBefore } : {}) }).catch(() => null);
+  btn.disabled = false;
+  if (!r?.ok) return toast('Could not load history');
+  if (!r.data.rounds.length && reset) $('historyList').append(empty('No rounds played yet'));
+  r.data.rounds.forEach((h) => $('historyList').append(historyRow(h)));
+  historyBefore = r.data.rounds.at(-1)?.roundId ?? historyBefore;
+  btn.hidden = !r.data.more;
+}
+function renderHelp() {
+  const [a, b, c] = items;
+  $('helpView').innerHTML = `
+    <p><b>How to play.</b> Pick a chip, then tap a card to bet on it. You can bet on more than one card, as many times as you like, until the timer runs out.</p>
+    <p><b>The spin.</b> When betting closes the wheel spins for everyone in the game at once. The card it lands on wins.</p>
+    <p><b>Payouts.</b> ${a.name} pays ×${a.mult} and ${b.name} pays ×${b.mult}: you get back your bet times the number. The <b>${c.name}</b> pays <b>×${c.mult}</b>, but it is rare: it lands only once or twice a day, at random.</p>
+    <p><b>Winners.</b> The trophy shows today's and this month's biggest winners. Tap the recent strip to see past results.</p>`;
+}
+const panelOpen = () => $('panel').classList.contains('show');
+function openPanel(t) {
+  tab = t;
+  $('panelTitle').textContent = { today: 'Winners', history: 'History', help: 'How to play' }[t];
+  $('panel').setAttribute('aria-label', $('panelTitle').textContent);
+  $('todayView').hidden = $('todayList').hidden = $('todayMe').hidden = t !== 'today';
+  $('historyList').hidden = t !== 'history'; if (t !== 'history') $('historyMore').hidden = true;
+  $('helpView').hidden = t !== 'help';
+  if (t === 'today') loadToday(); else if (t === 'history') loadHistory(true);
+  $('panel').inert = false; $('panel').classList.add('show'); $('closePanel').focus();
+}
+function closePanel() { $('panel').classList.remove('show'); $('panel').inert = true; }
+function selectPeriod(p) {
+  period = p;
+  $('periodDay').setAttribute('aria-selected', String(p === 'day'));
+  $('periodMonth').setAttribute('aria-selected', String(p === 'month'));
+  $('todaySummary').textContent = 'Loading…'; $('todayList').innerHTML = ''; $('todayMe').innerHTML = '';
+  loadToday();
+}
+$('periodDay').onclick = () => selectPeriod('day');
+$('periodMonth').onclick = () => selectPeriod('month');
+$('openTrophies').onclick = () => openPanel('today');
+$('openHelp').onclick = () => openPanel('help');
+$('strip').onclick = () => openPanel('history');
+$('strip').onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') openPanel('history'); };
+$('historyMore').onclick = () => loadHistory(false);
+$('closePanel').onclick = closePanel;
+if (window.ReactNativeWebView) {
+  $('closeGame').hidden = false; $('minimizeGame').hidden = false;
+  $('closeGame').onclick = () => window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'close' }));
+  $('minimizeGame').onclick = () => window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'minimize' }));
+}
+
+// ---------- Sound: short effects synthesised with Web Audio, kept quiet (people talk in the room) ----------
+const sound = (() => {
+  let ctx = null, on = true;
+  try { on = localStorage.getItem('fortune.sound') !== 'off'; } catch {}
+  const ensure = () => { if (!ctx) { try { ctx = new AudioContext(); } catch {} } return ctx; };
+  const tone = (freq, at, dur, vol, type = 'triangle') => {
+    if (!on || !ensure()) return;
+    const o = ctx.createOscillator(), g = ctx.createGain(), t = ctx.currentTime + at;
+    o.type = type; o.frequency.value = freq; g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(vol, t + .005); g.gain.exponentialRampToValueAtTime(.0001, t + dur);
+    o.connect(g).connect(ctx.destination); o.start(t); o.stop(t + dur + .02);
+  };
+  return {
+    get on() { return on; },
+    set(v) { on = v; try { localStorage.setItem('fortune.sound', v ? 'on' : 'off'); } catch {} },
+    start() { ensure()?.resume?.(); },
+    suspend() { ctx?.suspend(); }, resume() { ctx?.resume(); },
+    coin() { tone(1320, 0, .08, .08); tone(1760, .05, .1, .06); },
+    // Ticks that slow down like the wheel (same easing, roughly).
+    spin(sec) { let t = 0, gap = .05; while (t < sec - .3) { tone(900, t, .03, .05, 'square'); t += gap; gap = .05 + Math.pow(t / sec, 3) * .45; } },
+    win() { [784, 988, 1175, 1568].forEach((f, i) => tone(f, i * .1, .35, .09)); },
+    land() { tone(330, 0, .3, .07); },
+  };
+})();
+function renderSound() {
+  $('soundIcon').setAttribute('href', sound.on ? '#i-sound' : '#i-mute');
+  $('soundBtn').setAttribute('aria-pressed', String(sound.on));
+  $('soundBtn').setAttribute('aria-label', sound.on ? 'Sound on. Turn off' : 'Sound off. Turn on');
+}
+$('soundBtn').onclick = () => { sound.set(!sound.on); renderSound(); };
+renderSound();
+document.addEventListener('pointerdown', () => sound.start(), { once: true });
+let hostHidden = false;
+document.addEventListener('visibilitychange', () => (document.hidden ? sound.suspend() : !hostHidden && sound.resume()));
+window.voyaVisibility = (visible) => { hostHidden = !visible; visible ? sound.resume() : sound.suspend(); };
+
+// ---------- Socket ----------
+buildWheel();
+const socket = io({ path: '/socket.io/', transports: ['websocket'], auth: (cb) => getToken().then((token) => cb({ token })) });
+socket.on('connect', async () => {
+  const r = await socket.timeout(8000).emitWithAck('greedy:join', { game: GAME }).catch(() => null);
+  if (!r?.ok) return toast(r?.error?.message ?? 'Could not open the game');
+  const s = r.data;
+  items = s.items; outcomes = s.outcomes; CHIPS = s.chips; maxBet = s.maxBet; me = s.me; recent = s.history;
+  buildCards(); buildChips(); renderRecent(); renderHelp(); $('balance').textContent = num(s.balance);
+  if (s.round) { startRound(s.round, s.serverNow); for (const b of s.myBets) myBets[b.item] = b.amount; renderBets(); }
+  else setTimer('·', 'Next round');
+});
+socket.on('connect_error', () => { if (items.length) setTimer('·', 'Reconnecting'); else toast('Can\'t reach the game. Retrying…'); });
+socket.on('greedy:round', (r) => { if (items.length) startRound(r, r.serverNow); });
+socket.on('greedy:win', (w) => { pendingWin = w; });
+socket.on('greedy:result', async (r) => {
+  if (!items.length) return;
+  await spin(r.item);
+  const won = myBets[r.item];
+  cards[r.item].classList.add('win');
+  if (won) { const b = cards[r.item].querySelector('.mine'); b.textContent = `+${fmt(won * items[r.item].mult)}`; b.classList.add('won'); }
+  nextAt = new Date(r.nextAt).getTime(); phase = 'reveal';
+  won ? sound.win() : sound.land();
+  recent = [{ roundId: r.roundId, item: r.item }, ...recent].slice(0, 20); renderRecent();
+  const mine = pendingWin?.roundId === r.roundId ? pendingWin : null;
+  if (mine) $('balance').textContent = num(mine.balance);
+  pendingWin = null;
+  const myStake = Object.values(myBets).reduce((s, v) => s + v, 0);
+  if (panelOpen()) {
+    if (mine) toast(`${items[r.item].name}! You won +${num(mine.payout)}`);
+    if (tab === 'today') loadToday();
+    else if (tab === 'history') $('historyList').prepend(historyRow({ roundId: r.roundId, number: r.number, item: r.item, at: new Date() }));
+  } else setTimeout(() => showResult(r, mine, myStake), 600);
+});
+</script>
+</body>
+</html>

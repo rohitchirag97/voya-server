@@ -1852,6 +1852,29 @@ describe("ludo", () => {
 });
 
 describe("greedy game", () => {
+  test("Fortune Wheel: ×2, ×2 and a ×50 that lands 1 round in 1,920, its own 20 s rounds; picks beyond 3 are refused", async () => {
+    const { openRound, settleRound, rtp, GAMES } = await import("../src/services/greedy");
+    const back = rtp("fortune");
+    for (const r of back.slice(0, 2)) expect(r).toBeCloseTo(1919 / 1920, 6);
+    expect(back[2]).toBeCloseTo(50 / 1920, 6);
+    expect(GAMES.fortune.outcomes.reduce((s, o) => s + o.weight, 0) / GAMES.fortune.outcomes[2]!.weight).toBe(1920);
+    expect(24 * 3600 * 1000 / (GAMES.fortune.betMs + 10_000) / 1920).toBeCloseTo(1.5, 1); // about 1.5 a day
+    expect(rtp("jungle").every((r) => r > 0.97 && r < 0.99)).toBe(true);
+    const p = await signup("fortunep");
+    await db.execute(sql`update users set xp = 100000000 where id = ${p.id}`); // past the level-5 game gate
+    const sp = socketFor(p.token);
+    const round = await openRound("fortune");
+    expect(round.betEndsAt.getTime() - Date.now()).toBeGreaterThan(GAMES.fortune.betMs - 2000);
+    const join = await emit(sp, "greedy:join", { game: "fortune" });
+    expect(join.data.items).toEqual([{ id: 0, mult: 2, name: "Marigold" }, { id: 1, mult: 2, name: "Lotus" }, { id: 2, mult: 50, name: "Golden Elephant" }]);
+    expect(join.data.round.roundId).toBe(round.id);
+    expect((await emit(sp, "greedy:bet", { roundId: round.id, item: 3, amount: 10 })).error.code).toBe("VALIDATION_ERROR");
+    await emit(sp, "greedy:bet", { roundId: round.id, item: 1, amount: 100 });
+    await emit(sp, "greedy:bet", { roundId: round.id, item: 0, amount: 50 });
+    const result = await settleRound(round.id, 1); // Lotus ×2
+    expect(result).toMatchObject({ game: "fortune", item: 1, winners: [{ userId: p.id, payout: 200, balance: 1050 }] });
+  });
+
   test("bets debit the wallet, winners are paid once, closed rounds refuse bets", async () => {
     const { openRound, settleRound } = await import("../src/services/greedy");
     const a = await signup("greedya");
