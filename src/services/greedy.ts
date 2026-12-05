@@ -42,12 +42,12 @@ export const FORTUNE_ITEMS = [
   { id: 2, mult: 50, weight: 12 }, // of 23,040
 ] as const;
 const FORTUNE_OUTCOMES = FORTUNE_ITEMS.map((i) => ({ id: i.id, wins: [i.id] as number[], weight: i.weight, special: false }));
-// Derby Racing: 3 horses, each wins 1 race in 3 and pays ×2.9, so 96.67% back on every horse (the owner's choice). A
-// winning bet pays floor(amount × mult), so tiny bets lose the fraction (1 coin wins 2).
+// Derby Racing: 3 horses, each wins 1 race in 3 and pays ×1.9, so 63.3% back on every horse (the owner's choice,
+// 2026-12-05; the other games return 96-98%). A winning bet pays floor(amount × mult), so tiny bets lose the fraction.
 export const DERBY_ITEMS = [
-  { id: 0, mult: 2.9, weight: 1 },
-  { id: 1, mult: 2.9, weight: 1 },
-  { id: 2, mult: 2.9, weight: 1 },
+  { id: 0, mult: 1.9, weight: 1 },
+  { id: 1, mult: 1.9, weight: 1 },
+  { id: 2, mult: 1.9, weight: 1 },
 ] as const;
 const DERBY_OUTCOMES = DERBY_ITEMS.map((i) => ({ id: i.id, wins: [i.id] as number[], weight: i.weight, special: false }));
 
