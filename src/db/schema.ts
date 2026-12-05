@@ -717,7 +717,7 @@ export const greedyRounds = pgTable(
   "greedy_rounds",
   {
     id: bigserial("id", { mode: "number" }).primaryKey(),
-    game: text("game").notNull().default("jungle"), // which game's loop owns the round: "jungle" | "galaxy" | "fortune"; each has its own rounds, history and leaderboard
+    game: text("game").notNull().default("jungle"), // which game's loop owns the round: "jungle" | "galaxy" | "fortune" | "derby"; each has its own rounds, history and leaderboard
     number: integer("number").notNull(), // the round number players see: per game, from 1 each India day (id is shared across games and unique)
     betEndsAt: ts("bet_ends_at").notNull(),
     resultItem: integer("result_item"),

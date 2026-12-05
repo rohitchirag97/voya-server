@@ -1875,6 +1875,25 @@ describe("greedy game", () => {
     expect(result).toMatchObject({ game: "fortune", item: 1, winners: [{ userId: p.id, payout: 200, balance: 1050 }] });
   });
 
+  test("Derby Racing: 3 horses at ×2.9 each, 96.67% back; winning bets are paid in whole coins", async () => {
+    const { openRound, settleRound, rtp } = await import("../src/services/greedy");
+    for (const r of rtp("derby")) expect(r).toBeCloseTo(2.9 / 3, 6);
+    const p = await signup("derbyp");
+    await db.execute(sql`update users set xp = 100000000 where id = ${p.id}`); // past the level-5 game gate
+    const sp = socketFor(p.token);
+    const round = await openRound("derby");
+    const join = await emit(sp, "greedy:join", { game: "derby" });
+    expect(join.data.items).toEqual([{ id: 0, mult: 2.9, name: "Toofan" }, { id: 1, mult: 2.9, name: "Bijli" }, { id: 2, mult: 2.9, name: "Sultan" }]);
+    expect((await emit(sp, "greedy:bet", { roundId: round.id, item: 3, amount: 10 })).error.code).toBe("VALIDATION_ERROR");
+    await emit(sp, "greedy:bet", { roundId: round.id, item: 2, amount: 100 });
+    await emit(sp, "greedy:bet", { roundId: round.id, item: 2, amount: 15 }); // 115 × 2.9 = 333.5 → 333
+    await emit(sp, "greedy:bet", { roundId: round.id, item: 0, amount: 50 });
+    const result = await settleRound(round.id, 2);
+    expect(result).toMatchObject({ game: "derby", item: 2, winners: [{ userId: p.id, payout: 333, balance: 1000 - 165 + 333 }] });
+    const today = await emit(sp, "greedy:today", { game: "derby", period: "day" });
+    expect(today.data.rows[0]).toMatchObject({ userId: p.id, won: 333 });
+  });
+
   test("bets debit the wallet, winners are paid once, closed rounds refuse bets", async () => {
     const { openRound, settleRound } = await import("../src/services/greedy");
     const a = await signup("greedya");

@@ -42,6 +42,14 @@ export const FORTUNE_ITEMS = [
   { id: 2, mult: 50, weight: 12 }, // of 23,040
 ] as const;
 const FORTUNE_OUTCOMES = FORTUNE_ITEMS.map((i) => ({ id: i.id, wins: [i.id] as number[], weight: i.weight, special: false }));
+// Derby Racing: 3 horses, each wins 1 race in 3 and pays ×2.9, so 96.67% back on every horse (the owner's choice). A
+// winning bet pays floor(amount × mult), so tiny bets lose the fraction (1 coin wins 2).
+export const DERBY_ITEMS = [
+  { id: 0, mult: 2.9, weight: 1 },
+  { id: 1, mult: 2.9, weight: 1 },
+  { id: 2, mult: 2.9, weight: 1 },
+] as const;
+const DERBY_OUTCOMES = DERBY_ITEMS.map((i) => ({ id: i.id, wins: [i.id] as number[], weight: i.weight, special: false }));
 
 type Item = { id: number; mult: number; weight: number };
 type Outcome = { id: number; wins: number[]; weight: number; special: boolean };
@@ -49,7 +57,7 @@ type Skin = { names: readonly string[]; specials: readonly { name: string; blurb
 
 // Each game has its own rounds, history and leaderboard. Jungle and Galaxy are skins over the same 8-item odds; the
 // Fortune Wheel has its own 3 picks. Names by item id, then the specials.
-export const GAMES: Record<"jungle" | "galaxy" | "fortune", Skin> = {
+export const GAMES: Record<"jungle" | "galaxy" | "fortune" | "derby", Skin> = {
   jungle: {
     names: ["Rabbit", "Monkey", "Parrot", "Turtle", "Zebra", "Elephant", "Rhino", "Lion"],
     specials: [{ name: "Meadow", blurb: "All small animals win" }, { name: "Kingdom", blurb: "All big animals win" }],
@@ -65,9 +73,10 @@ export const GAMES: Record<"jungle" | "galaxy" | "fortune", Skin> = {
     betMs: Number(process.env.GREEDY_BET_MS ?? 30_000),
   },
   fortune: { names: ["Marigold", "Lotus", "Golden Elephant"], specials: [], items: FORTUNE_ITEMS, outcomes: FORTUNE_OUTCOMES, betMs: Number(process.env.FORTUNE_BET_MS ?? 20_000) },
+  derby: { names: ["Toofan", "Bijli", "Sultan"], specials: [], items: DERBY_ITEMS, outcomes: DERBY_OUTCOMES, betMs: Number(process.env.DERBY_BET_MS ?? 20_000) },
 };
 export type Game = keyof typeof GAMES;
-export const gameSchema = z.enum(["jungle", "galaxy", "fortune"]).default("jungle");
+export const gameSchema = z.enum(["jungle", "galaxy", "fortune", "derby"]).default("jungle");
 export const channel = (game: Game) => `game:greedy:${game}`;
 export const CHIPS = [100, 1000, 10000, 100000] as const; // quick picks; any amount from 1 to MAX_ITEM_BET is allowed
 // Per user, per animal, per round. ×45 of this must fit the int wallet columns.
@@ -161,7 +170,7 @@ export async function todayLeaderboard(userId: string, game: Game = "jungle", pe
     with totals as (
       select b.user_id,
         sum(b.amount)::float8 as bet,
-        coalesce(sum(b.amount::bigint * ${mults}[b.item + 1]) filter (where ${betWon}), 0)::float8 as won
+        coalesce(sum(floor(b.amount::bigint * ${mults}[b.item + 1])) filter (where ${betWon}), 0)::float8 as won
       from ${greedyBets} b join ${greedyRounds} r on r.id = b.round_id
       where r.game = ${game} and r.created_at >= ${from}
       group by b.user_id
@@ -239,7 +248,7 @@ export async function settleRound(roundId: number, forcedOutcome?: number) {
 
     // A special can pay one player on several animals; they get one credit for the total.
     const payouts = new Map<string, number>();
-    for (const b of bets) payouts.set(b.userId, (payouts.get(b.userId) ?? 0) + b.amount * skin.items[b.item]!.mult);
+    for (const b of bets) payouts.set(b.userId, (payouts.get(b.userId) ?? 0) + Math.floor(b.amount * skin.items[b.item]!.mult));
 
     const winners: { userId: string; payout: number; balance: number }[] = [];
     for (const [userId, payout] of payouts) {

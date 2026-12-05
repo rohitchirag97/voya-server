@@ -12,7 +12,7 @@ export const profitQuery = z
   })
   .refine((q) => q.from <= q.to, { message: "Start date must be on or before end date" });
 
-export type ProfitRow = { period: string; game: "jungle" | "galaxy" | "fortune" | "rocket" | "slot" | "roulette" | "wheel"; bet: number; paid: number };
+export type ProfitRow = { period: string; game: "jungle" | "galaxy" | "fortune" | "derby" | "rocket" | "slot" | "roulette" | "wheel"; bet: number; paid: number };
 
 export async function gameProfit({ from, to, group }: z.infer<typeof profitQuery>) {
   const tz = "Asia/Kolkata";
