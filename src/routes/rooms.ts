@@ -71,6 +71,7 @@ const settingsSchema = z
     showEntry: z.boolean(),
     giftAnimations: z.boolean(),
     noScreenshots: z.boolean(),
+    notice: z.string().trim().max(500),
     privacy: z.enum(["PUBLIC", "LOCKED", "PRIVATE"]),
     password: z.string().regex(/^\d{4}$/, "Password must be 4 digits"),
   })

@@ -4,7 +4,7 @@ import { z } from "zod";
 import { db } from "../db";
 import { coinSellers, users, walletAccounts, SPECIAL_ID_STYLES } from "../db/schema";
 import { PERMISSIONS } from "../lib/permissions";
-import { listItems } from "../services/items";
+import { decideSpecialId, listItems, specialIdRequests } from "../services/items";
 import { assignRole, createRole, deleteRole, listRoles, requireAnyStaff, requirePerm, updateRole } from "../services/roles";
 import { io, userChannel } from "../io";
 import { json, requireAuth, schemas, type Env } from "../http";
@@ -120,6 +120,12 @@ admin.post("/admin/users/:userId/special-id", requirePerm("users.specialId"), as
 });
 
 // Staff only: a 3-digit official ID (100-999) in place of the 9-digit one, or null for a regular 9-digit ID again.
+// Special IDs people picked with a voucher: they wait here for approval.
+admin.get("/admin/special-id-requests", requirePerm("specialId.approve"), async (c) => c.json({ requests: await specialIdRequests() }));
+admin.post("/admin/special-id-requests/:id/decision", requirePerm("specialId.approve"), async (c) => {
+  const b = await json(c, z.object({ approve: z.boolean(), note: z.string().trim().max(200).nullable().optional() }));
+  return c.json(await decideSpecialId(c.get("user"), schemas.uuid.parse(c.req.param("id")), b.approve, b.note || null));
+});
 admin.post("/admin/users/:userId/official-id", requirePerm("users.specialId"), async (c) => {
   const { officialId } = await json(c, z.object({ officialId: z.number().int().nullable() }));
   const u = await setOfficialId(schemas.uuid.parse(c.req.param("userId")), officialId);

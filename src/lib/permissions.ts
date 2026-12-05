@@ -5,6 +5,7 @@ export const PERMISSIONS = [
   { key: "users.view", group: "Users", label: "See users" },
   { key: "users.ban", group: "Users", label: "Ban and unban" },
   { key: "users.specialId", group: "Users", label: "Set Special IDs" },
+  { key: "specialId.approve", group: "Users", label: "Approve Special IDs people pick with a voucher" },
   { key: "roles.assign", group: "Users", label: "Assign roles" },
   { key: "roles.manage", group: "Users", label: "Create and edit roles" },
   { key: "sellers.manage", group: "Money", label: "Coin sellers" },

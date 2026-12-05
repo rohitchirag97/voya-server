@@ -321,31 +321,74 @@ export async function ownsCosmetic(userId: string, cosmeticId: string) {
   return !!row;
 }
 
+// Vouchers still to use, and ones whose pick is waiting for approval (`specialId` set = asked for, not yet theirs).
 export const openVouchers = (userId: string) =>
   db
-    .select({ id: specialIdVouchers.id, days: specialIdVouchers.days, claimBy: specialIdVouchers.claimBy })
+    .select({ id: specialIdVouchers.id, days: specialIdVouchers.days, claimBy: specialIdVouchers.claimBy, specialId: specialIdVouchers.specialId })
     .from(specialIdVouchers)
-    .where(and(eq(specialIdVouchers.userId, userId), isNull(specialIdVouchers.usedAt), gt(specialIdVouchers.claimBy, sql`now()`)))
+    .where(
+      and(
+        eq(specialIdVouchers.userId, userId),
+        isNull(specialIdVouchers.approvedAt),
+        or(isNotNull(specialIdVouchers.usedAt), gt(specialIdVouchers.claimBy, sql`now()`)),
+      ),
+    )
     .orderBy(asc(specialIdVouchers.claimBy));
 
-// Use a voucher: the chosen ID (4-6 letters/digits, not anyone else's) becomes mine for the voucher's days.
+const waiting = and(isNotNull(specialIdVouchers.usedAt), isNull(specialIdVouchers.approvedAt));
+
+// Use a voucher: ask for an ID (4-6 letters/digits, not anyone else's, not asked for by someone else). It becomes theirs
+// only when the owner approves it (approveSpecialId).
 export async function claimSpecialId(userId: string, voucherId: string, raw: string) {
   const specialId = normalizeSpecialId(raw);
   if (!/^[A-Z0-9]{4,6}$/.test(specialId)) throw new AppError("BAD_SPECIAL_ID", 400, "Special ID must be 4-6 letters or numbers");
+  const [owner] = await db.select({ id: users.id }).from(users).where(eq(users.specialId, specialId));
+  const [asked] = await db.select({ id: specialIdVouchers.id }).from(specialIdVouchers).where(and(waiting, eq(specialIdVouchers.specialId, specialId)));
+  if (owner || asked) throw new AppError("SPECIAL_ID_TAKEN", 409, "That Special ID belongs to someone else. Try another.");
+  const [v] = await db
+    .update(specialIdVouchers)
+    .set({ usedAt: now(), specialId })
+    .where(and(eq(specialIdVouchers.id, voucherId), eq(specialIdVouchers.userId, userId), isNull(specialIdVouchers.usedAt), gt(specialIdVouchers.claimBy, sql`now()`)))
+    .returning();
+  if (!v) throw new AppError("VOUCHER_NOT_FOUND", 404, "This voucher was used or has expired");
+  return { specialId, pending: true, expiresAt: null };
+}
+
+// Admin panel > Special IDs: picks waiting for approval, oldest first.
+export const specialIdRequests = () =>
+  db
+    .select({ id: specialIdVouchers.id, specialId: specialIdVouchers.specialId, days: specialIdVouchers.days, source: specialIdVouchers.source, askedAt: specialIdVouchers.usedAt, userId: users.id, displayName: users.displayName, publicId: users.publicId, currentSpecialId: users.specialId })
+    .from(specialIdVouchers)
+    .innerJoin(users, eq(users.id, specialIdVouchers.userId))
+    .where(waiting)
+    .orderBy(asc(specialIdVouchers.usedAt));
+
+const inbox = (userId: string, actor: User, title: string, body: string) =>
+  db.insert(notices).values({ title, body, startsAt: now(), endsAt: until(30)!, published: true, inInbox: true, userId, createdBy: actor.id });
+
+// Approve: the ID becomes theirs for the voucher's days, counted from now. Reject: the voucher goes back to them to pick
+// again (at least a week to do it), with the reason in their inbox.
+export async function decideSpecialId(actor: User, voucherId: string, approve: boolean, note: string | null) {
   try {
-    return await db.transaction(async (tx) => {
+    const v = await db.transaction(async (tx) => {
       const [v] = await tx
         .update(specialIdVouchers)
-        .set({ usedAt: now(), specialId })
-        .where(and(eq(specialIdVouchers.id, voucherId), eq(specialIdVouchers.userId, userId), isNull(specialIdVouchers.usedAt), gt(specialIdVouchers.claimBy, sql`now()`)))
-        .returning();
-      if (!v) throw new AppError("VOUCHER_NOT_FOUND", 404, "This voucher was used or has expired");
-      const expiresAt = until(v.days);
-      await tx.update(users).set({ specialId, specialIdExpiresAt: expiresAt, updatedAt: now() }).where(eq(users.id, userId));
-      return { specialId, expiresAt };
+        .set(
+          approve
+            ? { approvedAt: now(), decidedBy: actor.id }
+            : { usedAt: null, specialId: null, decidedBy: actor.id, claimBy: sql`greatest(${specialIdVouchers.claimBy}, now() + interval '7 days')` },
+        )
+        .where(and(eq(specialIdVouchers.id, voucherId), waiting))
+        .returning({ userId: specialIdVouchers.userId, days: specialIdVouchers.days, specialId: specialIdVouchers.specialId });
+      if (!v) throw new AppError("NOT_FOUND", 404, "This request was already decided");
+      if (approve) await tx.update(users).set({ specialId: v.specialId, specialIdExpiresAt: until(v.days), updatedAt: now() }).where(eq(users.id, v.userId));
+      return v;
     });
+    if (approve) await inbox(v.userId, actor, "Special ID approved", `Your Special ID is now ${v.specialId}.${v.days ? ` It lasts ${v.days} days.` : ""}`);
+    else await inbox(v.userId, actor, "Pick another Special ID", `Your Special ID request wasn't approved.${note ? `\n\n${note}` : ""}\n\nYour voucher is back in My items: pick another one.`);
+    return { ok: true };
   } catch (e) {
-    if (isUniqueViolation(e)) throw new AppError("SPECIAL_ID_TAKEN", 409, "That Special ID belongs to someone else. Try another.");
+    if (isUniqueViolation(e)) throw new AppError("SPECIAL_ID_TAKEN", 409, "Someone else has this Special ID now. Reject it so they can pick another.");
     throw e;
   }
 }

@@ -42,7 +42,8 @@ app.use(async (c, next) => {
   const t = performance.now();
   await next();
   // Never log bodies or tokens.
-  console.log(JSON.stringify({ level: "info", reqId: c.get("requestId"), method: c.req.method, path: c.req.path, status: c.res.status, ms: Math.round(performance.now() - t) }));
+  // userId: who did it (staff actions included), so the log answers "who changed this".
+  console.log(JSON.stringify({ level: "info", reqId: c.get("requestId"), userId: c.get("user")?.id, method: c.req.method, path: c.req.path, status: c.res.status, ms: Math.round(performance.now() - t) }));
 });
 
 app.onError((e, c) => {

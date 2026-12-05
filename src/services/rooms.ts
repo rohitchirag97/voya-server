@@ -114,6 +114,7 @@ export async function getSnapshot(roomId: string) {
     showEntry: true,
     giftAnimations: true,
     noScreenshots: room.noScreenshots,
+    notice: room.notice,
     privacy: room.privacy, // never the password
     kind: room.kind,
     pinned: room.pinSlot !== null,
@@ -141,6 +142,7 @@ export type RoomSettings = {
   showEntry?: boolean;
   giftAnimations?: boolean;
   noScreenshots?: boolean;
+  notice?: string;
   privacy?: RoomPrivacy;
   password?: string; // 4 digits; sets / changes the LOCKED password
 };

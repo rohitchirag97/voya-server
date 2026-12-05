@@ -210,6 +210,7 @@ export const rooms = pgTable(
     backgroundUrl: text("background_url"), // a custom photo backdrop (wins over the preset); null = use the preset
     showEntry: boolean("show_entry").notNull().default(true),
     giftAnimations: boolean("gift_animations").notNull().default(true),
+    notice: text("notice").notNull().default(""), // written by the owner/admins, read by everyone in the room; "" = none
     noScreenshots: boolean("no_screenshots").notNull().default(false), // everyone in the room: screenshots and recordings blocked (Android)
     // AUDIO: the permanent party room. LIVE: a video live stream (seat 0 = host camera, 1-3 = co-hosts), ended when the host stops.
     kind: roomKind("kind").notNull().default("AUDIO"),
@@ -1258,7 +1259,9 @@ export const specialIdVouchers = pgTable(
     days: integer("days"),
     claimBy: ts("claim_by").notNull(),
     usedAt: ts("used_at"),
-    specialId: text("special_id"),
+    specialId: text("special_id"), // the ID asked for (set with usedAt); it only becomes theirs once approved
+    approvedAt: ts("approved_at"), // the owner's OK (admin panel > Special IDs); null while waiting
+    decidedBy: uuid("decided_by").references(() => users.id),
     source: text("source").notNull(),
     createdAt: createdAt(),
   },

@@ -5,7 +5,7 @@ import { db } from "../db";
 import { users } from "../db/schema";
 import { json, requireAuth, type Env } from "../http";
 import { AppError } from "../lib/errors";
-import { requirePerm } from "../services/roles";
+import { can, requirePerm } from "../services/roles";
 import { createItem, giveToUser, listItems, recentGrants, revokeGrant, updateItem, type ItemKind } from "../services/items";
 import { normalizeSpecialId } from "../services/specialIds";
 import { rewardItem } from "./events";
@@ -85,11 +85,14 @@ itemRoutes.post("/admin/grants", async (c) => {
     .from(users)
     .where(id !== null ? or(eq(users.publicId, id), eq(users.specialId, b.user)) : eq(users.specialId, normalizeSpecialId(b.user)));
   if (!u) throw new AppError("USER_NOT_FOUND", 404, "No user with that ID");
+  // A Special ID voucher lets them claim any free ID, so it needs the Special ID switch as well.
+  if (b.items.some((i) => i.type === "SPECIAL_ID") && !(await can(c.get("user"), "users.specialId")))
+    throw new AppError("FORBIDDEN", 403, "Giving a Special ID needs the Set Special IDs access");
   return c.json({ ...(await giveToUser(c.get("user"), u.id, b.items, b.reason)), user: u });
+});
 
 // Take a grant back (coins that are left, badges, items, SVIP time, the Special ID voucher).
 itemRoutes.post("/admin/grants/:id/revoke", async (c) => {
   const id = z.coerce.number().int().positive().parse(c.req.param("id"));
   return c.json(await revokeGrant(c.get("user"), id));
-});
 });

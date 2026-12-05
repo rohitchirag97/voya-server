@@ -2422,6 +2422,14 @@ describe("room settings", () => {
     expect(patched.body).toMatchObject({ title: "Late Night Chai", background: "ocean", showEntry: true, giftAnimations: true, noScreenshots: true });
     expect(await live).toMatchObject({ title: "Late Night Chai", background: "ocean", showEntry: true, giftAnimations: true });
 
+    // Room notice: the owner/admins write it, everyone reads it, saving it empty removes it.
+    expect(snap0.notice).toBe("");
+    expect((await api("PATCH", `/rooms/${roomId}/settings`, guest.token, { notice: "hi" })).body.error.code).toBe("NOT_ROOM_ADMIN");
+    expect((await api("PATCH", `/rooms/${roomId}/settings`, host.token, { notice: "x".repeat(501) })).status).toBe(400);
+    await api("PATCH", `/rooms/${roomId}/settings`, host.token, { notice: " Songs at 9 " });
+    expect((await api("GET", `/rooms/${roomId}`, guest.token)).body.notice).toBe("Songs at 9");
+    expect((await api("PATCH", `/rooms/${roomId}/settings`, host.token, { notice: "" })).body.notice).toBe("");
+
     // A newcomer is still announced to everyone; the rename was announced.
     const late = await joined(roomId, "late");
     const bodies = (await api("GET", `/rooms/${roomId}/messages?limit=20`, guest.token)).body.messages.map((m: any) => m.body);
@@ -4035,11 +4043,14 @@ describe("prize items", () => {
     const room2 = await liveRoom();
     expect((await api("POST", `/rooms/${room2.roomId}/join`, host.token)).body.entryFx).toMatch(/^games\/items\/.+\.svga$/);
 
-    // The voucher: pick any free ID, once.
+    // The voucher: pick any free ID, once; it waits for the owner's approval before it's theirs.
     const [v] = (await api("GET", "/me/items", gamer.token)).body.vouchers;
     expect((await api("POST", `/me/vouchers/${v.id}/claim`, gamer.token, { specialId: "x" })).body.error.code).toBe("BAD_SPECIAL_ID");
-    expect((await api("POST", `/me/vouchers/${v.id}/claim`, gamer.token, { specialId: "win77" })).body.specialId).toBe("WIN77");
+    expect((await api("POST", `/me/vouchers/${v.id}/claim`, gamer.token, { specialId: "win77" })).body).toMatchObject({ specialId: "WIN77", pending: true });
     expect((await api("POST", `/me/vouchers/${v.id}/claim`, gamer.token, { specialId: "win78" })).body.error.code).toBe("VOUCHER_NOT_FOUND");
+    const picked = (await api("GET", "/me/items", gamer.token)).body;
+    expect(picked.specialId).toBeNull();
+    expect(picked.vouchers).toMatchObject([{ id: v.id, specialId: "WIN77" }]);
 
     // Expiry: the frame's week runs out and it comes off; the forever effect stays.
     await db.execute(sql`update user_cosmetics set expires_at = now() - interval '1 minute' where user_id = ${host.id} and cosmetic_id = ${frame}`);
@@ -4059,6 +4070,61 @@ describe("prize items", () => {
 });
 
 describe("give to user", () => {
+  test("a picked Special ID waits for approval; rejecting gives the voucher back; only the approve switch decides", async () => {
+    const boss = await signup("sidowner");
+    const setter = await signup("sidsetter");
+    const a = await signup("sidpickA");
+    const b = await signup("sidpickB");
+    await db.execute(sql`update users set staff_role = null where staff_role = 'OWNER'`);
+    await db.execute(sql`update users set staff_role = 'OWNER' where id = ${boss.id}`);
+    const role = (await api("POST", "/admin/roles", boss.token, { name: "Setter", color: "#2563EB", permissions: ["users.specialId", "grants.give"], showTag: false, badgeId: null, frameId: null })).body.id;
+    await api("POST", `/admin/users/${setter.id}/staff-role`, boss.token, { role });
+    const sid = [{ type: "SPECIAL_ID", days: 30 }];
+    for (const u of [a, b]) await api("POST", "/admin/grants", boss.token, { user: String((await api("GET", "/me", u.token)).body.publicId), reason: "Prize", items: sid });
+    const voucher = async (u: { token: string }) => (await api("GET", "/me/items", u.token)).body.vouchers[0];
+
+    const va = await voucher(a);
+    expect((await api("POST", `/me/vouchers/${va.id}/claim`, a.token, { specialId: "0000" })).body.pending).toBe(true);
+    // Asked for already: nobody else can ask for it meanwhile.
+    expect((await api("POST", `/me/vouchers/${(await voucher(b)).id}/claim`, b.token, { specialId: "0000" })).body.error.code).toBe("SPECIAL_ID_TAKEN");
+    expect((await api("GET", "/me", a.token)).body.specialId).toBeNull();
+
+    // Setting Special IDs is not approving them.
+    expect((await api("GET", "/admin/special-id-requests", setter.token)).status).toBe(403);
+    expect((await api("POST", `/admin/special-id-requests/${va.id}/decision`, setter.token, { approve: true })).status).toBe(403);
+    const [req] = (await api("GET", "/admin/special-id-requests", boss.token)).body.requests;
+    expect(req).toMatchObject({ id: va.id, specialId: "0000", userId: a.id });
+
+    // Rejected: back to a voucher to use, with a message in their inbox.
+    expect((await api("POST", `/admin/special-id-requests/${va.id}/decision`, boss.token, { approve: false, note: "Reserved" })).body.ok).toBe(true);
+    expect((await api("POST", `/admin/special-id-requests/${va.id}/decision`, boss.token, { approve: true })).status).toBe(404);
+    expect(await voucher(a)).toMatchObject({ id: va.id, specialId: null });
+    expect((await api("POST", `/me/vouchers/${va.id}/claim`, a.token, { specialId: "king7" })).body.pending).toBe(true);
+
+    // Approved: now it's theirs, for the voucher's days.
+    await api("POST", `/admin/special-id-requests/${va.id}/decision`, boss.token, { approve: true });
+    const me = (await api("GET", "/me/items", a.token)).body;
+    expect(me).toMatchObject({ specialId: "KING7", vouchers: [] });
+    expect(new Date(me.specialIdExpiresAt).getTime()).toBeGreaterThan(Date.now() + 29 * 86_400_000);
+    expect((await api("GET", "/admin/special-id-requests", boss.token)).body.requests).toEqual([]);
+  });
+
+  test("a Special ID voucher needs the Set Special IDs switch too, not just Give to user", async () => {
+    const boss = await signup("sidboss");
+    const giver = await signup("sidgiver");
+    const lucky = await signup("sidlucky");
+    await db.execute(sql`update users set staff_role = null where staff_role = 'OWNER'`);
+    await db.execute(sql`update users set staff_role = 'OWNER' where id = ${boss.id}`);
+    const role = (await api("POST", "/admin/roles", boss.token, { name: "Giver", color: "#2563EB", permissions: ["grants.give"], showTag: false, badgeId: null, frameId: null })).body.id;
+    await api("POST", `/admin/users/${giver.id}/staff-role`, boss.token, { role });
+    const user = String((await api("GET", "/me", lucky.token)).body.publicId);
+    const sid = [{ type: "SPECIAL_ID", days: 30 }];
+    expect((await api("POST", "/admin/grants", giver.token, { user, reason: "Nice try", items: sid })).body.error.code).toBe("FORBIDDEN");
+    expect((await api("POST", "/admin/grants", giver.token, { user, reason: "Thanks", items: [{ type: "COINS", amount: 5 }] })).status).toBe(200);
+    expect((await api("POST", "/admin/grants", boss.token, { user, reason: "Earned it", items: sid })).status).toBe(200);
+    expect((await api("GET", "/me/items", lucky.token)).body.vouchers).toHaveLength(1);
+  });
+
   test("items are prizes and/or Mall items; only the owner gives coins and items directly, with a reason and an inbox message", async () => {
     const png = () => new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, ...new Array(64).fill(0)])], "a.png", { type: "image/png" });
     const upload = async (token: string, kind: string, fields: Record<string, string | File>) => {
