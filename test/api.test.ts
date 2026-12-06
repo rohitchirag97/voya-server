@@ -2341,6 +2341,37 @@ describe("game win announcements", () => {
   });
 });
 
+describe("light-up", () => {
+  test("the last person to send a gift holds it on the recipient's wall; the room hears first lights and take-overs only", async () => {
+    const { host, roomId } = await liveRoom(); // the host sits on seat 0
+    const fan = await joined(roomId, "fan");
+    const pal = await joined(roomId, "pal");
+    await setCoins(fan.id, 100_000);
+    await setCoins(pal.id, 100_000);
+    const gift = (from: { token: string }, giftId: string, key: string) =>
+      api("POST", `/rooms/${roomId}/gifts`, from.token, { recipientUserId: host.id, giftId, quantity: 1 }, { "Idempotency-Key": key });
+    const wall = async () => (await api("GET", `/users/${host.id}/lightups`, fan.token)).body.lightups.map((l: any) => [l.giftId, l.userId]);
+    const notices = async () =>
+      (await api("GET", `/rooms/${roomId}/messages?limit=50`, fan.token)).body.messages.filter((m: any) => m.payload?.kind === "LIGHTUP").map((m: any) => m.body);
+
+    expect(await wall()).toEqual([]);
+    expect((await gift(fan, "chai", "l-1")).status).toBe(200);
+    expect(await wall()).toEqual([["chai", fan.id]]);
+    expect((await gift(fan, "chai", "l-2")).status).toBe(200); // same holder again: no new notice
+    expect((await gift(pal, "chai", "l-3")).status).toBe(200); // someone new takes it over
+    expect(await wall()).toEqual([["chai", pal.id]]);
+    const all = await api("POST", `/rooms/${roomId}/gifts/all-seated`, pal.token, { giftId: "star", quantity: 1 }, { "Idempotency-Key": "l-4" });
+    expect(all.status).toBe(200);
+    expect(await wall()).toEqual([["star", pal.id], ["chai", pal.id]]);
+
+    const said = await notices();
+    expect(said).toHaveLength(3);
+    expect(said.some((b: string) => b.endsWith("lit up Chai for " + host.handle))).toBe(true);
+    expect(said.some((b: string) => b.includes("took over " + host.handle + "'s Chai light-up from"))).toBe(true);
+    expect(said.some((b: string) => b.includes("lit up Star for"))).toBe(true);
+  });
+});
+
 describe("charisma counter", () => {
   test("owner/admins start and stop it; it counts gift coins received since the start, live, and restarts from zero", async () => {
     const { host, roomId } = await liveRoom(); // the host sits on seat 0

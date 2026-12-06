@@ -394,6 +394,19 @@ export const giftCatalog = pgTable(
   (t) => [check("gift_price_positive", sql`${t.coinPrice} > 0`)],
 );
 
+// Light-up: for each gift a person has received, the last person who sent it to them (a new sender takes it over).
+// Shown on their profile's light-up wall; the room hears when someone lights one up or takes one over.
+export const giftLightups = pgTable(
+  "gift_lightups",
+  {
+    recipientId: uuid("recipient_id").notNull().references(() => users.id),
+    giftId: text("gift_id").notNull().references(() => giftCatalog.id),
+    senderId: uuid("sender_id").notNull().references(() => users.id),
+    litAt: createdAt(),
+  },
+  (t) => [primaryKey({ columns: [t.recipientId, t.giftId] })],
+);
+
 export const walletAccounts = pgTable(
   "wallet_accounts",
   {

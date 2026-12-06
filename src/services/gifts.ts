@@ -1,6 +1,6 @@
-import { and, asc, desc, eq, gte, isNotNull, isNull, lt, sql } from "drizzle-orm";
-import { db, isUniqueViolation } from "../db";
-import { giftCatalog, giftCategories, giftTransactions, roomParticipants, rooms, roomSeats, users, walletAccounts, walletLedger, type User } from "../db/schema";
+import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, lt, sql } from "drizzle-orm";
+import { db, isUniqueViolation, type Tx } from "../db";
+import { giftCatalog, giftCategories, giftLightups, giftTransactions, roomParticipants, rooms, roomSeats, users, walletAccounts, walletLedger, type User } from "../db/schema";
 import { emitToRoom } from "../io";
 import { AppError } from "../lib/errors";
 import { rateLimit } from "../lib/rateLimit";
@@ -80,6 +80,31 @@ async function replayBatch(prior: GiftTx[], roomId: string, input: GiftAllInput)
 }
 
 // One gift to everyone seated right now (sender included if seated), charged as one atomic debit.
+// Light-up: the sender now holds this gift on the recipient's wall. null when they already did (nothing changed);
+// else who held it before (null = it's lit for the first time). Inside the gift's transaction.
+async function lightUp(tx: Tx, senderId: string, recipientId: string, giftId: string) {
+  const where = and(eq(giftLightups.recipientId, recipientId), eq(giftLightups.giftId, giftId));
+  const [held] = await tx.select({ senderId: giftLightups.senderId }).from(giftLightups).where(where).for("update");
+  if (held?.senderId === senderId) return null;
+  await tx
+    .insert(giftLightups)
+    .values({ recipientId, giftId, senderId })
+    .onConflictDoUpdate({ target: [giftLightups.recipientId, giftLightups.giftId], set: { senderId, litAt: sql`now()` } });
+  return { recipientId, before: held?.senderId ?? null };
+}
+
+// Tells the room someone lit up a gift on a person's wall, or took it over from its last holder.
+async function announceLightUps(roomId: string, sender: User, gift: { id: string; name: string }, lit: { recipientId: string; before: string | null }[]) {
+  if (!lit.length) return;
+  const ids = [...new Set(lit.flatMap((l) => (l.before ? [l.recipientId, l.before] : [l.recipientId])))];
+  const names = new Map((await db.select({ id: users.id, name: users.displayName }).from(users).where(inArray(users.id, ids))).map((u) => [u.id, u.name]));
+  for (const l of lit) {
+    const to = names.get(l.recipientId) ?? "someone";
+    const body = l.before ? `${sender.displayName} took over ${to}'s ${gift.name} light-up from ${names.get(l.before) ?? "someone"}` : `${sender.displayName} lit up ${gift.name} for ${to}`;
+    await systemMessage(roomId, body, { kind: "LIGHTUP", userId: sender.id, recipientId: l.recipientId, giftId: gift.id });
+  }
+}
+
 export async function sendGiftToAllSeated(sender: User, roomId: string, input: GiftAllInput, idempotencyKey: string | undefined) {
   if (!idempotencyKey || idempotencyKey.length > 64) throw new AppError("IDEMPOTENCY_KEY_REQUIRED", 400);
   const prior = await findBatch(sender.id, idempotencyKey);
@@ -136,7 +161,12 @@ export async function sendGiftToAllSeated(sender: User, roomId: string, input: G
         .insert(walletLedger)
         .values(txs.map((t) => ({ userId: sender.id, entryType: "GIFT_DEBIT", amount: -each, referenceType: "GIFT", referenceId: t.id })));
       await creditGifts(tx, txs);
-      return { transactions: txs, balance: wallet.balance, gift };
+      const lit = [];
+      for (const t of txs) {
+        const l = await lightUp(tx, sender.id, t.recipientId, gift.id);
+        if (l) lit.push(l);
+      }
+      return { transactions: txs, balance: wallet.balance, gift, lit };
     });
   } catch (e) {
     if (isUniqueViolation(e)) {
@@ -162,6 +192,7 @@ export async function sendGiftToAllSeated(sender: User, roomId: string, input: G
     kind: "GIFT_ALL",
     userId: sender.id,
   });
+  await announceLightUps(roomId, sender, result.gift, result.lit);
   await refreshCharisma(roomId).catch(() => {}); // a stale counter must never fail the gift
   await refreshPk(roomId).catch(() => {});
   await refreshLivePk(roomId).catch(() => {});
@@ -222,7 +253,8 @@ export async function sendGift(sender: User, roomId: string, input: GiftInput, i
         .returning();
       await tx.insert(walletLedger).values({ userId: sender.id, entryType: "GIFT_DEBIT", amount: -cost, referenceType: "GIFT", referenceId: g!.id });
       await creditGifts(tx, [g!]); // the recipient's diamonds
-      return { transaction: g!, balance: wallet.balance, gift };
+      const lit = await lightUp(tx, sender.id, input.recipientUserId, gift.id);
+      return { transaction: g!, balance: wallet.balance, gift, lit };
     });
   } catch (e) {
     // Two concurrent requests with one key: the loser rolls back and returns the winner's result.
@@ -249,6 +281,7 @@ export async function sendGift(sender: User, roomId: string, input: GiftInput, i
     kind: "GIFT",
     transactionId: t.id,
   });
+  await announceLightUps(roomId, sender, result.gift, result.lit ? [result.lit] : []);
   await refreshCharisma(roomId).catch(() => {}); // a stale counter must never fail the gift
   await refreshPk(roomId).catch(() => {});
   await refreshLivePk(roomId).catch(() => {});
@@ -285,6 +318,16 @@ export async function weeklyGiftPeople(userId: string, side: "received" | "sent"
     .groupBy(users.id)
     .orderBy(desc(coins), desc(sql`max(${giftTransactions.createdAt})`))
     .limit(limit);
+}
+
+// A person's light-up wall: each gift they've received and who holds it (the last to send it), newest first.
+export async function lightupsOf(userId: string) {
+  return db
+    .select({ ...userSummary, giftId: giftLightups.giftId, litAt: giftLightups.litAt })
+    .from(giftLightups)
+    .innerJoin(users, eq(users.id, giftLightups.senderId))
+    .where(eq(giftLightups.recipientId, userId))
+    .orderBy(desc(giftLightups.litAt));
 }
 
 // A room's top gifters: who sent the most gift coins in this room this week (from Monday) or this month (from the 1st), India time.
