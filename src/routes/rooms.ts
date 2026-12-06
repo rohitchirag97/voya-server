@@ -105,6 +105,14 @@ roomRoutes.post("/rooms/:roomId/charisma", async (c) => {
   return c.json(await rooms.setCharisma(c.get("user"), roomId(c), on));
 });
 
+// Who sent a seated person their charisma this session (room members).
+roomRoutes.get("/rooms/:roomId/charisma/:userId", async (c) => {
+  const id = roomId(c);
+  await rooms.assertMember(id, c.get("user").id);
+  const r = await rooms.charismaContributors(id, z.string().uuid().parse(c.req.param("userId")));
+  return c.json({ ...r, contributors: await maskHidden(r.contributors, c.get("user").id) });
+});
+
 // Ludo mode on (opens a lobby) / off (ends any game). Owner and admins only.
 roomRoutes.post("/rooms/:roomId/ludo", async (c) => {
   const { on } = await json(c, z.object({ on: z.boolean() }));

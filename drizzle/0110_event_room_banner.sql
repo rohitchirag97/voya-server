@@ -1,0 +1,1 @@
+ALTER TABLE "events" ADD COLUMN "room_banner_url" text;

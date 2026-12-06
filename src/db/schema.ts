@@ -1152,7 +1152,8 @@ export const events = pgTable(
     startsAt: ts("starts_at").notNull(),
     endsAt: ts("ends_at").notNull(),
     published: boolean("published").notNull().default(false), // drafts are seen by staff only
-    bannerUrl: text("banner_url"), // games/events/<file>
+    bannerUrl: text("banner_url"), // games/events/<file>: wide, for the home/live lists
+    roomBannerUrl: text("room_banner_url"), // games/events/<file>: square or tall, the small card inside rooms
     bannerHome: boolean("banner_home").notNull().default(true),
     bannerRoom: boolean("banner_room").notNull().default(true),
     homeTab: text("home_tab").$type<HomeTab>().notNull().default("BOTH"), // which home tab shows the banner

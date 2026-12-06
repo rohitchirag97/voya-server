@@ -112,14 +112,15 @@ eventRoutes.patch("/admin/events/:id", async (c) => {
   return c.json(saved);
 });
 
-// Banner or page header image (multipart "file").
-eventRoutes.post("/admin/events/:id/:slot{banner|header}", async (c) => {
+// Banner (wide, home lists), room banner (square or tall, inside rooms) or page header image (multipart "file").
+eventRoutes.post("/admin/events/:id/:slot{banner|room|header}", async (c) => {
   const id = schemas.uuid.parse(c.req.param("id"));
   const e = await ev.getEvent(id);
   const file = (await c.req.formData().catch(() => null))?.get("file");
   if (!(file instanceof File) || !file.size) throw new AppError("FILE_REQUIRED", 400, "Choose an image");
   const url = await ev.saveEventImage(file);
-  const set = c.req.param("slot") === "banner" ? { bannerUrl: url } : { config: { ...e.config, page: { ...e.config.page, headerUrl: url } } };
+  const slot = c.req.param("slot");
+  const set = slot === "banner" ? { bannerUrl: url } : slot === "room" ? { roomBannerUrl: url } : { config: { ...e.config, page: { ...e.config.page, headerUrl: url } } };
   const [saved] = await db.update(events).set(set).where(eq(events.id, id)).returning();
   return c.json(saved);
 });

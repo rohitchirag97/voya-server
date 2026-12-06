@@ -199,15 +199,38 @@ async function assertCanEnter(user: User, room: Room, password: string | undefin
 // While on, each seated person's charisma = coins of the gifts they received in this room since it was started, or
 // since they sat down if later: leaving the seat (or the room) and coming back starts them from zero. Moving to another
 // seat keeps it (claimSeat carries assignedAt over). Off = null. Starting again begins from zero.
+// latest: when each last received a gift (ms), so a tie for the top goes to whoever got a gift last.
 async function charismaState(roomId: string, startedAt: Date | null) {
   if (!startedAt) return null;
   const rows = await db
-    .select({ userId: giftTransactions.recipientId, coins: sql<number>`sum(${giftTransactions.coinsDebited})::float8` })
+    .select({ userId: giftTransactions.recipientId, coins: sql<number>`sum(${giftTransactions.coinsDebited})::float8`, latest: sql<number>`(extract(epoch from max(${giftTransactions.createdAt})) * 1000)::float8` })
     .from(giftTransactions)
     .innerJoin(roomSeats, and(eq(roomSeats.roomId, roomId), eq(roomSeats.occupantUserId, giftTransactions.recipientId)))
     .where(and(eq(giftTransactions.roomId, roomId), gte(giftTransactions.createdAt, startedAt), gte(giftTransactions.createdAt, roomSeats.assignedAt)))
     .groupBy(giftTransactions.recipientId);
-  return { startedAt, totals: Object.fromEntries(rows.map((r) => [r.userId, r.coins])) as Record<string, number> };
+  return {
+    startedAt,
+    totals: Object.fromEntries(rows.map((r) => [r.userId, r.coins])) as Record<string, number>,
+    latest: Object.fromEntries(rows.map((r) => [r.userId, r.latest])) as Record<string, number>,
+  };
+}
+
+// Who gave this seated person their charisma, most coins first: the same gifts the counter sums (in this room, since
+// it was started and since they sat down). Empty when the counter is off or they aren't on a seat.
+export async function charismaContributors(roomId: string, userId: string) {
+  const room = await getRoom(roomId);
+  const [seat] = await db.select({ assignedAt: roomSeats.assignedAt }).from(roomSeats).where(and(eq(roomSeats.roomId, roomId), eq(roomSeats.occupantUserId, userId)));
+  if (!room.charismaStartedAt || !seat?.assignedAt) return { total: 0, contributors: [] };
+  const coins = sql<number>`sum(${giftTransactions.coinsDebited})`.mapWith(Number);
+  const contributors = await db
+    .select({ ...userSummary, coins })
+    .from(giftTransactions)
+    .innerJoin(users, eq(users.id, giftTransactions.senderId))
+    .where(and(eq(giftTransactions.roomId, roomId), eq(giftTransactions.recipientId, userId), gte(giftTransactions.createdAt, room.charismaStartedAt), gte(giftTransactions.createdAt, seat.assignedAt)))
+    .groupBy(users.id)
+    .orderBy(desc(coins), desc(sql`max(${giftTransactions.createdAt})`))
+    .limit(50);
+  return { total: contributors.reduce((t, c) => t + c.coins, 0), contributors };
 }
 
 // Owner and admins switch it on (from zero) or off; on while already on resets it to zero. Everyone in the room sees

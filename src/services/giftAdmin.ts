@@ -96,7 +96,8 @@ async function assertCategory(id: number | undefined) {
 // New gifts start hidden, so the animation can be previewed before anyone can send it.
 export async function createGift(actor: User, fields: Required<Omit<GiftFields, "enabled">>, chosen: GiftFiles) {
   const files = await sortFiles(chosen);
-  if (!files.icon) throw new AppError("FILE_REQUIRED", 400, chosen.icon || chosen.effect ? "Add a PNG or WebP picture too: it's the gift's icon in the gift box" : "Choose an icon");
+  // The admin panel makes the icon from the SVGA in the browser and sends both.
+  if (!files.icon) throw new AppError("FILE_REQUIRED", 400, chosen.icon || chosen.effect ? "The gift box icon wasn't made from the SVGA: choose the file again" : "Choose the gift's SVGA");
   await assertCategory(fields.categoryId);
   const iconName = await save(files.icon, await iconExt(files.icon));
   const effect = files.effect ? await saveEffect(files.effect) : null;

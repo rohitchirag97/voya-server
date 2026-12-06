@@ -2336,6 +2336,7 @@ describe("charisma counter", () => {
   test("owner/admins start and stop it; it counts gift coins received since the start, live, and restarts from zero", async () => {
     const { host, roomId } = await liveRoom(); // the host sits on seat 0
     const fan = await joined(roomId, "fan");
+    await setCoins(fan.id, 10_000);
     const sf = socketFor(fan.token);
     await emit(sf, "room:join", { roomId });
     const gift = (giftId: string, quantity: number, key: string) =>
@@ -2351,9 +2352,9 @@ describe("charisma counter", () => {
     expect((await started).charisma.totals).toEqual({});
 
     const live = nextEvent(sf, "room:charisma");
-    expect((await gift("chai", 2, "c-1")).status).toBe(200); // 2 × 100 coins
-    expect((await live).charisma.totals).toEqual({ [host.id]: 200 });
-    expect((await api("GET", `/rooms/${roomId}`, fan.token)).body.charisma.totals).toEqual({ [host.id]: 200 });
+    expect((await gift("chai", 2, "c-1")).status).toBe(200); // 2 × 1,000 coins
+    expect((await live).charisma.totals).toEqual({ [host.id]: 2000 });
+    expect((await api("GET", `/rooms/${roomId}`, fan.token)).body.charisma.totals).toEqual({ [host.id]: 2000 });
 
     // Starting again (Reset) restarts from zero for everyone; stopping turns it off.
     const reset = nextEvent(sf, "room:charisma");
@@ -2372,23 +2373,54 @@ describe("charisma counter", () => {
     const { host, roomId } = await liveRoom();
     const fan = await joined(roomId, "fan");
     const singer = await joined(roomId, "singer");
+    await setCoins(fan.id, 10_000);
     const totals = async () => (await api("GET", `/rooms/${roomId}`, fan.token)).body.charisma.totals;
     await api("POST", `/rooms/${roomId}/charisma`, host.token, { on: true });
     await api("POST", `/rooms/${roomId}/seats/1/claim`, singer.token);
     const gift = (key: string) =>
       api("POST", `/rooms/${roomId}/gifts`, fan.token, { recipientUserId: singer.id, giftId: "chai", quantity: 1 }, { "Idempotency-Key": key });
     expect((await gift("s-1")).status).toBe(200);
-    expect(await totals()).toEqual({ [singer.id]: 100 });
+    expect(await totals()).toEqual({ [singer.id]: 1000 });
 
     await api("POST", `/rooms/${roomId}/seats/2/claim`, singer.token); // moving seats keeps it
-    expect(await totals()).toEqual({ [singer.id]: 100 });
+    expect(await totals()).toEqual({ [singer.id]: 1000 });
 
     await api("POST", `/rooms/${roomId}/seats/2/release`, singer.token);
     expect(await totals()).toEqual({});
     await api("POST", `/rooms/${roomId}/seats/1/claim`, singer.token); // back on a seat: from zero
     expect(await totals()).toEqual({});
     expect((await gift("s-2")).status).toBe(200);
-    expect(await totals()).toEqual({ [singer.id]: 100 });
+    expect(await totals()).toEqual({ [singer.id]: 1000 });
+  });
+
+  test("a seat's charisma lists who sent it, most first; each total carries its last gift's time for ties", async () => {
+    const { host, roomId } = await liveRoom();
+    const fan = await joined(roomId, "fan");
+    const pal = await joined(roomId, "pal");
+    const singer = await joined(roomId, "singer");
+    await setCoins(fan.id, 10_000);
+    await setCoins(pal.id, 10_000);
+    await api("POST", `/rooms/${roomId}/charisma`, host.token, { on: true });
+    await api("POST", `/rooms/${roomId}/seats/1/claim`, singer.token);
+    const gift = (from: { token: string }, to: { id: string }, quantity: number, key: string) =>
+      api("POST", `/rooms/${roomId}/gifts`, from.token, { recipientUserId: to.id, giftId: "chai", quantity }, { "Idempotency-Key": key });
+    const contributors = async (u: { id: string }) => (await api("GET", `/rooms/${roomId}/charisma/${u.id}`, fan.token)).body;
+
+    expect((await gift(fan, host, 1, "t-1")).status).toBe(200);
+    expect((await gift(pal, singer, 1, "t-2")).status).toBe(200); // a tie at 1,000: the singer got a gift last
+    const ch = (await api("GET", `/rooms/${roomId}`, fan.token)).body.charisma;
+    expect(ch.totals).toEqual({ [host.id]: 1000, [singer.id]: 1000 });
+    expect(ch.latest[singer.id]).toBeGreaterThanOrEqual(ch.latest[host.id]);
+
+    expect((await gift(fan, singer, 3, "t-3")).status).toBe(200);
+    const r = await contributors(singer);
+    expect(r.total).toBe(4000);
+    expect(r.contributors.map((c: any) => [c.userId, c.coins])).toEqual([[fan.id, 3000], [pal.id, 1000]]);
+
+    await api("POST", `/rooms/${roomId}/seats/1/release`, singer.token); // off the seat: the session is over
+    expect(await contributors(singer)).toEqual({ total: 0, contributors: [] });
+    await api("POST", `/rooms/${roomId}/charisma`, host.token, { on: false }); // counter off: nothing to show
+    expect(await contributors(host)).toEqual({ total: 0, contributors: [] });
   });
 });
 
