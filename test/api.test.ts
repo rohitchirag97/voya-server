@@ -2348,12 +2348,15 @@ describe("light-up", () => {
     const pal = await joined(roomId, "pal");
     await setCoins(fan.id, 100_000);
     await setCoins(pal.id, 100_000);
+    await db.execute(sql`update gift_catalog set lightup = (id in ('chai', 'star'))`); // only light-up gifts count
     const gift = (from: { token: string }, giftId: string, key: string) =>
       api("POST", `/rooms/${roomId}/gifts`, from.token, { recipientUserId: host.id, giftId, quantity: 1 }, { "Idempotency-Key": key });
     const wall = async () => (await api("GET", `/users/${host.id}/lightups`, fan.token)).body.lightups.map((l: any) => [l.giftId, l.userId]);
     const notices = async () =>
       (await api("GET", `/rooms/${roomId}/messages?limit=50`, fan.token)).body.messages.filter((m: any) => m.payload?.kind === "LIGHTUP").map((m: any) => m.body);
 
+    expect(await wall()).toEqual([]);
+    expect((await gift(fan, "rose", "l-0")).status).toBe(200); // not a light-up gift: nothing lights
     expect(await wall()).toEqual([]);
     expect((await gift(fan, "chai", "l-1")).status).toBe(200);
     expect(await wall()).toEqual([["chai", fan.id]]);

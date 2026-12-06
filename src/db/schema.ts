@@ -388,6 +388,7 @@ export const giftCatalog = pgTable(
     svg: text("svg"), // optional artwork (SVG markup); emoji fallback in the app when null
     animation: text("animation"), // motion preset the app plays when sent, e.g. "launch"; "pop" if null + svg
     effect: text("effect"), // SVGA (path under /games/fx) played full screen once when sent; replaces the svg motion
+    lightup: boolean("lightup").notNull().default(false), // a light-up gift: its last sender shows on the recipient's light-up wall
     categoryId: integer("category_id").notNull().default(1).references(() => giftCategories.id), // 1 = Classic
     createdAt: createdAt(),
   },

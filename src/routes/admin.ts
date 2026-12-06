@@ -223,12 +223,13 @@ const giftFields = z.object({
   maxQuantity: z.coerce.number().int().min(1).max(999).optional(),
   sortOrder: z.coerce.number().int().min(0).max(100_000).optional(),
   enabled: z.enum(["true", "false"]).transform((v) => v === "true").optional(),
+  lightup: z.enum(["true", "false"]).transform((v) => v === "true").optional(),
   categoryId: z.coerce.number().int().positive().optional(),
 });
 async function giftForm(c: Context<Env>) {
   const form = await c.req.formData().catch(() => null);
   if (!form) throw new AppError("VALIDATION_ERROR", 400, "Send the gift as a form");
-  const text = Object.fromEntries(["name", "coinPrice", "maxQuantity", "sortOrder", "enabled", "categoryId"].flatMap((k) => {
+  const text = Object.fromEntries(["name", "coinPrice", "maxQuantity", "sortOrder", "enabled", "lightup", "categoryId"].flatMap((k) => {
     const v = form.get(k);
     return typeof v === "string" && v.trim() !== "" ? [[k, v]] : [];
   }));
@@ -243,9 +244,9 @@ admin.get("/admin/gifts", requirePerm("gifts.manage"), async (c) => c.json({ gif
 
 admin.post("/admin/gifts", requirePerm("gifts.manage"), async (c) => {
   const { fields, files } = await giftForm(c);
-  const { name, coinPrice, maxQuantity = 99, sortOrder = 100, categoryId = 1 } = fields;
+  const { name, coinPrice, maxQuantity = 99, sortOrder = 100, categoryId = 1, lightup = false } = fields;
   if (!name || !coinPrice) throw new AppError("VALIDATION_ERROR", 400, "A gift needs a name and a price");
-  return c.json(await giftAdmin.createGift(c.get("user"), { name, coinPrice, maxQuantity, sortOrder, categoryId }, files), 201);
+  return c.json(await giftAdmin.createGift(c.get("user"), { name, coinPrice, maxQuantity, sortOrder, categoryId, lightup }, files), 201);
 });
 
 admin.patch("/admin/gifts/:giftId", requirePerm("gifts.manage"), async (c) => {

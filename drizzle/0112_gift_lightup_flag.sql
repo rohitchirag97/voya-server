@@ -1,0 +1,1 @@
+ALTER TABLE "gift_catalog" ADD COLUMN "lightup" boolean DEFAULT false NOT NULL;
