@@ -272,6 +272,21 @@ export async function weeklyGiftStats(userId: string) {
   return { contribution: Number(r.contribution), charisma: Number(r.charisma), endsAt: new Date(r.ends_at) };
 }
 
+// The people behind a profile's weekly numbers, most coins first (up to 50): "received" = who sent them gifts this
+// week (their charisma), "sent" = who they sent gifts to (their contribution). Same week and gifts as weeklyGiftStats.
+export async function weeklyGiftPeople(userId: string, side: "received" | "sent", limit = 50) {
+  const [me, them] = side === "received" ? [giftTransactions.recipientId, giftTransactions.senderId] : [giftTransactions.senderId, giftTransactions.recipientId];
+  const coins = sql<number>`sum(${giftTransactions.coinsDebited})`.mapWith(Number);
+  return db
+    .select({ ...userSummary, coins })
+    .from(giftTransactions)
+    .innerJoin(users, eq(users.id, them))
+    .where(and(eq(me, userId), eq(giftTransactions.status, "SETTLED"), gte(giftTransactions.createdAt, weekStart)))
+    .groupBy(users.id)
+    .orderBy(desc(coins), desc(sql`max(${giftTransactions.createdAt})`))
+    .limit(limit);
+}
+
 // A room's top gifters: who sent the most gift coins in this room this week (from Monday) or this month (from the 1st), India time.
 export async function topGifters(roomId: string, period: "week" | "month", limit = 20) {
   const since = sql`(date_trunc(${period}, now() at time zone ${IST}) at time zone ${IST})`;

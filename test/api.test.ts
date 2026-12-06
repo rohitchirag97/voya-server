@@ -1030,13 +1030,21 @@ describe("gifts", () => {
   test("profile cards show this week's contribution (sent) and charisma (received); last week's gifts drop off", async () => {
     const { host, roomId } = await liveRoom();
     const fan = await joined(roomId, "wkfan");
+    await setCoins(fan.id, 100_000);
     const gift = (giftId: string, quantity: number) =>
       api("POST", `/rooms/${roomId}/gifts`, fan.token, { recipientUserId: host.id, giftId, quantity }, { "Idempotency-Key": crypto.randomUUID() });
-    expect((await gift("chai", 2)).status).toBe(200); // 200 coins
-    expect((await gift("star", 1)).status).toBe(200); // 500 coins
+    const price = async (id: string) => ((await api("GET", "/gifts", fan.token)).body as any[]).find((g) => g.id === id).coinPrice as number;
+    const spent = 2 * (await price("chai")) + (await price("star"));
+    expect((await gift("chai", 2)).status).toBe(200);
+    expect((await gift("star", 1)).status).toBe(200);
     const week = async (id: string) => (await api("GET", `/users/${id}`, fan.token)).body.week;
-    expect(await week(fan.id)).toMatchObject({ contribution: 700, charisma: 0 });
-    expect(await week(host.id)).toMatchObject({ contribution: 0, charisma: 700 });
+    expect(await week(fan.id)).toMatchObject({ contribution: spent, charisma: 0 });
+    expect(await week(host.id)).toMatchObject({ contribution: 0, charisma: spent });
+    // Tapping them: who sent the host their charisma, and who the fan sent gifts to.
+    const people = async (id: string, side: string) => (await api("GET", `/users/${id}/gifts/week?side=${side}`, host.token)).body.people.map((p: any) => [p.userId, p.coins]);
+    expect(await people(host.id, "received")).toEqual([[fan.id, spent]]);
+    expect(await people(fan.id, "sent")).toEqual([[host.id, spent]]);
+    expect(await people(host.id, "sent")).toEqual([]);
     const { endsAt } = await week(host.id);
     // Resets Monday 00:00 India time.
     const ist = new Date(new Date(endsAt).getTime() + 5.5 * 3600_000);
@@ -1046,6 +1054,7 @@ describe("gifts", () => {
     await db.execute(sql`update gift_transactions set created_at = created_at - interval '8 days' where sender_id = ${fan.id}`);
     expect(await week(fan.id)).toMatchObject({ contribution: 0, charisma: 0 });
     expect(await week(host.id)).toMatchObject({ charisma: 0 });
+    expect(await people(host.id, "received")).toEqual([]);
   });
 
   test("only seated recipients, idempotent, no overspend", async () => {

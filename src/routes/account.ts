@@ -14,12 +14,12 @@ import { levelInfo } from "../lib/levels";
 import { rateLimit } from "../lib/rateLimit";
 import { changePhone, linkGoogle, linkPhone, refresh, requestOtp, revokeSession, verifyCurrentPhone, verifyGoogle, verifyOtp } from "../services/auth";
 import { activeBadges, badgeCatalog } from "../services/badges";
-import { weeklyGiftStats } from "../services/gifts";
+import { weeklyGiftPeople, weeklyGiftStats } from "../services/gifts";
 import { onBlock, relationshipsOf } from "../services/cp";
 import { myFamily } from "../services/families";
 import { pushDm } from "../services/dmPush";
 import { ejectBlocked, findRoomByNumber, shownSpecialId, userSummary } from "../services/rooms";
-import { cosmeticMinSvip, isGhost, SVIP_PERKS, TOP_TIER, svipOf, svipSql, svipStatus, visibleAvatar, wearable } from "../services/svip";
+import { cosmeticMinSvip, isGhost, maskHidden, SVIP_PERKS, TOP_TIER, svipOf, svipSql, svipStatus, visibleAvatar, wearable } from "../services/svip";
 import { claimSpecialId, openVouchers, ownedCosmetics, ownsCosmetic } from "../services/items";
 import { permissionsOf, publicRoles } from "../services/roles";
 import { nameError, normalizeName } from "../lib/displayName";
@@ -459,6 +459,13 @@ const personCols = (me: string) => ({ ...userSummary, publicId: users.publicId, 
 const page = <T extends { at: Date }>(rows: T[], limit: number) => ({
   people: rows.slice(0, limit),
   nextCursor: rows.length > limit ? rows[limit - 1]!.at.toISOString() : null,
+});
+
+// Who made up a profile's weekly charisma (gifts received) or contribution (gifts sent), top 50, from Monday (India time).
+account.get("/users/:userId/gifts/week", async (c) => {
+  const id = schemas.uuid.parse(c.req.param("userId"));
+  const { side } = z.object({ side: z.enum(["received", "sent"]) }).parse(c.req.query());
+  return c.json({ people: await maskHidden(await weeklyGiftPeople(id, side), c.get("user").id) });
 });
 
 account.get("/users/:userId/followers", async (c) => {
