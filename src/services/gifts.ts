@@ -83,6 +83,7 @@ async function replayBatch(prior: GiftTx[], roomId: string, input: GiftAllInput)
 // Light-up: the sender now holds this gift on the recipient's wall. null when they already did (nothing changed);
 // else who held it before (null = it's lit for the first time). Inside the gift's transaction.
 async function lightUp(tx: Tx, senderId: string, recipientId: string, giftId: string) {
+  if (senderId === recipientId) return null; // a gift to yourself never lights your own wall
   const where = and(eq(giftLightups.recipientId, recipientId), eq(giftLightups.giftId, giftId));
   const [held] = await tx.select({ senderId: giftLightups.senderId }).from(giftLightups).where(where).for("update");
   if (held?.senderId === senderId) return null;

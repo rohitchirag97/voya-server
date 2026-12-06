@@ -2363,6 +2363,9 @@ describe("light-up", () => {
     expect(await wall()).toEqual([]);
     expect((await gift(fan, "rose", "l-0")).status).toBe(200); // not a light-up gift: nothing lights
     expect(await wall()).toEqual([]);
+    await setCoins(host.id, 100_000);
+    expect((await gift(host, "chai", "l-self")).status).toBe(200); // a gift to yourself never lights your wall
+    expect(await wall()).toEqual([]);
     expect((await gift(fan, "chai", "l-1")).status).toBe(200);
     expect(await wall()).toEqual([["chai", fan.id]]);
     expect((await gift(fan, "chai", "l-2")).status).toBe(200); // same holder again: no new notice
