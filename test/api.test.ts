@@ -76,6 +76,11 @@ async function addCoins(userId: string, amount: number, entryType = "PROMO_GRANT
     await tx.execute(sql`update wallet_accounts set balance = balance + ${amount} where user_id = ${userId}`);
   });
 }
+// Friends: each follows the other (CP requests need it).
+async function befriend(a: { id: string; token: string }, b: { id: string; token: string }) {
+  await api("POST", `/users/${b.id}/follow`, a.token);
+  await api("POST", `/users/${a.id}/follow`, b.token);
+}
 async function setCoins(userId: string, balance: number) {
   const { rows: [w] } = await db.execute<{ balance: number }>(sql`select balance from wallet_accounts where user_id = ${userId}`);
   await addCoins(userId, balance - Number(w!.balance));
@@ -3039,9 +3044,23 @@ describe("home feeds", () => {
 describe("CP relationships", () => {
   const coins = async (token: string) => (await api("GET", "/wallet", token)).body.balance as number;
   const fund = (id: string, balance: number) => setCoins(id, balance);
-  const propose = (from: { token: string }, to: { id: string }, type: string, label?: string) =>
-    api("POST", "/cp/proposals", from.token, { toUserId: to.id, type, ...(label && { label }) });
+  const propose = async (from: { id: string; token: string }, to: { id: string; token: string }, type: string, label?: string) => {
+    await befriend(from, to);
+    return api("POST", "/cp/proposals", from.token, { toUserId: to.id, type, ...(label && { label }) });
+  };
   const rels = async (viewer: { token: string }, who: { id: string }) => (await api("GET", `/users/${who.id}`, viewer.token)).body.relationships as any[];
+
+  test("only friends (each follows the other) can send a CP request", async () => {
+    const [a, b] = [await signup("cpfa"), await signup("cpfb")];
+    await fund(a.id, 100_000);
+    const ask = () => api("POST", "/cp/proposals", a.token, { toUserId: b.id, type: "LOVE" });
+    expect((await ask()).body.error.code).toBe("CP_NOT_FRIENDS"); // strangers
+    await api("POST", `/users/${b.id}/follow`, a.token);
+    expect((await ask()).body.error.code).toBe("CP_NOT_FRIENDS"); // one way only
+    await api("POST", `/users/${a.id}/follow`, b.token);
+    expect((await ask()).status).toBe(201);
+    expect(await coins(a.token)).toBe(100_000 - 52_000); // the refused tries cost nothing; this one paid for a Love CP
+  });
 
   test("love: pay to propose, the card arrives as a DM, accepting pairs you; one Love each", async () => {
     const [a, b, c] = [await signup("cpa"), await signup("cpb"), await signup("cpc")];
@@ -3583,6 +3602,7 @@ describe("CP levels", () => {
     const { host, roomId } = await liveRoom();
     const fan = await joined(roomId, "cplvfan");
     await Promise.all([setCoins(host.id, 100000), setCoins(fan.id, 100000)]);
+    await befriend(fan, host);
     const p = (await api("POST", "/cp/proposals", fan.token, { toUserId: host.id, type: "LOVE" })).body.proposal;
     expect((await api("POST", `/cp/proposals/${p.id}/accept`, host.token)).status).toBe(200);
     const level = async () => (await api("GET", `/users/${host.id}`, fan.token)).body.relationships[0].level;
@@ -4115,6 +4135,7 @@ describe("prize items", () => {
 
     // A CP pair (gifts earn it points) and a Rocket win.
     await Promise.all([setCoins(host.id, 100000), setCoins(fan.id, 100000)]);
+    await befriend(fan, host);
     const p = (await api("POST", "/cp/proposals", fan.token, { toUserId: host.id, type: "LOVE" })).body.proposal;
     expect((await api("POST", `/cp/proposals/${p.id}/accept`, host.token)).status).toBe(200);
     const now = Date.now();

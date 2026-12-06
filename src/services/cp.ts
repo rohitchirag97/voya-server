@@ -1,6 +1,6 @@
 import { and, asc, desc, eq, gte, inArray, isNull, lt, or, sql } from "drizzle-orm";
 import { db, type Tx } from "../db";
-import { blocks, cpPairs, cpPointsDaily, cpProposals, directMessages, roomParticipants, rooms, roomSeats, users, walletAccounts, walletLedger, type User } from "../db/schema";
+import { blocks, follows, cpPairs, cpPointsDaily, cpProposals, directMessages, roomParticipants, rooms, roomSeats, users, walletAccounts, walletLedger, type User } from "../db/schema";
 import { CP_POINTS, cpLevel } from "../lib/cpLevels";
 import { io, userChannel } from "../io";
 import { AppError } from "../lib/errors";
@@ -77,6 +77,12 @@ export async function propose(user: User, input: { toUserId: string; type: CpTyp
     .from(blocks)
     .where(or(and(eq(blocks.blockerId, user.id), eq(blocks.blockedId, them.id)), and(eq(blocks.blockerId, them.id), eq(blocks.blockedId, user.id))));
   if (blocked) throw new AppError("BLOCKED", 403, "You can't send a CP request to this person");
+  // Only between friends: each follows the other.
+  const both = await db
+    .select({ by: follows.followerId })
+    .from(follows)
+    .where(or(and(eq(follows.followerId, user.id), eq(follows.followedId, them.id)), and(eq(follows.followerId, them.id), eq(follows.followedId, user.id))));
+  if (both.length < 2) throw new AppError("CP_NOT_FRIENDS", 403, "You can only send a CP request to someone you follow who follows you back");
 
   const { price } = CP_TYPES[input.type];
   const label = input.label ?? null;
