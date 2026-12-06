@@ -30,7 +30,7 @@ export const schemas = {
     seatCount: z.literal([8, 10, 12, 16, 20]),
   }),
   chat: z.object({
-    body: z.string().max(500),
+    body: z.string().max(200),
     mentions: z.array(z.object({ userId: z.uuid(), handle: z.string().optional() })).max(10).default([]),
     clientMessageId: z.string().min(1).max(64),
   }),
