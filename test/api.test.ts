@@ -2383,6 +2383,44 @@ describe("light-up", () => {
   });
 });
 
+describe("who may send: gift min level, emote rules", () => {
+  test("a gift with a min level is listed for all but only sendable from that level; emotes follow admin rules", async () => {
+    const { host, roomId } = await liveRoom(); // the host sits on seat 0
+    const fan = await joined(roomId, "fan");
+    await setCoins(fan.id, 100_000);
+    await db.execute(sql`update gift_catalog set min_level = 3 where id = 'chai'`);
+    try {
+      expect((await api("GET", "/gifts", fan.token)).body.find((g: any) => g.id === "chai").minLevel).toBe(3);
+      const send = (key: string) => api("POST", `/rooms/${roomId}/gifts`, fan.token, { recipientUserId: host.id, giftId: "chai", quantity: 1 }, { "Idempotency-Key": key });
+      expect((await send("ml-1")).body.error.code).toBe("GIFT_LEVEL");
+      await db.execute(sql`update users set xp = 1000000 where id = ${fan.id}`); // well past Level 3
+      expect((await send("ml-2")).status).toBe(200);
+    } finally {
+      await db.execute(sql`update gift_catalog set min_level = 0 where id = 'chai'`);
+    }
+
+    const boss = await signup("boss");
+    await db.execute(sql`update users set staff_role = null where staff_role = 'OWNER'`);
+    await db.execute(sql`update users set staff_role = 'OWNER' where id = ${boss.id}`);
+    expect((await api("PUT", "/admin/emotes/lux_cool", fan.token, { minLevel: 0, minSvip: 2 })).status).toBe(403);
+    expect((await api("PUT", "/admin/emotes/lux_cool", boss.token, { minLevel: 0, minSvip: 2 })).status).toBe(200);
+    const listed = (await api("GET", "/admin/emotes", boss.token)).body.emotes;
+    expect(listed.find((e: any) => e.key === "lux_cool")).toMatchObject({ minSvip: 2 });
+    expect(listed.some((e: any) => e.key === "hand")).toBe(false); // retired 3D set isn't offered
+    const mine = (await api("GET", "/emotes/rules", fan.token)).body;
+    expect(mine.rules).toEqual([{ emote: "lux_cool", minLevel: 0, minSvip: 2 }]);
+    expect(mine.svip).toBe(0);
+    const sf = socketFor(fan.token);
+    await emit(sf, "room:join", { roomId });
+    const no = await emit(sf, "room:emote", { roomId, emote: "lux_cool", clientMessageId: "r1" });
+    expect(no.ok).toBe(false);
+    expect((await emit(sf, "room:emote", { roomId, emote: "lux_rose", clientMessageId: "r2" })).ok).toBe(true); // no rule: open
+    await api("PUT", "/admin/emotes/lux_cool", boss.token, { minLevel: 0, minSvip: 0 }); // clearing removes the rule
+    expect((await api("GET", "/emotes/rules", fan.token)).body.rules).toEqual([]);
+    sf.close();
+  });
+});
+
 describe("charisma counter", () => {
   test("owner/admins start and stop it; it counts gift coins received since the start, live, and restarts from zero", async () => {
     const { host, roomId } = await liveRoom(); // the host sits on seat 0

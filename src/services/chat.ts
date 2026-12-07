@@ -2,7 +2,7 @@ import { and, desc, eq, gte, inArray, lt, sql } from "drizzle-orm";
 import { createHash, randomInt } from "node:crypto";
 import { z } from "zod";
 import { db, isUniqueViolation } from "../db";
-import { chatMessages, roomParticipants, rooms, users, type User } from "../db/schema";
+import { chatMessages, emoteRules, roomParticipants, rooms, users, type User } from "../db/schema";
 import { emitToRoom, io, roomChannel } from "../io";
 import { AppError } from "../lib/errors";
 import { rateLimit } from "../lib/rateLimit";
@@ -108,8 +108,35 @@ export function drawEmote(emote: (typeof EMOTES)[number]): { body: string; resul
   return { body: FACES[emote]! };
 }
 
+// The emotes in today's picker (the first 13 are the retired 3D set: older apps still send them, so they stay valid).
+const RETIRED = new Set(["hand", "smile", "laugh", "cry", "kiss", "angry", "heart", "dance", "sad", "naughty", "sick", "help", "giftme"]);
+export const pickerEmotes = () => EMOTES.filter((k) => !RETIRED.has(k)).map((key) => ({ key, label: FACES[key] ?? key }));
+
+// Who may send each emote (admin panel > Emotes). Only emotes with a requirement are listed.
+export const emoteRuleList = () => db.select({ emote: emoteRules.emote, minLevel: emoteRules.minLevel, minSvip: emoteRules.minSvip }).from(emoteRules);
+export async function setEmoteRule(by: User, emote: (typeof EMOTES)[number], minLevel: number, minSvip: number) {
+  if (!minLevel && !minSvip) await db.delete(emoteRules).where(eq(emoteRules.emote, emote));
+  else
+    await db
+      .insert(emoteRules)
+      .values({ emote, minLevel, minSvip, updatedBy: by.id })
+      .onConflictDoUpdate({ target: emoteRules.emote, set: { minLevel, minSvip, updatedBy: by.id, updatedAt: new Date() } });
+  return { emote, minLevel, minSvip };
+}
+// For the app's picker: the rules plus where this user stands, so it can show locks.
+export async function emoteRulesFor(user: User) {
+  return { rules: await emoteRuleList(), level: levelOf(user.xp), svip: await svipOf(user.id) };
+}
+async function assertMayEmote(user: User, emote: string) {
+  const [rule] = await db.select().from(emoteRules).where(eq(emoteRules.emote, emote));
+  if (!rule) return;
+  if (rule.minLevel && levelOf(user.xp) < rule.minLevel) throw new AppError("EMOTE_LEVEL", 403, `Reach Level ${rule.minLevel} to use this emote`);
+  if (rule.minSvip && (await svipOf(user.id)) < rule.minSvip) throw new AppError("EMOTE_SVIP", 403, `Needs SVIP${rule.minSvip} to use this emote`);
+}
+
 export async function sendEmote(user: User, roomId: string, input: z.infer<typeof emoteSchema>) {
   assertCanParticipate(user);
+  await assertMayEmote(user, input.emote);
   rateLimit(`emote:${user.id}`, 3, 5_000);
   const sender = await speaker(user, roomId);
   const { body, result } = drawEmote(input.emote);

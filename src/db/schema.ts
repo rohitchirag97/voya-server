@@ -389,6 +389,7 @@ export const giftCatalog = pgTable(
     animation: text("animation"), // motion preset the app plays when sent, e.g. "launch"; "pop" if null + svg
     effect: text("effect"), // SVGA (path under /games/fx) played full screen once when sent; replaces the svg motion
     lightup: boolean("lightup").notNull().default(false), // a light-up gift: its last sender shows on the recipient's light-up wall
+    minLevel: integer("min_level").notNull().default(0), // 0: anyone can send it; else shown to all, sendable from this user level
     categoryId: integer("category_id").notNull().default(1).references(() => giftCategories.id), // 1 = Classic
     createdAt: createdAt(),
   },
@@ -1350,6 +1351,15 @@ export const splashes = pgTable(
   },
   (t) => [index("splashes_window").on(t.enabled, t.endsAt), check("splash_window", sql`${t.endsAt} > ${t.startsAt}`)],
 );
+
+// Who may send an emote, set in the admin panel > Emotes. No row (or 0 / 0): everyone. Both set: both are needed.
+export const emoteRules = pgTable("emote_rules", {
+  emote: text("emote").primaryKey(), // the key from services/chat.ts EMOTES
+  minLevel: integer("min_level").notNull().default(0),
+  minSvip: integer("min_svip").notNull().default(0),
+  updatedBy: uuid("updated_by").references(() => users.id),
+  updatedAt: ts("updated_at").notNull().defaultNow(),
+});
 
 // Feature switches, flipped in the admin panel (Feature switches). A key with no row is off, so new features ship hidden.
 export const featureFlags = pgTable("feature_flags", {

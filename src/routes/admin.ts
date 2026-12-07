@@ -8,6 +8,7 @@ import { decideSpecialId, listItems, specialIdRequests } from "../services/items
 import { assignRole, createRole, deleteRole, listRoles, requireAnyStaff, requirePerm, updateRole } from "../services/roles";
 import { io, userChannel } from "../io";
 import { json, requireAuth, schemas, type Env } from "../http";
+import * as chat from "../services/chat";
 import { AppError } from "../lib/errors";
 import { rateLimit } from "../lib/rateLimit";
 import * as agencies from "../services/agencies";
@@ -225,11 +226,12 @@ const giftFields = z.object({
   enabled: z.enum(["true", "false"]).transform((v) => v === "true").optional(),
   lightup: z.enum(["true", "false"]).transform((v) => v === "true").optional(),
   categoryId: z.coerce.number().int().positive().optional(),
+  minLevel: z.coerce.number().int().min(0).max(200).optional(), // 0: everyone
 });
 async function giftForm(c: Context<Env>) {
   const form = await c.req.formData().catch(() => null);
   if (!form) throw new AppError("VALIDATION_ERROR", 400, "Send the gift as a form");
-  const text = Object.fromEntries(["name", "coinPrice", "maxQuantity", "sortOrder", "enabled", "lightup", "categoryId"].flatMap((k) => {
+  const text = Object.fromEntries(["name", "coinPrice", "maxQuantity", "sortOrder", "enabled", "lightup", "categoryId", "minLevel"].flatMap((k) => {
     const v = form.get(k);
     return typeof v === "string" && v.trim() !== "" ? [[k, v]] : [];
   }));
@@ -240,13 +242,24 @@ async function giftForm(c: Context<Env>) {
   return { fields: giftFields.parse(text), files: { icon: file("icon"), effect: file("effect") } };
 }
 
+// Emotes: who may send each one (min user level and/or SVIP tier; 0 = no requirement).
+admin.get("/admin/emotes", requirePerm("gifts.manage"), async (c) => {
+  const rules = new Map((await chat.emoteRuleList()).map((r) => [r.emote, r]));
+  return c.json({ emotes: chat.pickerEmotes().map((e) => ({ ...e, minLevel: rules.get(e.key)?.minLevel ?? 0, minSvip: rules.get(e.key)?.minSvip ?? 0 })) });
+});
+admin.put("/admin/emotes/:emote", requirePerm("gifts.manage"), async (c) => {
+  const emote = z.enum(chat.EMOTES).parse(c.req.param("emote"));
+  const b = await json(c, z.object({ minLevel: z.number().int().min(0).max(200), minSvip: z.number().int().min(0).max(20) }));
+  return c.json(await chat.setEmoteRule(c.get("user"), emote, b.minLevel, b.minSvip));
+});
+
 admin.get("/admin/gifts", requirePerm("gifts.manage"), async (c) => c.json({ gifts: await giftAdmin.listAllGifts() }));
 
 admin.post("/admin/gifts", requirePerm("gifts.manage"), async (c) => {
   const { fields, files } = await giftForm(c);
-  const { name, coinPrice, maxQuantity = 99, sortOrder = 100, categoryId = 1, lightup = false } = fields;
+  const { name, coinPrice, maxQuantity = 99, sortOrder = 100, categoryId = 1, lightup = false, minLevel = 0 } = fields;
   if (!name || !coinPrice) throw new AppError("VALIDATION_ERROR", 400, "A gift needs a name and a price");
-  return c.json(await giftAdmin.createGift(c.get("user"), { name, coinPrice, maxQuantity, sortOrder, categoryId, lightup }, files), 201);
+  return c.json(await giftAdmin.createGift(c.get("user"), { name, coinPrice, maxQuantity, sortOrder, categoryId, lightup, minLevel }, files), 201);
 });
 
 admin.patch("/admin/gifts/:giftId", requirePerm("gifts.manage"), async (c) => {

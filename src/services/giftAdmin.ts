@@ -16,7 +16,7 @@ export const GIFT_FILES_DIR = () => join(config.uploadsDir, "gifts");
 const MAX_ICON_BYTES = 1024 * 1024;
 const MAX_EFFECT_BYTES = 25 * 1024 * 1024;
 
-export type GiftFields = { name?: string; coinPrice?: number; maxQuantity?: number; sortOrder?: number; enabled?: boolean; lightup?: boolean; categoryId?: number };
+export type GiftFields = { name?: string; coinPrice?: number; maxQuantity?: number; sortOrder?: number; enabled?: boolean; lightup?: boolean; categoryId?: number; minLevel?: number };
 export type GiftFiles = { icon?: File; effect?: File };
 
 async function iconExt(file: File) {
@@ -106,7 +106,7 @@ export async function createGift(actor: User, fields: Required<Omit<GiftFields, 
   return db.transaction(async (tx) => {
     const [gift] = await tx.insert(giftCatalog).values(row).returning();
     const changes = Object.fromEntries(
-      (["name", "categoryId", "coinPrice", "maxQuantity", "sortOrder", "lightup", "assetUrl", "effect"] as const).filter((k) => row[k] != null).map((k) => [k, [null, row[k]]]),
+      (["name", "categoryId", "coinPrice", "maxQuantity", "sortOrder", "lightup", "minLevel", "assetUrl", "effect"] as const).filter((k) => row[k] != null).map((k) => [k, [null, row[k]]]),
     ) as Record<string, [unknown, unknown]>;
     await tx.insert(giftChanges).values({ giftId: id, actorId: actor.id, changes });
     return gift!;

@@ -3,6 +3,7 @@ import { db, isUniqueViolation, type Tx } from "../db";
 import { giftCatalog, giftCategories, giftLightups, giftTransactions, roomParticipants, rooms, roomSeats, users, walletAccounts, walletLedger, type User } from "../db/schema";
 import { emitToRoom } from "../io";
 import { AppError } from "../lib/errors";
+import { levelOf } from "../lib/levels";
 import { rateLimit } from "../lib/rateLimit";
 import { assertCanParticipate } from "./auth";
 import { refreshCharisma, refreshPk, systemMessage, userSummary } from "./rooms";
@@ -131,6 +132,7 @@ export async function sendGiftToAllSeated(sender: User, roomId: string, input: G
 
       const [gift] = await tx.select().from(giftCatalog).where(eq(giftCatalog.id, input.giftId));
       if (!gift?.enabled) throw new AppError("GIFT_DISABLED", 400);
+      if (gift.minLevel && levelOf(sender.xp) < gift.minLevel) throw new AppError("GIFT_LEVEL", 403, `Reach Level ${gift.minLevel} to send this gift`);
       if (!Number.isInteger(input.quantity) || input.quantity < 1 || input.quantity > gift.maxQuantity) throw new AppError("INVALID_QUANTITY", 400);
       const each = gift.coinPrice * input.quantity;
       const total = each * seated.length;
@@ -229,6 +231,7 @@ export async function sendGift(sender: User, roomId: string, input: GiftInput, i
 
       const [gift] = await tx.select().from(giftCatalog).where(eq(giftCatalog.id, input.giftId));
       if (!gift?.enabled) throw new AppError("GIFT_DISABLED", 400);
+      if (gift.minLevel && levelOf(sender.xp) < gift.minLevel) throw new AppError("GIFT_LEVEL", 403, `Reach Level ${gift.minLevel} to send this gift`);
       if (!Number.isInteger(input.quantity) || input.quantity < 1 || input.quantity > gift.maxQuantity) throw new AppError("INVALID_QUANTITY", 400);
       const cost = gift.coinPrice * input.quantity;
 

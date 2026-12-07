@@ -274,6 +274,7 @@ roomRoutes.post("/rooms/:roomId/gifts", async (c) =>
 );
 
 roomRoutes.get("/gifts", async (c) => c.json(await gifts.listGifts()));
+roomRoutes.get("/emotes/rules", async (c) => c.json(await chat.emoteRulesFor(c.get("user"))));
 roomRoutes.get("/gift-categories", async (c) => c.json(await gifts.listCategories()));
 roomRoutes.get("/wallet", async (c) => {
   const id = c.get("user").id;

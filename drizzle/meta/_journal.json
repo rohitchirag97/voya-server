@@ -792,6 +792,13 @@
       "when": 1796545709758,
       "tag": "0112_gift_lightup_flag",
       "breakpoints": true
+    },
+    {
+      "idx": 113,
+      "version": "7",
+      "when": 1796624521003,
+      "tag": "0113_gift_min_level_emote_rules",
+      "breakpoints": true
     }
   ]
 }
