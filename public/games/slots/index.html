@@ -199,7 +199,7 @@ $('pad').onclick = (e) => { if (e.target === $('pad')) $('pad').classList.remove
 $('padKeys').onclick = (e) => {
   const b = e.target.closest('button'); if (!b) return;
   if (b.dataset.k === 'ok') { if (typed) setAmount(Number(typed)); $('pad').classList.remove('show'); return; }
-  typed = b.dataset.k === 'del' ? typed.slice(0, -1) : (typed + b.textContent).replace(/^0+/, '').slice(0, 7);
+  typed = b.dataset.k === 'del' ? typed.slice(0, -1) : (typed + b.textContent).replace(/^0+/, '').slice(0, 8);
   $('padVal').textContent = typed ? num(typed) : '0';
 };
 $('amount').onclick = openPad;

@@ -813,6 +813,13 @@
       "when": 1796641593995,
       "tag": "0115_royal_castle_light_effect",
       "breakpoints": true
+    },
+    {
+      "idx": 116,
+      "version": "7",
+      "when": 1796669060710,
+      "tag": "0116_wallet_bigint",
+      "breakpoints": true
     }
   ]
 }

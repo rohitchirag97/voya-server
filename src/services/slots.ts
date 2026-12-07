@@ -10,7 +10,7 @@ import { balanceOf, settlePlay } from "./instantGame";
 // Slot machine: each spin is played alone, start to finish, in one transaction (rules in lib/slots.ts).
 // Ledger rows SLOT_BET / SLOT_WIN reference the spin id (services/instantGame.ts).
 export const CHIPS = [100, 1000, 10000, 100000] as const;
-export const MAX_BET = 100_000; // × the 500x top prize must fit the int wallet columns
+export const MAX_BET = 10_000_000; // × the 500x top prize = 5 billion: wallet balance and ledger amount are bigint (migration 0116)
 export const spinSchema = z.object({ amount: z.number().int().min(1).max(MAX_BET) });
 
 export async function getState(userId: string) {

@@ -413,7 +413,7 @@ export const walletAccounts = pgTable(
   "wallet_accounts",
   {
     userId: uuid("user_id").primaryKey().references(() => users.id),
-    balance: integer("balance").notNull().default(0),
+    balance: bigint("balance", { mode: "number" }).notNull().default(0),
     version: integer("version").notNull().default(0),
     // Sum of this wallet's ledger rows, kept by the database (migration 0083). A transaction can only commit when
     // balance = ledgerTotal, so no coin moves without a ledger row. Never set it from code.
@@ -429,7 +429,7 @@ export const walletLedger = pgTable(
     id: bigserial("id", { mode: "number" }).primaryKey(),
     userId: uuid("user_id").notNull().references(() => users.id),
     entryType: text("entry_type").notNull(),
-    amount: integer("amount").notNull(),
+    amount: bigint("amount", { mode: "number" }).notNull(),
     referenceType: text("reference_type").notNull(),
     referenceId: text("reference_id").notNull(),
     // The wallet's balance right after this row, set by the database. Rows can't be changed or deleted (migration 0083):
