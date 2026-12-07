@@ -49,7 +49,7 @@ export const SVGA_GIFTS = [
   ...[
     { id: "golden_phoenix", name: "Golden Phoenix Flame", coinPrice: 99900, sortOrder: 30, effect: "golden-phoenix" },
     { id: "ice_castle", name: "Ice Castle", coinPrice: 199900, sortOrder: 31, effect: "ice-castle" },
-    { id: "royal_castle", name: "Royal Castle", coinPrice: 299900, sortOrder: 32, effect: "royal-castle" },
+    { id: "royal_castle", name: "Royal Castle", coinPrice: 299900, sortOrder: 32, effect: "royal-castle-v2" },
     { id: "crystal_heart", name: "Crystal Heart In Hands", coinPrice: 499900, sortOrder: 33, effect: "crystal-heart" },
   ].map((x) => ({ ...x, assetUrl: `games/fx/gift/icons/${x.id}.png`, maxQuantity: 99, effect: `/games/fx/gift/${x.effect}.svga` })),
 ];

@@ -806,6 +806,13 @@
       "when": 1796629260626,
       "tag": "0114_gift_wall_by_total",
       "breakpoints": true
+    },
+    {
+      "idx": 115,
+      "version": "7",
+      "when": 1796641593995,
+      "tag": "0115_royal_castle_light_effect",
+      "breakpoints": true
     }
   ]
 }

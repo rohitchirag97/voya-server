@@ -295,7 +295,8 @@ function startRound(r, serverNow) {
 
 // ---------- Auto ----------
 // Repeats the same bets (same pictures, same amounts) at the start of every round until AUTO is tapped again, a bet
-// fails (e.g. not enough coins), or the game is minimized or closed. The bets come from this round, else the last one.
+// fails (e.g. not enough coins), or the game is closed; it keeps going while minimized. The bets come from this round,
+// else the last one.
 let auto = false, autoBets = {}, lastBets = {};
 function setAuto(on) {
   auto = on;
@@ -493,7 +494,7 @@ renderSound();
 document.addEventListener('pointerdown', () => sound.start(), { once: true });
 let hostHidden = false;
 document.addEventListener('visibilitychange', () => (document.hidden ? sound.suspend() : !hostHidden && sound.resume()));
-window.voyaVisibility = (visible) => { hostHidden = !visible; visible ? sound.resume() : sound.suspend(); if (!visible && auto) setAuto(false); }; // minimized: auto stops
+window.voyaVisibility = (visible) => { hostHidden = !visible; visible ? sound.resume() : sound.suspend(); }; // auto keeps betting while minimized
 
 // ---------- Socket ----------
 buildWheel();

@@ -198,7 +198,7 @@ $('spin').onclick = spin;
 
 // ---------- auto ----------
 // Spins again and again at the current bet (it can be changed between spins) until AUTO is tapped again, a spin
-// fails (e.g. not enough coins, connection), or the game is minimized or closed.
+// fails (e.g. not enough coins, connection), or the game is closed; it keeps going while minimized.
 let auto = false;
 function setAuto(on) {
   auto = on;
@@ -235,7 +235,7 @@ if (window.ReactNativeWebView) {
   $('closeGame').hidden = false; $('closeGame').onclick = () => window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'close' }));
   $('minimizeGame').hidden = false; $('minimizeGame').onclick = () => window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'minimize' }));
 }
-window.voyaVisibility = (shown) => { if (!shown) setAuto(false); }; // no sound to pause; minimized: auto stops
+window.voyaVisibility = () => {}; // no sound to pause; auto keeps spinning while minimized
 
 // ---------- socket ----------
 const socket = io({ path: '/socket.io/', transports: ['websocket'], auth: (cb) => getToken().then((token) => cb({ token })) });
