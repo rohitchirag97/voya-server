@@ -46,7 +46,8 @@
   .bet { display: flex; flex-direction: column; gap: 6px; padding: 8px; border-radius: 14px; background: var(--glass); border: 1px solid var(--hair); }
   .amt { display: grid; grid-template-columns: 34px 1fr 34px; gap: 4px; height: 32px; }
   .amt button { border: 0; border-radius: 9px; background: rgba(255,255,255,.08); color: var(--muted); font-weight: 900; }
-  .amt output { display: grid; place-items: center; border-radius: 9px; background: rgba(0,0,0,.25); font-size: 15px; font-weight: 800; }
+  .amt input { min-width: 0; border: 0; border-radius: 9px; background: rgba(0,0,0,.25); color: inherit; font: inherit; font-size: 15px; font-weight: 800; text-align: center; }
+  .amt input:focus { outline: 2px solid rgba(255,79,163,.6); }
   .quick { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; }
   .quick button { height: 24px; border: 0; border-radius: 7px; background: rgba(255,255,255,.06); color: var(--muted); font-size: 11.5px; font-weight: 700; }
   .quick button[aria-pressed="true"] { background: rgba(255,79,163,.3); color: var(--text); }
@@ -105,7 +106,7 @@
     <div class="bet">
       <div class="amt">
         <button id="minus" aria-label="Lower bet">−</button>
-        <output id="amount" aria-label="Bet">100</output>
+        <input id="amount" aria-label="Bet (tap to type any amount)" inputmode="numeric" enterkeyhint="done" value="100">
         <button id="plus" aria-label="Raise bet">+</button>
       </div>
       <div class="quick" id="quick"></div>
@@ -164,9 +165,13 @@ function animate(result) {
 // ---------- bet ----------
 function setAmount(n) {
   amount = Math.max(1, Math.min(game?.maxBet ?? 100000, n));
-  $('amount').textContent = num(amount);
+  $('amount').value = num(amount);
   $('quick').querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', String(Number(b.dataset.v) === amount)));
 }
+// Any amount: tap the bet and type it (clamped to 1 … max bet when you're done).
+$('amount').onfocus = (e) => { e.target.value = String(amount); e.target.select(); };
+$('amount').onblur = (e) => setAmount(parseInt(e.target.value.replace(/\D/g, ''), 10) || amount);
+$('amount').onkeydown = (e) => e.key === 'Enter' && e.target.blur();
 const steps = () => game?.chips ?? [100, 1000, 10000, 100000];
 $('minus').onclick = () => { const lower = steps().filter((c) => c < amount); setAmount(lower.length ? lower.at(-1) : amount); };
 $('plus').onclick = () => { const higher = steps().find((c) => c > amount); setAmount(higher ?? amount); };
