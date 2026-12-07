@@ -799,6 +799,13 @@
       "when": 1796624521003,
       "tag": "0113_gift_min_level_emote_rules",
       "breakpoints": true
+    },
+    {
+      "idx": 114,
+      "version": "7",
+      "when": 1796629260626,
+      "tag": "0114_gift_wall_by_total",
+      "breakpoints": true
     }
   ]
 }

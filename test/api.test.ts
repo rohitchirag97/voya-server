@@ -2347,15 +2347,15 @@ describe("game win announcements", () => {
 });
 
 describe("light-up", () => {
-  test("the last person to send a gift holds it on the recipient's wall; the room hears first lights and take-overs only", async () => {
+  test("the first sender holds a gift on the wall until someone's total of it (all sends added up) is more; the room hears first lights and take-overs only", async () => {
     const { host, roomId } = await liveRoom(); // the host sits on seat 0
     const fan = await joined(roomId, "fan");
     const pal = await joined(roomId, "pal");
     await setCoins(fan.id, 100_000);
     await setCoins(pal.id, 100_000);
     await db.execute(sql`update gift_catalog set lightup = (id in ('chai', 'star'))`); // only light-up gifts count
-    const gift = (from: { token: string }, giftId: string, key: string) =>
-      api("POST", `/rooms/${roomId}/gifts`, from.token, { recipientUserId: host.id, giftId, quantity: 1 }, { "Idempotency-Key": key });
+    const gift = (from: { token: string }, giftId: string, key: string, quantity = 1) =>
+      api("POST", `/rooms/${roomId}/gifts`, from.token, { recipientUserId: host.id, giftId, quantity }, { "Idempotency-Key": key });
     const wall = async () => (await api("GET", `/users/${host.id}/lightups`, fan.token)).body.lightups.map((l: any) => [l.giftId, l.userId]);
     const notices = async () =>
       (await api("GET", `/rooms/${roomId}/messages?limit=50`, fan.token)).body.messages.filter((m: any) => m.payload?.kind === "LIGHTUP").map((m: any) => m.body);
@@ -2368,18 +2368,24 @@ describe("light-up", () => {
     expect(await wall()).toEqual([]);
     expect((await gift(fan, "chai", "l-1")).status).toBe(200);
     expect(await wall()).toEqual([["chai", fan.id]]);
-    expect((await gift(fan, "chai", "l-2")).status).toBe(200); // same holder again: no new notice
-    expect((await gift(pal, "chai", "l-3")).status).toBe(200); // someone new takes it over
+    expect((await gift(fan, "chai", "l-2")).status).toBe(200); // same holder again: no new notice (fan's total: 2)
+    expect((await gift(pal, "chai", "l-3")).status).toBe(200); // pal's total 1 < 2: fan keeps it
+    expect(await wall()).toEqual([["chai", fan.id]]);
+    expect((await gift(pal, "chai", "l-3b")).status).toBe(200); // 2 = 2, a tie: still fan's
+    expect(await wall()).toEqual([["chai", fan.id]]);
+    expect((await gift(pal, "chai", "l-3c")).status).toBe(200); // 3 > 2, added up over separate sends: pal takes over
     expect(await wall()).toEqual([["chai", pal.id]]);
+    expect((await gift(fan, "chai", "l-3d", 2)).status).toBe(200); // fan back to 4 > 3 in one send of 2: fan again
+    expect(await wall()).toEqual([["chai", fan.id]]);
     const all = await api("POST", `/rooms/${roomId}/gifts/all-seated`, pal.token, { giftId: "star", quantity: 1 }, { "Idempotency-Key": "l-4" });
     expect(all.status).toBe(200);
-    expect(await wall()).toEqual([["star", pal.id], ["chai", pal.id]]);
+    expect(await wall()).toEqual([["star", pal.id], ["chai", fan.id]]);
 
     const said = await notices();
-    expect(said).toHaveLength(3);
-    expect(said.some((b: string) => b.endsWith("lit up Chai for " + host.handle))).toBe(true);
-    expect(said.some((b: string) => b.includes("took over " + host.handle + "'s Chai light-up from"))).toBe(true);
-    expect(said.some((b: string) => b.includes("lit up Star for"))).toBe(true);
+    expect(said).toHaveLength(4); // chai lit, pal took it, fan took it back, star lit
+    expect(said.some((b: string) => b.endsWith("lit up Chai on " + host.handle + "'s Gift Wall"))).toBe(true);
+    expect(said.some((b: string) => b.includes("took over Chai on " + host.handle + "'s Gift Wall from"))).toBe(true);
+    expect(said.some((b: string) => b.includes("lit up Star on"))).toBe(true);
   });
 });
 

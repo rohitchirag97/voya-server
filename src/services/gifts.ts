@@ -81,13 +81,24 @@ async function replayBatch(prior: GiftTx[], roomId: string, input: GiftAllInput)
 }
 
 // One gift to everyone seated right now (sender included if seated), charged as one atomic debit.
-// Light-up: the sender now holds this gift on the recipient's wall. null when they already did (nothing changed);
-// else who held it before (null = it's lit for the first time). Inside the gift's transaction.
+// Light-up (Gift Wall): the first sender lights the gift; someone else takes it over only once their total of this gift
+// to this person, ever (all sends added up), is more than the holder's total. A tie keeps the holder. null when
+// nothing changed; else who held it before (null = lit for the first time). Inside the gift's transaction, after
+// this send's row is written, so the totals include it.
 async function lightUp(tx: Tx, senderId: string, recipientId: string, giftId: string) {
   if (senderId === recipientId) return null; // a gift to yourself never lights your own wall
   const where = and(eq(giftLightups.recipientId, recipientId), eq(giftLightups.giftId, giftId));
   const [held] = await tx.select({ senderId: giftLightups.senderId }).from(giftLightups).where(where).for("update");
   if (held?.senderId === senderId) return null;
+  if (held) {
+    const totals = await tx
+      .select({ senderId: giftTransactions.senderId, n: sql<number>`sum(${giftTransactions.quantity})::int` })
+      .from(giftTransactions)
+      .where(and(eq(giftTransactions.recipientId, recipientId), eq(giftTransactions.giftId, giftId), eq(giftTransactions.status, "SETTLED"), inArray(giftTransactions.senderId, [senderId, held.senderId])))
+      .groupBy(giftTransactions.senderId);
+    const n = (id: string) => totals.find((t) => t.senderId === id)?.n ?? 0;
+    if (n(senderId) <= n(held.senderId)) return null;
+  }
   await tx
     .insert(giftLightups)
     .values({ recipientId, giftId, senderId })
@@ -102,7 +113,7 @@ async function announceLightUps(roomId: string, sender: User, gift: { id: string
   const names = new Map((await db.select({ id: users.id, name: users.displayName }).from(users).where(inArray(users.id, ids))).map((u) => [u.id, u.name]));
   for (const l of lit) {
     const to = names.get(l.recipientId) ?? "someone";
-    const body = l.before ? `${sender.displayName} took over ${to}'s ${gift.name} light-up from ${names.get(l.before) ?? "someone"}` : `${sender.displayName} lit up ${gift.name} for ${to}`;
+    const body = l.before ? `${sender.displayName} took over ${gift.name} on ${to}'s Gift Wall from ${names.get(l.before) ?? "someone"}` : `${sender.displayName} lit up ${gift.name} on ${to}'s Gift Wall`;
     await systemMessage(roomId, body, { kind: "LIGHTUP", userId: sender.id, recipientId: l.recipientId, giftId: gift.id });
   }
 }
