@@ -50,9 +50,13 @@
   .quick { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; }
   .quick button { height: 24px; border: 0; border-radius: 7px; background: rgba(255,255,255,.06); color: var(--muted); font-size: 11.5px; font-weight: 700; }
   .quick button[aria-pressed="true"] { background: rgba(255,79,163,.3); color: var(--text); }
-  .spin { width: 104px; border: 0; border-radius: 16px; font-size: 18px; font-weight: 900; letter-spacing: .06em; color: #3a1600; background: linear-gradient(180deg, #ffe39a, #ffa630); box-shadow: 0 6px 20px rgba(255,166,48,.45); }
+  .go { display: flex; flex-direction: column; gap: 6px; width: 104px; }
+  .spin { flex: 1; width: 104px; border: 0; border-radius: 16px; font-size: 18px; font-weight: 900; letter-spacing: .06em; color: #3a1600; background: linear-gradient(180deg, #ffe39a, #ffa630); box-shadow: 0 6px 20px rgba(255,166,48,.45); }
   .spin:active:not(:disabled) { transform: scale(.97); }
   .spin:disabled { color: var(--muted); background: rgba(255,255,255,.08); box-shadow: inset 0 0 0 1px var(--hair); }
+  .auto { height: 30px; border: 0; border-radius: 10px; font-size: 13px; font-weight: 900; letter-spacing: .08em; color: var(--muted); background: var(--glass); box-shadow: inset 0 0 0 1px var(--hair); }
+  .auto[aria-pressed="true"] { color: #fff; background: linear-gradient(180deg, #ff6fb5, #c2185b); box-shadow: 0 4px 14px rgba(255,79,163,.45); }
+  .auto:disabled { opacity: .5; }
 
   /* Paytable */
   .panel { position: fixed; inset: 0; z-index: 5; display: flex; flex-direction: column; gap: 12px; padding: 14px 16px; background: linear-gradient(180deg, #3a0f55, var(--bg) 45%); transform: translateY(100%); transition: transform .28s cubic-bezier(.2,.8,.2,1); }
@@ -106,7 +110,10 @@
       </div>
       <div class="quick" id="quick"></div>
     </div>
-    <button class="spin" id="spin" disabled>SPIN</button>
+    <div class="go">
+      <button class="spin" id="spin" disabled>SPIN</button>
+      <button class="auto" id="auto" aria-pressed="false" disabled>AUTO</button>
+    </div>
   </div>
 
   <div class="panel" id="paysPanel" role="dialog" aria-label="Paytable">
@@ -164,15 +171,17 @@ const steps = () => game?.chips ?? [100, 1000, 10000, 100000];
 $('minus').onclick = () => { const lower = steps().filter((c) => c < amount); setAmount(lower.length ? lower.at(-1) : amount); };
 $('plus').onclick = () => { const higher = steps().find((c) => c > amount); setAmount(higher ?? amount); };
 
+// One spin; true when it went through (auto keeps going only then).
 async function spin() {
-  if (spinning || !game) return;
+  if (spinning || !game) return false;
   spinning = true; $('spin').disabled = true;
   $('window').classList.remove('win'); $('result').textContent = ''; $('result').className = 'result';
   // Never auto-retried: a spin isn't idempotent.
   const r = await socket.timeout(8000).emitWithAck('slot:spin', { amount }).catch(() => null);
   if (!r?.ok) {
-    spinning = false; $('spin').disabled = false;
-    return toast(!r ? 'Connection is slow. Check your balance before spinning again' : r.error?.code === 'INSUFFICIENT_COINS' ? 'Not enough coins' : r.error?.message || 'That didn’t work');
+    spinning = false; $('spin').disabled = auto;
+    toast(!r ? 'Connection is slow. Check your balance before spinning again' : r.error?.code === 'INSUFFICIENT_COINS' ? 'Not enough coins' : r.error?.message || 'That didn’t work');
+    return false;
   }
   $('balance').textContent = num(r.data.balance - r.data.payout); // the bet leaves now; the win lands when the reels stop
   await animate(r.data.reels);
@@ -182,9 +191,29 @@ async function spin() {
     $('result').textContent = `WIN ${num(r.data.payout)} · ×${r.data.multiplier}`;
     if (r.data.multiplier >= 20) $('result').classList.add('big');
   } else $('result').textContent = 'No win, try again';
-  spinning = false; $('spin').disabled = false;
+  spinning = false; $('spin').disabled = auto;
+  return true;
 }
 $('spin').onclick = spin;
+
+// ---------- auto ----------
+// Spins again and again at the current bet (it can be changed between spins) until AUTO is tapped again, a spin
+// fails (e.g. not enough coins, connection), or the game is minimized or closed.
+let auto = false;
+function setAuto(on) {
+  auto = on;
+  $('auto').setAttribute('aria-pressed', String(on));
+  $('auto').textContent = on ? 'STOP' : 'AUTO';
+  $('spin').disabled = on || spinning || !game;
+}
+$('auto').onclick = async () => {
+  if (auto) return setAuto(false); // the spin in progress finishes, then it stops
+  setAuto(true);
+  while (auto) {
+    if (!(await spin())) { setAuto(false); break; }
+    if (auto) await new Promise((r) => setTimeout(r, 700)); // a moment to see the result
+  }
+};
 
 // ---------- paytable ----------
 function fillPays() {
@@ -206,7 +235,7 @@ if (window.ReactNativeWebView) {
   $('closeGame').hidden = false; $('closeGame').onclick = () => window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'close' }));
   $('minimizeGame').hidden = false; $('minimizeGame').onclick = () => window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'minimize' }));
 }
-window.voyaVisibility = () => {}; // no sound to pause
+window.voyaVisibility = (shown) => { if (!shown) setAuto(false); }; // no sound to pause; minimized: auto stops
 
 // ---------- socket ----------
 const socket = io({ path: '/socket.io/', transports: ['websocket'], auth: (cb) => getToken().then((token) => cb({ token })) });
@@ -218,7 +247,8 @@ socket.on('connect', async () => {
   $('quick').innerHTML = game.chips.map((c) => `<button data-v="${c}">${c >= 1000 ? c / 1000 + 'K' : c}</button>`).join('');
   $('quick').querySelectorAll('button').forEach((b) => (b.onclick = () => setAmount(Number(b.dataset.v))));
   setAmount(amount); fillPays();
-  if (!spinning) $('spin').disabled = false;
+  if (!spinning) $('spin').disabled = auto;
+  $('auto').disabled = false;
 });
 socket.on('connect_error', () => { if (!game) toast("Can't reach the game. Retrying…"); });
 </script>
