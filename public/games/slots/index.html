@@ -48,7 +48,7 @@
   .amt button { border: 0; border-radius: 9px; background: rgba(255,255,255,.08); color: var(--muted); font-weight: 900; }
   .amt input { min-width: 0; border: 0; border-radius: 9px; background: rgba(0,0,0,.25); color: inherit; font: inherit; font-size: 15px; font-weight: 800; text-align: center; }
   .amt input:focus { outline: 2px solid rgba(255,79,163,.6); }
-  .quick { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; }
+  .quick { display: grid; grid-template-columns: repeat(4, 1fr) 1.3fr; gap: 4px; }
   .quick button { height: 24px; border: 0; border-radius: 7px; background: rgba(255,255,255,.06); color: var(--muted); font-size: 11.5px; font-weight: 700; }
   .quick button[aria-pressed="true"] { background: rgba(255,79,163,.3); color: var(--text); }
   .go { display: flex; flex-direction: column; gap: 6px; width: 104px; }
@@ -166,7 +166,8 @@ function animate(result) {
 function setAmount(n) {
   amount = Math.max(1, Math.min(game?.maxBet ?? 100000, n));
   $('amount').value = num(amount);
-  $('quick').querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', String(Number(b.dataset.v) === amount)));
+  $('quick').querySelectorAll('button[data-v]').forEach((b) => b.setAttribute('aria-pressed', String(Number(b.dataset.v) === amount)));
+  $('custom')?.setAttribute('aria-pressed', String(!steps().includes(amount)));
 }
 // Any amount: tap the bet and type it (clamped to 1 … max bet when you're done).
 $('amount').onfocus = (e) => { e.target.value = String(amount); e.target.select(); };
@@ -249,8 +250,9 @@ socket.on('connect', async () => {
   if (!r?.ok) return toast('Could not open Lucky Slots');
   game = r.data;
   $('balance').textContent = num(game.balance);
-  $('quick').innerHTML = game.chips.map((c) => `<button data-v="${c}">${c >= 1000 ? c / 1000 + 'K' : c}</button>`).join('');
-  $('quick').querySelectorAll('button').forEach((b) => (b.onclick = () => setAmount(Number(b.dataset.v))));
+  $('quick').innerHTML = game.chips.map((c) => `<button data-v="${c}">${c >= 1000 ? c / 1000 + 'K' : c}</button>`).join('') + '<button id="custom">Custom</button>';
+  $('quick').querySelectorAll('button[data-v]').forEach((b) => (b.onclick = () => setAmount(Number(b.dataset.v))));
+  $('custom').onclick = () => $('amount').focus(); // opens the keyboard on the bet: type any amount
   setAmount(amount); fillPays();
   if (!spinning) $('spin').disabled = auto;
   $('auto').disabled = false;
