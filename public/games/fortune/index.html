@@ -18,6 +18,8 @@
   .ghost { width: 34px; height: 34px; border-radius: 17px; display: grid; place-items: center; background: var(--glass); border: 1px solid var(--hair); }
   .balance { margin-right: auto; display: flex; align-items: center; gap: 6px; height: 34px; padding: 0 12px 0 8px; border-radius: 17px; background: var(--glass); border: 1px solid var(--hair); color: var(--gold); }
 
+  .autoBtn { height: 34px; padding: 0 14px; border-radius: 17px; background: var(--glass); border: 1px solid var(--hair); color: var(--muted); font-weight: 900; font-size: 12px; letter-spacing: .08em; }
+  .autoBtn[aria-pressed="true"] { color: #fff; border-color: transparent; background: linear-gradient(180deg, #ff6fb5, #c2185b); box-shadow: 0 3px 12px rgba(255,79,163,.5); }
   .strip { width: 100%; max-width: 440px; display: flex; gap: 4px; padding: 3px 8px; min-height: 30px; flex: none; border-radius: 17px; background: var(--glass); border: 1px solid var(--hair); overflow: hidden; align-items: center; cursor: pointer; }
   .strip img { width: 22px; height: 22px; object-fit: contain; flex: none; }
   .strip .label { font-size: 10.5px; color: var(--muted); margin-right: 4px; text-transform: uppercase; letter-spacing: .1em; flex: none; }
@@ -122,6 +124,7 @@
 <main>
   <header>
     <span class="balance" aria-label="Your coins"><svg class="i"><use href="#i-coin"/></svg><span id="balance">…</span></span>
+    <button class="autoBtn" id="auto" aria-pressed="false" aria-label="Auto: repeat my bets every round">AUTO</button>
     <button class="ghost" id="openTrophies" aria-label="Winners"><svg class="i"><use href="#i-trophy"/></svg></button>
     <button class="ghost" id="openHelp" aria-label="How to play"><svg class="i"><use href="#i-help"/></svg></button>
     <button class="ghost" id="soundBtn"><svg class="i"><use id="soundIcon" href="#i-sound"/></svg></button>
@@ -287,7 +290,39 @@ function startRound(r, serverNow) {
   $('cards').classList.remove('closed');
   for (const c of Object.values(cards)) c.classList.remove('win');
   hideResult(); renderBets();
+  if (auto) placeAuto();
 }
+
+// ---------- Auto ----------
+// Repeats the same bets (same pictures, same amounts) at the start of every round until AUTO is tapped again, a bet
+// fails (e.g. not enough coins), or the game is minimized or closed. The bets come from this round, else the last one.
+let auto = false, autoBets = {}, lastBets = {};
+function setAuto(on) {
+  auto = on;
+  $('auto').setAttribute('aria-pressed', String(on));
+  $('auto').textContent = on ? 'AUTO ON' : 'AUTO';
+}
+async function placeAuto() {
+  const id = round?.roundId;
+  for (const [item, amount] of Object.entries(autoBets)) {
+    if (!auto || phase !== 'betting' || round?.roundId !== id) return;
+    const r = await socket.timeout(8000).emitWithAck('greedy:bet', { roundId: id, item: Number(item), amount }).catch(() => null);
+    if (!r?.ok) {
+      setAuto(false);
+      return toast(!r ? 'Connection is slow. Auto stopped' : r.error.code === 'INSUFFICIENT_COINS' ? 'Not enough coins. Auto stopped' : `${r.error.message}. Auto stopped`);
+    }
+    myBets[item] = r.data.itemTotal; $('balance').textContent = num(r.data.balance); renderBets(); floatText(cards[item], `+${fmt(amount)}`);
+  }
+  if (auto) sound.coin();
+}
+$('auto').onclick = () => {
+  if (auto) { setAuto(false); return toast('Auto off'); }
+  const now = Object.keys(myBets).length ? { ...myBets } : { ...lastBets };
+  if (!Object.keys(now).length) return toast('Place your bets first, then tap AUTO to repeat them every round');
+  autoBets = now; setAuto(true);
+  toast(`Auto on: ${num(Object.values(now).reduce((s, v) => s + v, 0))} coins every round`);
+  if (phase === 'betting' && !Object.keys(myBets).length) placeAuto(); // nothing placed yet this round: start now
+};
 setInterval(() => {
   if (!round || phase === 'result') return;
   if (phase === 'reveal') return setTimer(String(Math.max(0, Math.ceil((nextAt - (Date.now() + offset)) / 1000))), 'Next round');
@@ -458,7 +493,7 @@ renderSound();
 document.addEventListener('pointerdown', () => sound.start(), { once: true });
 let hostHidden = false;
 document.addEventListener('visibilitychange', () => (document.hidden ? sound.suspend() : !hostHidden && sound.resume()));
-window.voyaVisibility = (visible) => { hostHidden = !visible; visible ? sound.resume() : sound.suspend(); };
+window.voyaVisibility = (visible) => { hostHidden = !visible; visible ? sound.resume() : sound.suspend(); if (!visible && auto) setAuto(false); }; // minimized: auto stops
 
 // ---------- Socket ----------
 buildWheel();
@@ -488,6 +523,7 @@ socket.on('greedy:result', async (r) => {
   if (mine) $('balance').textContent = num(mine.balance);
   pendingWin = null;
   const myStake = Object.values(myBets).reduce((s, v) => s + v, 0);
+  if (myStake) lastBets = { ...myBets }; // what AUTO repeats when turned on between rounds
   if (panelOpen()) {
     if (mine) toast(`${items[r.item].name}! You won +${num(mine.payout)}`);
     if (tab === 'today') loadToday();
