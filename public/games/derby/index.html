@@ -22,13 +22,12 @@
   .strip img { width: 22px; height: 22px; object-fit: contain; flex: none; }
   .strip .label { font-size: 10.5px; color: var(--muted); margin-right: 4px; text-transform: uppercase; letter-spacing: .1em; flex: none; }
 
-  /* Track: the painted course; horses run left to right in its three lanes. Positions are fractions of the picture. */
+  /* Track: the painted course; horses run left to right in its five lanes. Positions are fractions of the picture. */
   .track { position: relative; width: 100%; max-width: 440px; aspect-ratio: 3 / 2; max-height: calc(100vh - 290px); flex: none; border-radius: 16px; overflow: hidden; border: 2px solid var(--gold); background: url(art/track.webp) center / cover; box-shadow: 0 6px 18px rgba(0,0,0,.45); }
-  .horse { position: absolute; width: 15%; aspect-ratio: 300 / 231; will-change: left; filter: drop-shadow(0 4px 2px rgba(0,0,0,.35)); }
+  .horse { position: absolute; width: 12.5%; aspect-ratio: 300 / 231; will-change: left; filter: drop-shadow(0 4px 2px rgba(0,0,0,.35)); }
   .horse img { width: 100%; height: 100%; display: block; }
-  .horse .tag { position: absolute; left: 2%; top: 0; width: 16px; height: 16px; border-radius: 50%; border: 2px solid var(--gold); color: #fff; font-size: 10px; font-weight: 900; display: grid; place-items: center; }
+  .horse .tag { position: absolute; left: 2%; top: 0; width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--gold); color: #fff; font-size: 10px; font-weight: 900; display: grid; place-items: center; }
   .track.running .horse img { animation: gallop .32s ease-in-out infinite; }
-  .track.running .horse:nth-of-type(2) img { animation-delay: -.1s; } .track.running .horse:nth-of-type(3) img { animation-delay: -.21s; }
   @keyframes gallop { 0%,100% { transform: translateY(0) rotate(0); } 50% { transform: translateY(-7%) rotate(-3deg); } }
   .horse.won { filter: drop-shadow(0 0 10px #ffd36b) drop-shadow(0 4px 2px rgba(0,0,0,.35)); }
   .timer { position: absolute; left: 50%; top: 8px; transform: translateX(-50%); min-width: 132px; padding: 4px 14px; border-radius: 999px; background: linear-gradient(#1e5a2a, #0b2414); border: 2px solid var(--gold); text-align: center; z-index: 5; box-shadow: 0 4px 12px rgba(0,0,0,.5); white-space: nowrap; }
@@ -38,18 +37,18 @@
   .strip .dot { width: 20px; height: 20px; border-radius: 50%; border: 2px solid var(--gold); color: #fff; font-size: 10px; font-weight: 900; display: grid; place-items: center; flex: none; }
 
   /* Bet cards */
-  .cards { width: 100%; max-width: 440px; display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; flex: none; }
+  .cards { width: 100%; max-width: 440px; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; flex: none; }
   .card { position: relative; height: clamp(104px, 19vh, 150px); border-radius: 14px; border: 3px solid var(--gold); background: linear-gradient(var(--silk), var(--silk-2)); box-shadow: inset 0 0 0 2px rgba(0,0,0,.25), 0 4px 10px rgba(0,0,0,.4); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; transition: transform .12s; }
   .card .no { position: absolute; top: 5px; left: 6px; width: 20px; height: 20px; border-radius: 50%; background: var(--gold); color: #3a1d00; font-size: 12px; font-weight: 900; display: grid; place-items: center; }
   .card:active { transform: scale(.96); }
-  .card img { height: 46%; aspect-ratio: 300 / 231; object-fit: contain; filter: drop-shadow(0 3px 4px rgba(0,0,0,.4)); }
-  .card .mult { font-size: clamp(18px, 6vw, 26px); font-weight: 900; color: var(--gold); text-shadow: 0 2px 0 #5a2a00; line-height: 1; }
+  .card img { height: 46%; max-width: 92%; aspect-ratio: 300 / 231; object-fit: contain; filter: drop-shadow(0 3px 4px rgba(0,0,0,.4)); }
+  .card .mult { font-size: clamp(15px, 4.6vw, 21px); font-weight: 900; color: var(--gold); text-shadow: 0 2px 0 #5a2a00; line-height: 1; }
   .card .name { font-size: 11px; white-space: nowrap; color: #fff; opacity: .9; }
   .card .rare { position: absolute; z-index: 1; top: -12px; right: -8px; padding: 1px 6px; border-radius: 6px; background: #c81d4e; color: #fff; font-size: 9px; letter-spacing: .08em; font-weight: 800; }
   .card .mine { position: absolute; left: 50%; bottom: -11px; transform: translateX(-50%); padding: 1px 8px; border-radius: 999px; background: var(--gold); color: #3a1d00; font-size: 11px; font-weight: 800; white-space: nowrap; box-shadow: 0 2px 6px rgba(0,0,0,.5); }
   .card .mine:empty { display: none; }
   .card .mine.won { background: #34c26a; color: #fff; }
-  .cards.closed .card { filter: saturate(.55) brightness(.75); }
+  .cards.closed .card, .card.locked { filter: saturate(.55) brightness(.75); }
   .card.win { animation: glow 0.7s ease-in-out 4 alternate; filter: none !important; }
   @keyframes glow { to { transform: scale(1.06); filter: drop-shadow(0 0 14px #ffd36b) brightness(1.15); } }
   .float { position: absolute; left: 50%; top: 30%; transform: translateX(-50%); font-weight: 900; color: var(--gold); text-shadow: 0 2px 0 #5a2a00; animation: up .8s ease-out forwards; pointer-events: none; }
@@ -165,16 +164,16 @@
 <script src="/games/socket.io.min.js"></script>
 <script>
 const GAME = 'derby';
-const SILK = [['#d8333b', '#7a1018'], ['#2a6ad8', '#10307a'], ['#22a04a', '#0e4a22']]; // jockey colours by horse id
+const SILK = [['#d8333b', '#7a1018'], ['#2a6ad8', '#10307a'], ['#22a04a', '#0e4a22'], ['#7b3fd8', '#3a1678'], ['#f07a1c', '#8a3a06']]; // jockey colours by horse id
 const CHIP_ART = ['green', 'blue', 'red', 'gold'];
 const RESULT_MS = 3000;
 const RACE_MS = 6200;
 // Where the lanes are in track.webp, as fractions of the picture: the line the hooves run on, and where the nose meets
 // the finish line (the line is drawn at a slant, so the lower lanes finish further right).
-const LANES = [{ y: .635, finish: .83 }, { y: .78, finish: .865 }, { y: .935, finish: .905 }];
-const START = .01, HORSE_W = .15;
+const LANES = [{ y: .414, finish: .855 }, { y: .527, finish: .883 }, { y: .645, finish: .911 }, { y: .768, finish: .941 }, { y: .915, finish: .977 }];
+const START = .01, HORSE_W = .125, LANE_IDS = LANES.map((_, i) => i);
 const $ = (id) => document.getElementById(id);
-let items = [], outcomes = [], CHIPS = [], chip = 0, maxBet = 0, round = null, offset = 0, myBets = {}, phase = 'idle', me = null;
+let items = [], outcomes = [], CHIPS = [], chip = 0, maxBet = 0, maxPicks = 0, round = null, offset = 0, myBets = {}, phase = 'idle', me = null;
 let recent = [], pendingWin = null, nextAt = 0;
 
 const pendingToken = [];
@@ -194,13 +193,13 @@ const pic = (id) => `art/horse${id}.webp`;
 // ---------- Race ----------
 const horses = [];
 function buildTrack() {
-  [0, 1, 2].forEach((i) => {
+  LANE_IDS.forEach((i) => {
     const h = document.createElement('div'); h.className = 'horse';
-    h.innerHTML = `<img src="${pic(i)}" alt="" draggable="false"><span class="tag" style="background:${SILK[i][0]}">${i + 1}</span>`;
+    h.innerHTML = `<img src="${pic(i)}" alt="" draggable="false" style="animation-delay:-${(i * .13) % .32}s"><span class="tag" style="background:${SILK[i][0]}">${i + 1}</span>`;
     h.style.zIndex = String(i + 1); // lower lanes in front
     $('track').append(h); horses.push(h);
   });
-  place([0, 0, 0]);
+  place(LANE_IDS.map(() => 0));
 }
 // p = 0 at the start gate, 1 with the nose on the finish line.
 function place(ps) {
@@ -216,7 +215,7 @@ function race(item) {
   return new Promise((done) => {
     phase = 'result';
     const KNOTS = 7;
-    const speeds = [0, 1, 2].map(() => Array.from({ length: KNOTS + 1 }, () => 0.55 + Math.random() * 0.9));
+    const speeds = LANE_IDS.map(() => Array.from({ length: KNOTS + 1 }, () => 0.55 + Math.random() * 0.9));
     const dist = (i, t) => { // area under a piecewise-linear speed curve, from 0 to t
       let s = 0; const step = 1 / KNOTS;
       for (let k = 0; k < KNOTS; k++) {
@@ -226,8 +225,8 @@ function race(item) {
       }
       return s;
     };
-    const target = [0, 1, 2].map((i) => i === item ? 1 : 0.9 + Math.random() * 0.07);
-    const total = [0, 1, 2].map((i) => dist(i, 1));
+    const target = LANE_IDS.map((i) => i === item ? 1 : 0.9 + Math.random() * 0.07);
+    const total = LANE_IDS.map((i) => dist(i, 1));
     horses.forEach((h) => h.classList.remove('won'));
     $('track').classList.add('running');
     setTimer('🏁', 'Racing');
@@ -235,7 +234,7 @@ function race(item) {
     const t0 = performance.now();
     const frame = (now) => {
       const t = Math.min(1, (now - t0) / RACE_MS);
-      place([0, 1, 2].map((i) => dist(i, t) / total[i] * target[i]));
+      place(LANE_IDS.map((i) => dist(i, t) / total[i] * target[i]));
       if (t < 1) return requestAnimationFrame(frame);
       $('track').classList.remove('running');
       horses[item].classList.add('won');
@@ -292,6 +291,8 @@ function betAmount() {
 }
 function renderBets() {
   for (const it of items) { const m = cards[it.id].querySelector('.mine'); m.textContent = myBets[it.id] ? fmt(myBets[it.id]) : ''; m.classList.remove('won'); }
+  const full = Object.keys(myBets).length >= maxPicks; // at the pick limit, the other horses grey out
+  for (const it of items) cards[it.id].classList.toggle('locked', full && !myBets[it.id]);
 }
 function floatText(el, text) { const f = document.createElement('span'); f.className = 'float'; f.textContent = text; el.append(f); setTimeout(() => f.remove(), 800); }
 function renderRecent() {
@@ -320,6 +321,7 @@ async function bet(item) {
   if (phase !== 'betting') return toast('Bets are closed. Next round starts shortly');
   const amount = betAmount();
   if (amount === null) return;
+  if (!myBets[item] && Object.keys(myBets).length >= maxPicks) return toast(`You can back up to ${maxPicks} horses a race`);
   try {
     // Never retried automatically: a timed-out bet may still have gone through.
     const r = await socket.timeout(8000).emitWithAck('greedy:bet', { roundId: round.roundId, item, amount });
@@ -406,9 +408,9 @@ async function loadHistory(reset) {
 function renderHelp() {
   const m = items[0].mult;
   $('helpView').innerHTML = `
-    <p><b>How to play.</b> Pick a chip, then tap a horse's card to bet on it. You can back more than one horse, as many times as you like, until the timer runs out.</p>
-    <p><b>The race.</b> When betting closes, the three horses race for everyone in the game at once. The horse that crosses the finish line first wins.</p>
-    <p><b>Payouts.</b> Every horse has the same chance, one race in three, and pays <b>×${m}</b>: you get back your bet times ${m}, in whole coins (rounded down).</p>
+    <p><b>How to play.</b> Pick a chip, then tap a horse's card to bet on it. You can back up to <b>${maxPicks} of the ${items.length} horses</b> in a race, and add more coins to them as many times as you like, until the timer runs out.</p>
+    <p><b>The race.</b> When betting closes, the ${items.length} horses race for everyone in the game at once. The horse that crosses the finish line first wins.</p>
+    <p><b>Payouts.</b> Every horse has the same chance, one race in ${items.length}, and pays <b>×${m}</b>: you get back your bet times ${m}, in whole coins (rounded down).</p>
     <p><b>Winners.</b> The trophy shows today's and this month's biggest winners. Tap the recent strip to see past races.</p>`;
 }
 const panelOpen = () => $('panel').classList.contains('show');
@@ -486,13 +488,13 @@ socket.on('connect', async () => {
   const r = await socket.timeout(8000).emitWithAck('greedy:join', { game: GAME }).catch(() => null);
   if (!r?.ok) return toast(r?.error?.message ?? 'Could not open the game');
   const s = r.data;
-  items = s.items; outcomes = s.outcomes; CHIPS = s.chips; maxBet = s.maxBet; me = s.me; recent = s.history;
+  items = s.items; outcomes = s.outcomes; CHIPS = s.chips; maxBet = s.maxBet; maxPicks = s.maxPicks ?? s.items.length; me = s.me; recent = s.history;
   buildCards(); buildChips(); renderRecent(); renderHelp(); $('balance').textContent = num(s.balance);
   if (s.round) { startRound(s.round, s.serverNow); for (const b of s.myBets) myBets[b.item] = b.amount; renderBets(); }
   else setTimer('·', 'Next round');
 });
 socket.on('connect_error', () => { if (items.length) setTimer('·', 'Reconnecting'); else toast('Can\'t reach the game. Retrying…'); });
-socket.on('greedy:round', (r) => { if (items.length) { place([0, 0, 0]); horses.forEach((h) => h.classList.remove('won')); startRound(r, r.serverNow); } });
+socket.on('greedy:round', (r) => { if (items.length) { place(LANE_IDS.map(() => 0)); horses.forEach((h) => h.classList.remove('won')); startRound(r, r.serverNow); } });
 socket.on('greedy:win', (w) => { pendingWin = w; });
 socket.on('greedy:result', async (r) => {
   if (!items.length) return;

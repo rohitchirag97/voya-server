@@ -42,18 +42,22 @@ export const FORTUNE_ITEMS = [
   { id: 2, mult: 50, weight: 12 }, // of 23,040
 ] as const;
 const FORTUNE_OUTCOMES = FORTUNE_ITEMS.map((i) => ({ id: i.id, wins: [i.id] as number[], weight: i.weight, special: false }));
-// Derby Racing: 3 horses, each wins 1 race in 3 and pays ×1.9, so 63.3% back on every horse (the owner's choice,
-// 2026-12-05; the other games return 96-98%). A winning bet pays floor(amount × mult), so tiny bets lose the fraction.
+// Derby Racing: 5 horses, each wins 1 race in 5 and pays ×3.2, so 64% back on every horse (the owner's choice: it was
+// 3 horses at ×1.9 = 63.3% on 2026-12-05; the other games return 96-98%). A player backs at most 3 horses a race.
+// A winning bet pays floor(amount × mult), so tiny bets lose the fraction.
 export const DERBY_ITEMS = [
-  { id: 0, mult: 1.9, weight: 1 },
-  { id: 1, mult: 1.9, weight: 1 },
-  { id: 2, mult: 1.9, weight: 1 },
+  { id: 0, mult: 3.2, weight: 1 },
+  { id: 1, mult: 3.2, weight: 1 },
+  { id: 2, mult: 3.2, weight: 1 },
+  { id: 3, mult: 3.2, weight: 1 },
+  { id: 4, mult: 3.2, weight: 1 },
 ] as const;
 const DERBY_OUTCOMES = DERBY_ITEMS.map((i) => ({ id: i.id, wins: [i.id] as number[], weight: i.weight, special: false }));
 
 type Item = { id: number; mult: number; weight: number };
 type Outcome = { id: number; wins: number[]; weight: number; special: boolean };
-type Skin = { names: readonly string[]; specials: readonly { name: string; blurb: string }[]; items: readonly Item[]; outcomes: readonly Outcome[]; betMs: number };
+// maxPicks: how many different picks one player may back in a round (none: all of them).
+type Skin = { names: readonly string[]; specials: readonly { name: string; blurb: string }[]; items: readonly Item[]; outcomes: readonly Outcome[]; betMs: number; maxPicks?: number };
 
 // Each game has its own rounds, history and leaderboard. Jungle and Galaxy are skins over the same 8-item odds; the
 // Fortune Wheel has its own 3 picks. Names by item id, then the specials.
@@ -73,7 +77,7 @@ export const GAMES: Record<"jungle" | "galaxy" | "fortune" | "derby", Skin> = {
     betMs: Number(process.env.GREEDY_BET_MS ?? 30_000),
   },
   fortune: { names: ["Marigold", "Lotus", "Golden Elephant"], specials: [], items: FORTUNE_ITEMS, outcomes: FORTUNE_OUTCOMES, betMs: Number(process.env.FORTUNE_BET_MS ?? 20_000) },
-  derby: { names: ["Toofan", "Bijli", "Sultan"], specials: [], items: DERBY_ITEMS, outcomes: DERBY_OUTCOMES, betMs: Number(process.env.DERBY_BET_MS ?? 20_000) },
+  derby: { names: ["Toofan", "Bijli", "Sultan", "Badal", "Chetak"], specials: [], items: DERBY_ITEMS, outcomes: DERBY_OUTCOMES, betMs: Number(process.env.DERBY_BET_MS ?? 20_000), maxPicks: 3 },
 };
 export type Game = keyof typeof GAMES;
 export const gameSchema = z.enum(["jungle", "galaxy", "fortune", "derby"]).default("jungle");
@@ -142,6 +146,7 @@ export async function getState(userId: string, game: Game = "jungle") {
     ),
     chips: CHIPS,
     maxBet: MAX_ITEM_BET,
+    maxPicks: skin.maxPicks ?? skin.items.length,
     me: userId,
     round: round ? { roundId: round.id, number: round.number, betEndsAt: round.betEndsAt } : null,
     serverNow: new Date(),
@@ -201,7 +206,15 @@ export async function placeBet(user: User, input: z.infer<typeof betSchema>) {
       .where(and(eq(greedyRounds.id, input.roundId), isNull(greedyRounds.settledAt), gt(greedyRounds.betEndsAt, sql`now()`)))
       .for("share");
     if (!round) throw new AppError("BETTING_CLOSED", 409, "Betting is closed for this round");
-    if (input.item >= GAMES[round.game as Game].items.length) throw new AppError("VALIDATION_ERROR", 400, "No such pick in this game");
+    const skin = GAMES[round.game as Game];
+    if (input.item >= skin.items.length) throw new AppError("VALIDATION_ERROR", 400, "No such pick in this game");
+    if (skin.maxPicks) {
+      // One player's bets in a round go one at a time here, so two new picks can't both slip under the limit.
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`greedy:${round.id}:${user.id}`}))`);
+      const picked = await tx.select({ item: greedyBets.item }).from(greedyBets).where(and(eq(greedyBets.roundId, round.id), eq(greedyBets.userId, user.id)));
+      if (!picked.some((b) => b.item === input.item) && picked.length >= skin.maxPicks)
+        throw new AppError("PICK_LIMIT", 409, `You can back up to ${skin.maxPicks} at a time`);
+    }
 
     const [wallet] = await tx
       .update(walletAccounts)
