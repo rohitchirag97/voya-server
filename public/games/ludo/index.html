@@ -13,14 +13,11 @@
   #wrap { position: relative; width: 100vmin; height: 100vmin; margin: 0 auto; }
   #board { position: absolute; inset: 0; border-radius: 18px; overflow: hidden; box-shadow: 0 6px 24px rgba(0,0,0,.35); background: var(--paper); }
   svg { display: block; width: 100%; height: 100%; }
-  .token { position: absolute; width: calc(100% / 15 * .78); height: calc(100% / 15 * .78); margin: calc(100% / 15 * -.39) 0 0 calc(100% / 15 * -.39);
-    border-radius: 50%; border: 2px solid #fff; box-shadow: 0 2px 4px rgba(0,0,0,.45), inset 0 -3px 0 rgba(0,0,0,.18); transition: left .13s linear, top .13s linear, transform .2s; z-index: 2; }
-  .token::after { content: ""; position: absolute; inset: 26%; border-radius: 50%; background: rgba(255,255,255,.55); }
-  .token.movable { z-index: 4; cursor: pointer; animation: hop .7s ease-in-out infinite; }
-  .token.movable::before { content: ""; position: absolute; inset: -7px; border-radius: 50%; border: 2px dashed #fff; animation: spin 2.4s linear infinite; }
+  .token { position: absolute; width: calc(100% / 15 * 1.04); height: calc(100% / 15 * 1.04); margin: calc(100% / 15 * -.72) 0 0 calc(100% / 15 * -.52);
+    background: center bottom / contain no-repeat; filter: drop-shadow(0 .35vmin .3vmin rgba(0,0,0,.45)); transform-origin: 50% 85%; transition: left .13s linear, top .13s linear, transform .2s; z-index: 2; }
+  .token.movable { z-index: 4; cursor: pointer; animation: hop .7s ease-in-out infinite; filter: drop-shadow(0 0 .5vmin #fff) drop-shadow(0 0 .9vmin #fff) drop-shadow(0 .35vmin .3vmin rgba(0,0,0,.45)); }
   .token.home { opacity: .9; }
   @keyframes hop { 0%,100% { transform: translateY(0) scale(var(--s,1)); } 50% { transform: translateY(-14%) scale(var(--s,1)); } }
-  @keyframes spin { to { transform: rotate(360deg); } }
   .seat { position: absolute; width: calc(100% / 15 * 6); height: calc(100% / 15 * 6); display: flex; flex-direction: column; align-items: center; justify-content: center; pointer-events: none; }
   .seat .av { width: 28%; aspect-ratio: 1; border-radius: 50%; background: #fff center/cover no-repeat; border: 3px solid #fff; box-shadow: 0 2px 6px rgba(0,0,0,.3); display: flex; align-items: center; justify-content: center; font-weight: 900; font-size: 3.2vmin; color: var(--ink); }
   .seat .nm { position: absolute; top: 1.2%; max-width: 56%; padding: .4vmin 1.6vmin; border-radius: 99px; background: rgba(0,0,0,.45); color: #fff; font-size: 2.7vmin; font-weight: 800; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -56,11 +53,7 @@
   .dice.rolling .lift { animation: dhop .85s cubic-bezier(.3,.7,.4,1); }
   .cube { position: absolute; inset: 0; transform-style: preserve-3d; }
   .cube.spin { transition: transform .85s cubic-bezier(.15,.7,.25,1); }
-  .cube b { position: absolute; inset: 0; border-radius: 20%; backface-visibility: hidden; display: grid; grid-template: repeat(3, 1fr) / repeat(3, 1fr); padding: 13%;
-    background: radial-gradient(circle at 30% 25%, #fff 0, #f4f0e7 50%, #d6cfbf 100%); box-shadow: inset 0 0 .9vmin rgba(60,40,10,.22); }
-  .cube b i { width: 74%; aspect-ratio: 1; border-radius: 50%; place-self: center; visibility: hidden; background: radial-gradient(circle at 40% 35%, #4b4568 0, #1d1838 60%, #090716 100%); box-shadow: inset 0 .3vmin .35vmin rgba(0,0,0,.65), 0 .1vmin 0 rgba(255,255,255,.8); }
-  .cube b i.on { visibility: visible; }
-  .cube .f1 i { width: 100%; background: radial-gradient(circle at 40% 35%, #ff6b5e 0, #d4222f 60%, #7d0d16 100%); }
+  .cube b { position: absolute; inset: 0; border-radius: 16%; backface-visibility: hidden; background: #ead9b6 center / 100% 100% no-repeat; }
   .cube u { position: absolute; inset: 3%; background: #cfc7b6; } /* inner planes: no gaps at the rounded corners */
   .cube .c2 { transform: rotateY(90deg); } .cube .c3 { transform: rotateX(90deg); }
   .cube .f1 { transform: translateZ(var(--h)); } .cube .f6 { transform: rotateY(180deg) translateZ(var(--h)); }
@@ -98,7 +91,6 @@
 'use strict';
 const $ = (id) => document.getElementById(id);
 const ROOM = new URLSearchParams(location.search).get('room') || '';
-const COLORS = ['var(--red)', 'var(--green)', 'var(--yellow)', 'var(--blue)'];
 const HEX = ['#e8414f', '#2fae5b', '#f6c22e', '#2f80ed'];
 const HOME = 56, LOOP = 52;
 function toast(msg) { const t = $('toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove('show'), 2200); }
@@ -135,26 +127,22 @@ function drawBoard() {
   const n = (t, a, kids = '') => `<${t} ${Object.entries(a).map(([k, v]) => `${k}="${v}"`).join(' ')}>${kids}</${t}>`;
   let s = '';
   BASE.forEach(([r, c], i) => {
-    s += n('rect', { x: c, y: r, width: 6, height: 6, fill: HEX[i] });
-    s += n('rect', { x: c + .8, y: r + .8, width: 4.4, height: 4.4, rx: .5, fill: '#fff' });
-    SPOTS.forEach(([dr, dc]) => (s += n('circle', { cx: c + dc, cy: r + dr, r: .52, fill: HEX[i], opacity: .22 })));
+    s += img(`base${i}`, c, r, 6);
   });
   TRACK.forEach(([r, c], g) => {
     const start = g % 13 === 0 ? g / 13 : -1;
-    s += n('rect', { x: c, y: r, width: 1, height: 1, fill: start >= 0 ? HEX[start] : '#fff', stroke: 'var(--line)', 'stroke-width': .04 });
-    if (SAFE.includes(g) && start < 0) s += n('path', { d: star(c + .5, r + .5, .36, .16), fill: '#b9b1cf' });
-    if (start >= 0) s += n('path', { d: star(c + .5, r + .5, .32, .14), fill: '#fff', opacity: .85 });
+    s += start >= 0 ? lane(c, r, start) : img('tile', c, r, 1);
+    if (SAFE.includes(g) && start < 0) s += img('safe', c + .14, r + .14, .72);
+    // the arrow points the way that colour sets off: right, down, left, up
+    if (start >= 0) s += n('g', { transform: `rotate(${start * 90} ${c + .5} ${r + .5})` }, img(`start${start}`, c + .1, r + .1, .8));
   });
-  HOMECOL.forEach((col, i) => col.forEach(([r, c]) => (s += n('rect', { x: c, y: r, width: 1, height: 1, fill: HEX[i], stroke: 'var(--line)', 'stroke-width': .04 }))));
-  s += n('polygon', { points: '6,6 7.5,7.5 6,9', fill: HEX[0] }) + n('polygon', { points: '6,6 9,6 7.5,7.5', fill: HEX[1] });
-  s += n('polygon', { points: '9,6 9,9 7.5,7.5', fill: HEX[2] }) + n('polygon', { points: '6,9 9,9 7.5,7.5', fill: HEX[3] });
+  HOMECOL.forEach((col, i) => col.forEach(([r, c]) => (s += lane(c, r, i))));
+  s += img('centre', 6, 6, 3);
   $('svg').innerHTML = s;
 }
-function star(cx, cy, R, r) {
-  let d = '';
-  for (let i = 0; i < 10; i++) { const a = -Math.PI / 2 + (i * Math.PI) / 5, k = i % 2 ? r : R; d += `${i ? 'L' : 'M'}${(cx + k * Math.cos(a)).toFixed(3)} ${(cy + k * Math.sin(a)).toFixed(3)}`; }
-  return d + 'Z';
-}
+function img(name, x, y, size) { return `<image href="art/${name}.webp" x="${x}" y="${y}" width="${size}" height="${size}" preserveAspectRatio="none"/>`; }
+// a coloured square: the marble tile, tinted inside its gold edge
+function lane(x, y, color) { return img('tile', x, y, 1) + `<rect x="${x + .07}" y="${y + .07}" width=".86" height=".86" rx=".05" fill="${HEX[color]}" opacity=".85"/>`; }
 
 // ---------- state ----------
 let me = null, admin = false, state = null, offset = 0;
@@ -226,7 +214,7 @@ function place() {
       el = document.createElement('div'); el.className = 'token';
       el.onclick = () => tap(p.userId, i); layer.append(el); tokenEls.set(key, el);
     }
-    el.style.background = COLORS[p.color]; // can change in the lobby, when someone switches colour
+    el.style.backgroundImage = `url(art/token${p.color}.webp)`; // can change in the lobby, when someone switches colour
     const spread = list.length > 1 ? (k - (list.length - 1) / 2) * .26 : 0;
     el.style.left = `${((x + spread) / 15) * 100}%`; el.style.top = `${((y + (list.length > 1 ? spread * .3 : 0)) / 15) * 100}%`;
     el.style.setProperty('--s', list.length > 1 ? .78 : 1); el.style.transform = `scale(${list.length > 1 ? .78 : 1})`;
@@ -269,16 +257,14 @@ function seats() {
   }
 }
 
-const PIPS = { 1: [4], 2: [0, 8], 3: [0, 4, 8], 4: [0, 2, 6, 8], 5: [0, 2, 4, 6, 8], 6: [0, 2, 3, 5, 6, 8] };
 const diceEls = [];
-// Turning the cube so face n points at the viewer (rotateX, rotateY: the inverse of where that face sits), then
-// tilting it so the top and a side show too.
+// Turning the cube so face n points straight at the viewer (rotateX, rotateY: the inverse of where that face sits).
 const FRONT = { 1: [0, 0], 6: [0, 180], 3: [0, -90], 4: [0, 90], 2: [-90, 0], 5: [90, 0] };
 const orient = (n, spin = [0, 0, 0]) => {
   const [x, y] = FRONT[n] ?? FRONT[1];
-  return `rotateX(-24deg) rotateY(-32deg) rotateX(${spin[0]}deg) rotateY(${spin[1]}deg) rotateZ(${spin[2]}deg) rotateX(${x}deg) rotateY(${y}deg)`;
+  return `rotateX(${spin[0]}deg) rotateY(${spin[1]}deg) rotateZ(${spin[2]}deg) rotateX(${x}deg) rotateY(${y}deg)`;
 };
-const faceHtml = (n) => `<b class="f${n}">${Array.from({ length: 9 }, (_, i) => `<i class="${PIPS[n].includes(i) ? 'on' : ''}"></i>`).join('')}</b>`;
+const faceHtml = (n) => `<b class="f${n}" style="background-image:url(art/dice${n}.webp)"></b>`;
 function dieEl(color) {
   if (diceEls[color]) return diceEls[color];
   const d = document.createElement('div'); d.className = 'dice'; d.setAttribute('role', 'button');
