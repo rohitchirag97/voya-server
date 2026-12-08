@@ -4812,3 +4812,41 @@ describe("mahjong tiles", () => {
     expect((await emit(sa, "mahjong:spin", { amount: 100 })).error.code).toBe("INSUFFICIENT_COINS");
   });
 });
+
+describe("song uploads (website Add songs page)", () => {
+  test("only song uploaders add songs, unless Free song upload is on; staff see who added each song", async () => {
+    const boss = await signup("songboss");
+    await db.execute(sql`update users set staff_role = null where staff_role = 'OWNER'`);
+    await db.execute(sql`update users set staff_role = 'OWNER' where id = ${boss.id}`);
+    const fan = await signup("songfan");
+    const upload = (token: string, title: string) => {
+      const f = new FormData();
+      f.append("title", title);
+      f.append("artist", "Test Artist");
+      f.append("track", new File([new Uint8Array([0x49, 0x44, 0x33, 3, 0, 0, 0, 0, 0, 0])], "t.mp3", { type: "audio/mpeg" })); // "ID3": an MP3
+      f.append("lyricsFile", new File(["[00:01.00]one\n[00:04.00]two\n"], "l.lrc"));
+      return fetch(`${base}/v1/song-uploads`, { method: "POST", headers: { authorization: `Bearer ${token}` }, body: f }).then(async (r) => ({ status: r.status, body: (await r.json()) as any }));
+    };
+
+    expect((await api("GET", "/song-uploads/access", fan.token)).body.access).toBeNull();
+    expect((await upload(fan.token, "Nope")).body.error.code).toBe("SONG_UPLOAD_NOT_ALLOWED");
+    expect((await api("POST", `/admin/users/${fan.id}/song-uploader`, fan.token, { on: true })).status).toBe(403); // not staff
+
+    expect((await api("POST", `/admin/users/${fan.id}/song-uploader`, boss.token, { on: true })).body).toEqual({ userId: fan.id, songUploader: true });
+    expect((await api("GET", "/song-uploads/access", fan.token)).body.access).toBe("uploader");
+    const added = await upload(fan.token, "Fan Song");
+    expect(added.status).toBe(201);
+    expect((await api("GET", "/song-uploads", fan.token)).body.songs.map((s: any) => s.title)).toEqual(["Fan Song"]);
+    const listed = (await api("GET", "/admin/songs", boss.token)).body.songs.find((s: any) => s.songId === added.body.songId);
+    expect(listed).toMatchObject({ enabled: true, uploadedBy: { displayName: expect.any(String), publicId: expect.any(Number) } });
+
+    await api("POST", `/admin/users/${fan.id}/song-uploader`, boss.token, { on: false });
+    expect((await upload(fan.token, "Again")).status).toBe(403);
+    expect((await api("POST", "/admin/features/free-songs", boss.token, { enabled: true })).body).toEqual({ freeSongUpload: true });
+    expect((await api("GET", "/admin/features", boss.token)).body.freeSongUpload).toBe(true);
+    expect((await api("GET", "/song-uploads/access", fan.token)).body.access).toBe("everyone");
+    expect((await upload(fan.token, "Free Song")).status).toBe(201);
+    await api("POST", "/admin/features/free-songs", boss.token, { enabled: false });
+    expect((await api("GET", "/song-uploads/access", fan.token)).body.access).toBeNull();
+  });
+});

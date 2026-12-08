@@ -119,6 +119,7 @@ export const users = pgTable(
     showLastSeen: boolean("show_last_seen").notNull().default(true),
     hideRank: boolean("hide_rank").notNull().default(false), // SVIP: no name or picture on leaderboards
     ghostEntry: boolean("ghost_entry").notNull().default(false), // SVIP: enter rooms unseen
+    songUploader: boolean("song_uploader").notNull().default(false), // may add karaoke songs on the website's Add songs page (no staff role needed)
     // Staff role (null = regular user): a staff_roles id. "OWNER" is the owner's fixed role; the others are made in the
     // admin panel > Roles. Drives what they can do (services/roles.ts) and how they look (tick, badge, frame).
     staffRole: text("staff_role").references((): AnyPgColumn => staffRoles.id),
@@ -1385,5 +1386,6 @@ export const songs = pgTable("songs", {
   durationMs: integer("duration_ms"), // from the last lyric line when not given
   enabled: boolean("enabled").notNull().default(true),
   plays: integer("plays").notNull().default(0),
+  uploadedBy: uuid("uploaded_by").references(() => users.id, { onDelete: "set null" }), // who added it (null: older songs, or the account is gone)
   createdAt: createdAt(),
 });

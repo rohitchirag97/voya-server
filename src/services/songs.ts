@@ -1,11 +1,15 @@
 import { and, asc, desc, eq, ilike, or } from "drizzle-orm";
+import { alias } from "drizzle-orm/pg-core";
 import { db } from "../db";
-import { songs, type User } from "../db/schema";
+import { songs, users, type User } from "../db/schema";
 import { AppError } from "../lib/errors";
 import { hasParts, lrcTimes } from "../lib/karaoke";
 import { store, storeAudio } from "../routes/posts";
+import { freeSongsOn } from "./flags";
+import { can } from "./roles";
 
-// The karaoke song library: staff upload songs in the admin panel, everyone in a Karaoke room searches and queues them.
+// The karaoke song library: staff upload songs in the admin panel, song uploaders (and everyone, while the Free song
+// upload switch is on) on the website's Add songs page; everyone in a Karaoke room searches and queues them.
 const file = (name: string | null) => (name ? `/v1/uploads/${name}` : null);
 export const songLength = (s: { durationMs: number | null; lyrics: string }) => s.durationMs ?? (lrcTimes(s.lyrics).at(-1) ?? 0) + 15_000;
 const card = (s: typeof songs.$inferSelect) => ({ songId: s.id, title: s.title, artist: s.artist, cover: file(s.cover), durationMs: songLength(s), hasOriginal: !!s.original, duet: hasParts(s.lyrics) });
@@ -38,12 +42,37 @@ function checkLyrics(lyrics: string) {
   if (lrcTimes(lyrics).length < 2) throw new AppError("BAD_LYRICS", 400, "Lyrics must be an LRC file with timed lines like [00:12.50]");
 }
 
+const uploader = alias(users, "uploader");
 export async function listAll() {
-  const rows = await db.select().from(songs).orderBy(desc(songs.createdAt));
-  return { songs: rows.map((s) => ({ ...card(s), enabled: s.enabled, plays: s.plays, givenDurationMs: s.durationMs, track: file(s.track), original: file(s.original), lyrics: s.lyrics, createdAt: s.createdAt })) };
+  const rows = await db
+    .select({ s: songs, by: { displayName: uploader.displayName, publicId: uploader.publicId } })
+    .from(songs)
+    .leftJoin(uploader, eq(uploader.id, songs.uploadedBy))
+    .orderBy(desc(songs.createdAt));
+  return {
+    songs: rows.map(({ s, by }) => ({ ...card(s), enabled: s.enabled, plays: s.plays, givenDurationMs: s.durationMs, track: file(s.track), original: file(s.original), lyrics: s.lyrics, createdAt: s.createdAt, uploadedBy: by?.publicId ? by : null })),
+  };
 }
 
-export async function createSong(_actor: User, f: SongFields & { title: string; lyrics: string }, files: SongFiles) {
+// ---------- the website's Add songs page ----------
+
+// Why this person may add songs, or null: they manage songs (staff), were made a song uploader, or Free song upload is on.
+export async function uploadAccess(user: User): Promise<"staff" | "uploader" | "everyone" | null> {
+  if (await can(user, "songs.manage")) return "staff";
+  if (user.songUploader) return "uploader";
+  return (await freeSongsOn()) ? "everyone" : null;
+}
+export async function assertCanUpload(user: User) {
+  if (!(await uploadAccess(user))) throw new AppError("SONG_UPLOAD_NOT_ALLOWED", 403, "You can't add songs. Ask the VoyaLive team for song uploading access.");
+}
+
+// The songs this person added, newest first.
+export async function mySongs(userId: string) {
+  const rows = await db.select().from(songs).where(eq(songs.uploadedBy, userId)).orderBy(desc(songs.createdAt)).limit(200);
+  return { songs: rows.map((s) => ({ ...card(s), enabled: s.enabled, plays: s.plays, createdAt: s.createdAt })) };
+}
+
+export async function createSong(actor: User, f: SongFields & { title: string; lyrics: string }, files: SongFiles) {
   if (!files.track) throw new AppError("VALIDATION_ERROR", 400, "A song needs its backing track");
   checkLyrics(f.lyrics);
   const [s] = await db
@@ -57,6 +86,7 @@ export async function createSong(_actor: User, f: SongFields & { title: string; 
       track: await storeAudio(files.track),
       original: files.original ? await storeAudio(files.original) : null,
       cover: files.cover ? (await store(files.cover, ["image"])).name : null,
+      uploadedBy: actor.id,
     })
     .returning();
   return card(s!);

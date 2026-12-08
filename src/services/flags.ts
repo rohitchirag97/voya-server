@@ -42,3 +42,18 @@ export async function setGamesOn(enabled: boolean, by: string) {
   io.emit("app:games", { enabled }); // open apps show or hide the games right away
   return { games: enabled };
 }
+
+// "songs.freeUpload": every user may add karaoke songs on the website's Add songs page, not only song uploaders.
+// Read only on upload and on that page, so no cache.
+export const FREE_SONGS = "songs.freeUpload";
+export async function freeSongsOn() {
+  const [row] = await db.select({ enabled: featureFlags.enabled }).from(featureFlags).where(eq(featureFlags.key, FREE_SONGS));
+  return !!row?.enabled;
+}
+export async function setFreeSongsOn(enabled: boolean, by: string) {
+  await db
+    .insert(featureFlags)
+    .values({ key: FREE_SONGS, enabled, updatedBy: by })
+    .onConflictDoUpdate({ target: featureFlags.key, set: { enabled, updatedBy: by, updatedAt: new Date() } });
+  return { freeSongUpload: enabled };
+}

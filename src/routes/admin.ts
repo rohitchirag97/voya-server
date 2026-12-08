@@ -16,7 +16,7 @@ import * as cash from "../services/cash";
 import { analytics } from "../services/analytics";
 import { gameProfit, profitQuery } from "../services/gameProfit";
 import { purchases, purchasesCsv, purchasesQuery } from "../services/purchases";
-import { gamesOn, setGamesOn } from "../services/flags";
+import { freeSongsOn, gamesOn, setFreeSongsOn, setGamesOn } from "../services/flags";
 import { coinLedger, coinLedgerCsv, ledgerQuery } from "../services/coinAudit";
 import * as giftAdmin from "../services/giftAdmin";
 import * as songAdmin from "../services/songs";
@@ -40,6 +40,7 @@ admin.get("/admin/users", requirePerm("users.view"), async (c) => {
       ...userSummary,
       publicId: users.publicId,
       specialId: users.specialId,
+      songUploader: users.songUploader,
       status: users.status,
       bannedUntil: users.bannedUntil,
       banReason: users.banReason,
@@ -177,7 +178,12 @@ admin.get("/admin/analytics", requirePerm("analytics.view"), async (c) => c.json
 admin.get("/admin/game-profit", requirePerm("games.profit"), async (c) => c.json(await gameProfit(profitQuery.parse(c.req.query()))));
 
 // Feature switches: the coin games (all of them together) on or off for everyone.
-admin.get("/admin/features", requirePerm("features.manage"), async (c) => c.json({ games: await gamesOn() }));
+admin.get("/admin/features", requirePerm("features.manage"), async (c) => c.json({ games: await gamesOn(), freeSongUpload: await freeSongsOn() }));
+// Free song upload: everyone may add karaoke songs on the website, not only song uploaders.
+admin.post("/admin/features/free-songs", requirePerm("features.manage"), async (c) => {
+  const { enabled } = await json(c, z.object({ enabled: z.boolean() }));
+  return c.json(await setFreeSongsOn(enabled, c.get("user").id));
+});
 admin.post("/admin/features/games", requirePerm("features.manage"), async (c) => {
   const { enabled } = await json(c, z.object({ enabled: z.boolean() }));
   return c.json(await setGamesOn(enabled, c.get("user").id));
@@ -315,6 +321,27 @@ async function songForm(c: Context<Env>) {
 }
 
 admin.get("/admin/songs", requirePerm("songs.manage"), async (c) => c.json(await songAdmin.listAll()));
+
+// Make someone a song uploader (or not): they can then add songs on the website's Add songs page, with no staff role.
+admin.post("/admin/users/:userId/song-uploader", requirePerm("songs.manage"), async (c) => {
+  const { on } = await json(c, z.object({ on: z.boolean() }));
+  const [u] = await db.update(users).set({ songUploader: on }).where(eq(users.id, schemas.uuid.parse(c.req.param("userId")))).returning({ userId: users.id, songUploader: users.songUploader });
+  if (!u) throw new AppError("USER_NOT_FOUND", 404);
+  return c.json(u);
+});
+
+// The website's Add songs page, for anyone signed in: may I add songs, the songs I added, add one. Not under /admin/*,
+// so no staff role is needed; uploadAccess decides.
+admin.get("/song-uploads/access", requireAuth, async (c) => c.json({ access: await songAdmin.uploadAccess(c.get("user")) }));
+admin.get("/song-uploads", requireAuth, async (c) => c.json(await songAdmin.mySongs(c.get("user").id)));
+admin.post("/song-uploads", requireAuth, async (c) => {
+  const user = c.get("user");
+  await songAdmin.assertCanUpload(user);
+  rateLimit(`songs:upload:${user.id}`, 20, 3_600_000); // 20 songs an hour
+  const { fields, files } = await songForm(c);
+  if (!fields.title || !fields.lyrics) throw new AppError("VALIDATION_ERROR", 400, "A song needs a title and lyrics");
+  return c.json(await songAdmin.createSong(user, { ...fields, enabled: true, title: fields.title, lyrics: fields.lyrics }, files), 201);
+});
 
 admin.post("/admin/songs", requirePerm("songs.manage"), async (c) => {
   const { fields, files } = await songForm(c);
