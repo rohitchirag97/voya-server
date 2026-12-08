@@ -10,8 +10,8 @@ import { systemMessage } from "./rooms";
 export const ROOM_NOTICE_MIN = 30_000; // posted in the chat of the room the winner is in, with a button to open that game
 export const BIG_WIN_MIN = 500_000; // banner in every room, wherever the winner was
 
-export type GameKey = "jungle" | "galaxy" | "fortune" | "derby" | "rocket" | "slot" | "roulette";
-export const GAME_TITLES: Record<GameKey, string> = { jungle: "Greedy Jungle", galaxy: "Greedy Galaxy", fortune: "Fortune Wheel", derby: "Derby Racing", rocket: "Rocket", slot: "Lucky Slots", roulette: "Roulette" };
+export type GameKey = "jungle" | "galaxy" | "fortune" | "derby" | "rocket" | "slot" | "roulette" | "mahjong";
+export const GAME_TITLES: Record<GameKey, string> = { jungle: "Greedy Jungle", galaxy: "Greedy Galaxy", fortune: "Fortune Wheel", derby: "Derby Racing", rocket: "Rocket", slot: "Lucky Slots", roulette: "Roulette", mahjong: "Mahjong Tiles" };
 
 // Fire-and-forget from the game code: a notice failing must never affect the payout that already happened.
 export function announceWin(userId: string, game: GameKey, amount: number) {

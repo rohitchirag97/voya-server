@@ -1142,7 +1142,7 @@ export type RewardItem =
   | { type: "SVIP"; tier: number; days: number };
 export type EventReward = { items: RewardItem[] };
 export type EventMetric = "GIFTS_SENT" | "GIFTS_RECEIVED" | "ROOM_GIFTS" | "RECHARGE" | "GAME_WINS" | "CP_POINTS";
-export type EventGame = "ALL" | "GREEDY_JUNGLE" | "GREEDY_GALAXY" | "ROCKET" | "SLOT" | "ROULETTE";
+export type EventGame = "ALL" | "GREEDY_JUNGLE" | "GREEDY_GALAXY" | "ROCKET" | "SLOT" | "ROULETTE" | "MAHJONG";
 // Optional limits on what counts: which gifts, and who can take part.
 export type EventFilter =
   | { type: "EVENT_GIFTS" } // only the event's own gift category

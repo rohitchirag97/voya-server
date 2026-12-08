@@ -4782,3 +4782,27 @@ describe("Cashfree (UPI and cards)", () => {
     }
   });
 });
+
+describe("mahjong tiles", () => {
+  test("a spin takes the bet and pays what its steps add up to; too small a bet and not enough coins are refused", async () => {
+    const { UNITS_PER_BET } = await import("../src/lib/mahjong");
+    const a = await signup("mahja");
+    await db.execute(sql`update users set xp = ${xpToReach(5)} where id = ${a.id}`); // games open at Level 5
+    const sa = socketFor(a.token);
+    await nextEvent(sa, "connect");
+    expect((await emit(sa, "mahjong:join", {})).data).toMatchObject({ minBet: 20, ladder: [1, 2, 3, 5], maxWin: 2000 });
+    await setCoins(a.id, 100_000);
+    expect((await emit(sa, "mahjong:spin", { amount: 19 })).ok).toBe(false);
+    let balance = 100_000;
+    for (let i = 0; i < 15; i++) { // under the 20-spins-in-10s limit
+      const r = (await emit(sa, "mahjong:spin", { amount: 1000 })).data;
+      const units = r.steps.reduce((s: number, x: any) => s + x.units, 0);
+      expect(r.payout).toBe(Math.floor((1000 * Math.min(units, 2000 * UNITS_PER_BET)) / UNITS_PER_BET));
+      expect(r.steps.at(-1).wins.length === 0 || r.capped).toBe(true);
+      balance += r.payout - 1000;
+      expect(r.balance).toBe(balance);
+    }
+    await setCoins(a.id, 50);
+    expect((await emit(sa, "mahjong:spin", { amount: 100 })).error.code).toBe("INSUFFICIENT_COINS");
+  });
+});

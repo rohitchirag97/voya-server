@@ -23,6 +23,7 @@ import * as rocket from "./services/rocket";
 import { assertCanPlay } from "./services/flags";
 import * as roulette from "./services/roulette";
 import * as slots from "./services/slots";
+import * as mahjong from "./services/mahjong";
 import * as rooms from "./services/rooms";
 import { isGhost } from "./services/svip";
 
@@ -249,6 +250,8 @@ io.on("connection", (socket: Socket) => {
   // Slots: every spin is played alone and settled at once.
   handle("slot:join", async (user) => (await assertCanPlay(user), slots.getState(user.id)));
   handle("slot:spin", async (user, p) => (await assertCanPlay(user), slots.spin(user, slots.spinSchema.parse(p))));
+  handle("mahjong:join", async (user) => (await assertCanPlay(user), mahjong.getState(user.id)));
+  handle("mahjong:spin", async (user, p) => (await assertCanPlay(user), mahjong.spin(user, mahjong.spinSchema.parse(p))));
   // Roulette: same, one spin at a time.
   handle("roulette:join", async (user) => (await assertCanPlay(user), roulette.getState(user.id)));
   handle("roulette:spin", async (user, p) => (await assertCanPlay(user), roulette.spin(user, roulette.spinSchema.parse(p))));

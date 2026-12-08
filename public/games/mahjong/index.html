@@ -1,0 +1,411 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
+<title>Mahjong Tiles</title>
+<style>
+  /* Mahjong Tiles: 5×4 tiles, ways from the left, tumbles with a multiplier ladder (rules: server/src/lib/mahjong.ts).
+     The server decides the whole spin (every tumble) and settles the coins; this page only plays the steps back. */
+  :root {
+    --bg: #04191c; --glass: rgba(6,44,48,.78); --hair: rgba(255,255,255,.1); --hair-2: rgba(255,255,255,.18);
+    --text: #f2fffd; --muted: #9fd3cc; --gold: #ffd36b; --teal: #08c9d9; --up: #6ff0b0; --ms: 1;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; user-select: none; }
+  html, body { margin: 0; height: 100%; color: var(--text); font: 500 14px/1.35 Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; font-variant-numeric: tabular-nums; }
+  body { background: #03201c url(art/bg.webp) center / cover no-repeat;
+    display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; overflow: hidden; position: relative; }
+  /* Drifting sparkles over the painted background. Behind everything, never tappable. */
+  .scene { position: fixed; inset: 0; z-index: -1; pointer-events: none; overflow: hidden; max-width: none; }
+  .spark { position: absolute; bottom: -10px; width: 4px; height: 4px; border-radius: 50%; background: #ffe7a0; box-shadow: 0 0 8px #ffd36b; animation: rise linear infinite; opacity: 0; }
+  @keyframes rise { 10% { opacity: .9; } 90% { opacity: .6; } to { transform: translateY(-105vh); opacity: 0; } }
+  body > * { width: 100%; max-width: 520px; margin-inline: auto; }
+  button { font: inherit; color: inherit; cursor: pointer; }
+  [hidden] { display: none !important; }
+  svg.i { width: 18px; height: 18px; stroke: currentColor; fill: none; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+
+  header { display: flex; align-items: center; gap: 6px; }
+  header .spacer { flex: 1; }
+  .balance { display: flex; align-items: center; gap: 7px; height: 34px; padding: 0 12px 0 10px; border-radius: 17px; background: var(--glass); border: 1px solid var(--hair); font-weight: 700; }
+  .balance svg { width: 16px; height: 16px; color: var(--gold); }
+  .ghost { width: 34px; height: 34px; border-radius: 17px; border: 1px solid var(--hair); background: var(--glass); display: grid; place-items: center; color: var(--muted); }
+
+  /* The board */
+  /* The board: the multiplier ladder, then the painted jade frame (art/frame.webp, drawn with border-image so its
+     corners never stretch) around the tiles; the title sits on the frame's gold plaque. Sizes are in cqw of .stage. */
+  .board { flex: 1; min-height: 0; display: flex; flex-direction: column; justify-content: center; align-items: center; gap: 6px; }
+  .stage { width: min(100%, calc((100dvh - 262px) / 1.16)); container-type: inline-size; position: relative; }
+  .framed { border-style: solid; border-width: 13.1cqw 8.9cqw 9.3cqw; border-image: url(art/frame.webp) 118 80 84 fill / 13.1cqw 8.9cqw 9.3cqw; }
+  .title { position: absolute; top: 6.6cqw; left: 50%; transform: translate(-50%, -50%); white-space: nowrap; font-weight: 900; letter-spacing: .16em; font-size: clamp(10px, 3.3cqw, 15px); color: #5a3300; text-shadow: 0 1px 0 rgba(255,245,210,.8); pointer-events: none; }
+  .ladder { width: min(100%, 420px); display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+  .ladder span { height: 32px; display: grid; place-items: center; border-radius: 16px; font-weight: 900; font-size: 17px; color: rgba(255,240,200,.6); background: linear-gradient(180deg, #06302d, #03201e); border: 1px solid rgba(255,211,107,.35); box-shadow: 0 3px 8px rgba(0,0,0,.4); transition: all .2s; }
+  .ladder span.on { color: #3a2400; background: linear-gradient(180deg, #fff0b8, #ffb63c); border-color: #fff0c0; box-shadow: 0 0 18px rgba(255,200,80,.8); transform: scale(1.08); }
+  .grid { position: relative; display: grid; grid-template-columns: repeat(5, 1fr); gap: 3px; padding: 4px; background: radial-gradient(100% 70% at 50% 0%, rgba(6,60,56,.92), rgba(2,22,20,.95)); overflow: hidden; }
+  .col { display: grid; grid-template-rows: repeat(4, auto); gap: 5px; }
+  .cell { width: 100%; aspect-ratio: 276 / 392; position: relative; }
+  .cell img { width: 100%; height: 100%; display: block; -webkit-user-drag: none; filter: drop-shadow(0 2px 2px rgba(0,0,0,.4)); }
+  .cell.drop { animation: drop calc(320ms * var(--ms)) cubic-bezier(.3,1.4,.5,1) both; }
+  @keyframes drop { from { transform: translateY(-120%); opacity: 0; } to { transform: none; opacity: 1; } }
+  .cell.hit img { animation: hit calc(260ms * var(--ms)) ease-in-out 2 alternate; filter: drop-shadow(0 0 8px #ffd36b) drop-shadow(0 0 3px #fff); }
+  @keyframes hit { to { transform: scale(1.1); } }
+  .cell.gone { transform: scale(0); opacity: 0; transition: all calc(200ms * var(--ms)) ease-in; }
+  .result { height: 28px; text-align: center; font-weight: 900; font-size: 18px; color: #fff; text-shadow: 0 2px 6px rgba(0,0,0,.4); }
+  /* Coin shower (big wins) and sparkles on winning tiles */
+  .coin { position: fixed; top: -40px; z-index: 6; width: 26px; height: 26px; border-radius: 50%; pointer-events: none; background: radial-gradient(circle at 35% 30%, #fff6c8, #ffcf4a 45%, #c98a12); border: 2px solid #8a5a00; box-shadow: inset 0 0 0 3px rgba(255,255,255,.25);
+    animation: fall linear forwards; }
+  @keyframes fall { to { transform: translateY(110vh) rotate(720deg); } }
+  .twinkle { position: absolute; z-index: 2; width: 6px; height: 6px; border-radius: 50%; background: #fff; box-shadow: 0 0 10px 3px #ffd36b; pointer-events: none; animation: twinkle .6s ease-out forwards; }
+  @keyframes twinkle { to { transform: translate(var(--dx), var(--dy)) scale(.2); opacity: 0; } }
+  .result.big { color: var(--gold); font-size: 22px; }
+  .burst { position: absolute; inset: 0; display: grid; place-items: center; pointer-events: none; z-index: 3; }
+  .burst { background: radial-gradient(closest-side, rgba(0,0,0,.55), transparent); }
+  .burst div { width: 112%; text-align: center; animation: pop .45s cubic-bezier(.3,1.6,.5,1); }
+  .burst img { width: 100%; display: block; filter: drop-shadow(0 6px 14px rgba(0,0,0,.6)); }
+  .burst b { display: inline-block; margin-top: -4%; padding: 4px 18px; border-radius: 999px; background: rgba(3,26,29,.85); border: 2px solid var(--gold); color: var(--gold); font-size: 24px; font-weight: 900; }
+  @keyframes pop { from { transform: scale(.4); opacity: 0; } }
+
+  /* Bet + spin */
+  .controls { display: grid; grid-template-columns: minmax(0, 1fr) auto 62px; gap: 10px; align-items: center; padding: 0 4px 4px; }
+  .bet { display: flex; flex-direction: column; gap: 6px; padding: 8px; border-radius: 14px; background: var(--glass); border: 1px solid var(--hair); }
+  .amt { display: grid; grid-template-columns: 34px 1fr 34px; gap: 4px; height: 32px; }
+  .amt button { border: 0; border-radius: 9px; background: rgba(255,255,255,.08); color: var(--muted); font-weight: 900; }
+  .amt #amount { min-width: 0; border: 0; border-radius: 9px; background: rgba(0,0,0,.25); color: var(--text); font-size: 15px; font-weight: 800; }
+  .quick { display: grid; grid-template-columns: repeat(4, 1fr) 1.3fr; gap: 4px; }
+  .quick button { height: 24px; border: 0; border-radius: 7px; background: rgba(255,255,255,.06); color: var(--muted); font-size: 11.5px; font-weight: 700; }
+  .quick button[aria-pressed="true"] { background: rgba(8,201,217,.32); color: var(--text); }
+  /* Round gold spin button: a coin with a jade centre and a turning arrow */
+  .spin { width: 80px; height: 80px; border-radius: 50%; border: 0; padding: 0; display: grid; place-items: center;
+    background: radial-gradient(circle at 50% 45%, #1fd0c4, #0a7d78 60%, #05504c 100%); box-shadow: 0 0 0 5px #ffcf4a, 0 0 0 8px #8a5a00, 0 8px 22px rgba(0,0,0,.5), 0 0 26px rgba(255,200,80,.45), inset 0 3px 6px rgba(255,255,255,.35); }
+  .spin svg { width: 42px; height: 42px; stroke: #fff; fill: none; stroke-width: 2.6; stroke-linecap: round; stroke-linejoin: round; filter: drop-shadow(0 2px 2px rgba(0,0,0,.4)); }
+  .spin.busy svg { animation: turn .7s linear infinite; }
+  @keyframes turn { to { transform: rotate(360deg); } }
+  .spin:active:not(:disabled) { transform: scale(.95); }
+  .spin:disabled { filter: saturate(.5) brightness(.8); }
+  .toggles { display: grid; grid-template-rows: 1fr 1fr; gap: 6px; }
+  .tog { height: 30px; border: 0; border-radius: 10px; font-size: 12px; font-weight: 900; letter-spacing: .06em; color: var(--muted); background: var(--glass); box-shadow: inset 0 0 0 1px var(--hair); }
+  .tog[aria-pressed="true"] { color: #fff; background: linear-gradient(180deg, #23d6e4, #0a7f8c); box-shadow: 0 4px 14px rgba(8,201,217,.4); }
+  .tog:disabled { opacity: .5; }
+
+  /* Number pad (Android's keyboard doesn't open reliably inside the game window) */
+  .pad { position: fixed; inset: 0; z-index: 8; display: none; align-items: flex-end; background: rgba(0,0,0,.5); }
+  .pad.show { display: flex; }
+  .pad-card { width: 100%; padding: 14px 14px calc(14px + env(safe-area-inset-bottom)); border-radius: 18px 18px 0 0; background: #07363b; border-top: 1px solid var(--hair-2); display: grid; gap: 8px; }
+  .pad-title { color: var(--muted); font-size: 12px; font-weight: 700; text-align: center; }
+  .pad-val { height: 44px; display: grid; place-items: center; border-radius: 12px; background: rgba(0,0,0,.3); font-size: 24px; font-weight: 900; color: var(--gold); }
+  .pad-keys { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+  .pad-keys button { height: 46px; border: 0; border-radius: 12px; background: rgba(255,255,255,.08); color: var(--text); font-size: 20px; font-weight: 800; }
+  .pad-keys button:active { background: rgba(255,255,255,.16); }
+  .pad-keys .ok { background: linear-gradient(180deg, #ffe7a0, #ffb63c); color: #3a2400; font-size: 16px; }
+
+  /* Help */
+  .panel { position: fixed; inset: 0; z-index: 5; display: flex; flex-direction: column; gap: 10px; padding: 14px 16px; background: linear-gradient(180deg, #0d4a50, var(--bg) 45%); transform: translateY(100%); transition: transform .28s cubic-bezier(.2,.8,.2,1); }
+  .panel.show { transform: none; }
+  .panel-head { display: flex; align-items: center; gap: 10px; }
+  .panel-head h2 { flex: 1; margin: 0; font-size: 16px; font-weight: 700; }
+  .panel .scroll { overflow-y: auto; display: grid; gap: 10px; }
+  .pays { list-style: none; margin: 0; padding: 0; }
+  .pays li { display: flex; align-items: center; gap: 10px; padding: 6px 2px; border-bottom: 1px solid var(--hair); }
+  .pays li img { width: 30px; height: 43px; flex: none; object-fit: contain; }
+  .pays .x { flex: 1; display: grid; grid-template-columns: repeat(3, 1fr); text-align: center; font-weight: 800; color: var(--gold); font-size: 13px; }
+  .pays .x i { display: block; font-style: normal; font-size: 10px; color: var(--muted); font-weight: 600; }
+  .note { margin: 0; color: var(--muted); font-size: 12.5px; line-height: 1.5; }
+  .note b { color: var(--text); }
+  .toast { position: fixed; z-index: 7; left: 50%; bottom: 120px; transform: translate(-50%, 6px); background: #07363b; border: 1px solid var(--hair-2); padding: 9px 14px; border-radius: 12px; opacity: 0; transition: opacity .2s, transform .2s; pointer-events: none; max-width: calc(100% - 32px); text-align: center; }
+  .toast.show { opacity: 1; transform: translate(-50%, 0); }
+  @media (prefers-reduced-motion: reduce) { :root { --ms: .01; } }
+</style>
+</head>
+<body>
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <symbol id="i-coin" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5v9M9.5 10c0-1.2 1.1-2 2.5-2s2.5.7 2.5 1.8c0 2.6-5 1.6-5 4.3 0 1.1 1.1 1.9 2.5 1.9s2.5-.8 2.5-2"/></symbol>
+    <symbol id="i-help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M9.6 9.6a2.5 2.5 0 1 1 3.4 2.3c-.6.3-1 .8-1 1.5v.6"/><path d="M12 16.8v.2"/></symbol>
+    <symbol id="i-sound" viewBox="0 0 24 24"><path d="M4 9.5h3l4.5-4v13l-4.5-4H4z"/><path d="M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11"/></symbol>
+    <symbol id="i-mute" viewBox="0 0 24 24"><path d="M4 9.5h3l4.5-4v13l-4.5-4H4z"/><path d="M16 9.5l5 5M21 9.5l-5 5"/></symbol>
+    <symbol id="i-min" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></symbol>
+    <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+  </svg>
+
+  <header>
+    <div class="balance" aria-label="Your coins"><svg class="i"><use href="#i-coin"/></svg><span id="balance">–</span></div>
+    <span class="spacer"></span>
+    <button class="ghost" id="openHelp" aria-label="How to play and paytable"><svg class="i"><use href="#i-help"/></svg></button>
+    <button class="ghost" id="soundBtn"><svg class="i"><use id="soundIcon" href="#i-sound"/></svg></button>
+    <button class="ghost" id="minimizeGame" aria-label="Minimize game" hidden><svg class="i"><use href="#i-min"/></svg></button>
+    <button class="ghost" id="closeGame" aria-label="Close game" hidden><svg class="i"><use href="#i-close"/></svg></button>
+  </header>
+
+  <div class="scene" aria-hidden="true" id="scene">
+  </div>
+  <div class="board">
+    <div class="ladder" id="ladder" aria-label="Win multiplier for each tumble"></div>
+    <div class="stage">
+      <div class="framed"><div class="grid" id="grid" aria-label="Tiles"></div></div>
+      <div class="title">MAHJONG TILES</div>
+    </div>
+    <div class="result" id="result" aria-live="polite"></div>
+  </div>
+
+  <div class="controls">
+    <div class="bet">
+      <div class="amt">
+        <button id="minus" aria-label="Lower bet">−</button>
+        <button id="amount" aria-label="Bet: tap to enter any amount">100</button>
+        <button id="plus" aria-label="Raise bet">+</button>
+      </div>
+      <div class="quick" id="quick"></div>
+    </div>
+    <button class="spin" id="spin" aria-label="Spin" disabled><svg viewBox="0 0 24 24"><path d="M20 12a8 8 0 0 1-14.3 4.9"/><path d="M4 12a8 8 0 0 1 14.3-4.9"/><path d="M18.6 3.5v3.8h-3.8"/><path d="M5.4 20.5v-3.8h3.8"/></svg></button>
+    <div class="toggles">
+      <button class="tog" id="fast" aria-pressed="false">FAST</button>
+      <button class="tog" id="auto" aria-pressed="false" disabled>AUTO</button>
+    </div>
+  </div>
+
+  <div class="panel" id="helpPanel" role="dialog" aria-label="How to play">
+    <div class="panel-head"><h2>How to play</h2><button class="ghost" id="closeHelp" aria-label="Close"><svg class="i"><use href="#i-close"/></svg></button></div>
+    <div class="scroll">
+      <p class="note" id="rules"></p>
+      <ul class="pays" id="pays"></ul>
+      <p class="note" id="fair"></p>
+    </div>
+  </div>
+  <div class="toast" id="toast" role="status"></div>
+  <div class="pad" id="pad" role="dialog" aria-label="Enter bet amount">
+    <div class="pad-card">
+      <div class="pad-title" id="padTitle">Enter your bet</div>
+      <div class="pad-val" id="padVal" aria-live="polite">0</div>
+      <div class="pad-keys" id="padKeys">
+        <button>1</button><button>2</button><button>3</button><button>4</button><button>5</button><button>6</button>
+        <button>7</button><button>8</button><button>9</button><button data-k="del" aria-label="Delete">⌫</button><button>0</button><button class="ok" data-k="ok">OK</button>
+      </div>
+    </div>
+  </div>
+
+<script src="/games/socket.io.min.js"></script>
+<script>
+'use strict';
+const $ = (id) => document.getElementById(id);
+const num = (n) => Number(n).toLocaleString('en-IN');
+const wait = (ms) => new Promise((r) => setTimeout(r, ms * speed()));
+const speed = () => (fast ? 0.45 : 1) * (matchMedia('(prefers-reduced-motion: reduce)').matches ? 0.01 : 1);
+function toast(msg) { const t = $('toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove('show'), 2200); }
+
+// ---------- tiles: painted art (art/tiles/<name>.webp), loaded up front so a tumble never shows a half-loaded tile ----------
+const NAMES = { dots2: 'Two Dots', dots5: 'Five Dots', bamboo3: 'Three Bamboo', bamboo6: 'Six Bamboo', wan3: 'Three Characters', wan8: 'Eight Characters', white: 'White Dragon', green: 'Green Dragon', red: 'Red Dragon', wild: 'Wild' };
+const TILES = Object.keys(NAMES);
+TILES.forEach((t) => { new Image().src = `art/tiles/${t}.webp`; });
+new Image().src = 'art/bigwin.webp';
+const tileImg = (t) => `<img src="art/tiles/${t}.webp" alt="${NAMES[t]}" draggable="false">`;
+const anyTile = (col) => { const pool = col === 0 || col === 4 ? TILES.filter((t) => t !== 'wild') : TILES; return pool[Math.floor(Math.random() * pool.length)]; };
+
+for (let i = 0; i < 14; i++) { // drifting sparkles
+  const sp = document.createElement('span'); sp.className = 'spark';
+  sp.style.left = `${Math.random() * 100}%`; sp.style.animationDuration = `${9 + Math.random() * 9}s`; sp.style.animationDelay = `${-Math.random() * 18}s`;
+  $('scene').append(sp);
+}
+function coinShower(n) {
+  for (let i = 0; i < n; i++) {
+    const c = document.createElement('span'); c.className = 'coin';
+    c.style.left = `${Math.random() * 100}vw`; c.style.animationDuration = `${1.4 + Math.random() * 1.2}s`; c.style.animationDelay = `${Math.random() * .8}s`;
+    document.body.append(c); setTimeout(() => c.remove(), 3500);
+  }
+}
+function twinkle(el) {
+  const g = $('grid').getBoundingClientRect(), r = el.getBoundingClientRect();
+  for (let i = 0; i < 3; i++) {
+    const t = document.createElement('span'); t.className = 'twinkle';
+    t.style.left = `${r.left - g.left + r.width / 2}px`; t.style.top = `${r.top - g.top + r.height / 2}px`;
+    t.style.setProperty('--dx', `${(Math.random() - .5) * 60}px`); t.style.setProperty('--dy', `${(Math.random() - .5) * 60}px`);
+    $('grid').append(t); setTimeout(() => t.remove(), 700);
+  }
+}
+
+let game = null, amount = 100, spinning = false, fast = false, auto = false;
+let grid = Array.from({ length: 5 }, (_, c) => Array.from({ length: 4 }, () => anyTile(c)));
+
+// Draws the grid; `fresh[c]` = how many tiles at the top of column c just dropped in (all of them when undefined).
+function render(g, fresh) {
+  $('grid').style.setProperty('--ms', String(speed()));
+  $('grid').innerHTML = g.map((col, c) => `<div class="col">${col.map((t, r) => {
+    const drop = fresh === undefined || r < fresh[c];
+    return `<div class="cell${drop ? ' drop' : ''}" data-c="${c}" data-r="${r}" style="animation-delay:${drop ? (fresh === undefined ? c * 70 + (3 - r) * 25 : (fresh[c] - 1 - r) * 40) * speed() : 0}ms">${tileImg(t)}</div>`;
+  }).join('')}</div>`).join('');
+}
+render(grid, []);
+
+function ladder(on) { [...$('ladder').children].forEach((s, i) => s.classList.toggle('on', i === on)); }
+
+// Plays the server's steps back: drop, burst the winners, climb the ladder, tumble, repeat.
+async function playSteps(steps) {
+  let total = 0;
+  for (let k = 0; k < steps.length; k++) {
+    const s = steps[k];
+    if (k === 0) { render(s.grid); sound.drop(); await wait(650); }
+    else { // tumble: the new tiles at the top of each column are as many as burst there
+      const fresh = [0, 0, 0, 0, 0]; steps[k - 1].burst.forEach(([c]) => fresh[c]++);
+      render(s.grid, fresh); sound.drop(); await wait(420);
+    }
+    if (!s.wins.length) break;
+    ladder(Math.min(k, game.ladder.length - 1));
+    const cells = s.burst.map(([c, r]) => $('grid').querySelector(`[data-c="${c}"][data-r="${r}"]`));
+    cells.forEach((el) => { el.classList.add('hit'); twinkle(el); });
+    total += s.units;
+    const coins = Math.floor((amount * total) / game.unitsPerBet);
+    $('result').textContent = coins ? `WIN ${num(coins)}${s.mult > 1 ? ` · ×${s.mult}` : ''}` : 'Small win';
+    sound.win(k); await wait(560);
+    cells.forEach((el) => el.classList.add('gone'));
+    await wait(230);
+  }
+}
+
+// ---------- bet ----------
+const steps = () => game?.chips ?? [100, 1000, 10000, 100000];
+function setAmount(n) {
+  amount = Math.max(game?.minBet ?? 20, Math.min(game?.maxBet ?? 100000, n));
+  $('amount').textContent = num(amount);
+  $('quick').querySelectorAll('button[data-v]').forEach((b) => b.setAttribute('aria-pressed', String(Number(b.dataset.v) === amount)));
+  $('custom')?.setAttribute('aria-pressed', String(!steps().includes(amount)));
+}
+let typed = '';
+function openPad() {
+  typed = ''; $('padVal').textContent = '0';
+  $('padTitle').textContent = `Enter your bet (${num(game?.minBet ?? 20)} – ${num(game?.maxBet ?? 100000)})`;
+  $('pad').classList.add('show');
+}
+$('pad').onclick = (e) => { if (e.target === $('pad')) $('pad').classList.remove('show'); };
+$('padKeys').onclick = (e) => {
+  const b = e.target.closest('button'); if (!b) return;
+  if (b.dataset.k === 'ok') { if (typed) setAmount(Number(typed)); $('pad').classList.remove('show'); return; }
+  typed = b.dataset.k === 'del' ? typed.slice(0, -1) : (typed + b.textContent).replace(/^0+/, '').slice(0, 8);
+  $('padVal').textContent = typed ? num(typed) : '0';
+};
+$('amount').onclick = openPad;
+$('minus').onclick = () => { const lower = steps().filter((c) => c < amount); setAmount(lower.length ? lower.at(-1) : amount); };
+$('plus').onclick = () => { const higher = steps().find((c) => c > amount); setAmount(higher ?? amount); };
+
+// ---------- spin ----------
+// One spin; resolves to its payout ÷ bet, or null when it didn't go through (auto stops then).
+async function spin() {
+  if (spinning || !game) return null;
+  spinning = true; $('spin').disabled = true; $('spin').classList.add('busy');
+  $('result').textContent = ''; $('result').className = 'result'; ladder(-1);
+  // Never retried: a spin isn't idempotent.
+  const r = await socket.timeout(8000).emitWithAck('mahjong:spin', { amount }).catch(() => null);
+  if (!r?.ok) {
+    spinning = false; $('spin').disabled = auto; $('spin').classList.remove('busy');
+    toast(!r ? 'Connection is slow. Check your balance before spinning again' : r.error?.code === 'INSUFFICIENT_COINS' ? 'Not enough coins' : r.error?.message || 'That didn’t work');
+    return null;
+  }
+  const d = r.data;
+  $('balance').textContent = num(d.balance - d.payout); // the bet leaves now; the win lands at the end
+  await playSteps(d.steps);
+  grid = d.steps.at(-1).grid;
+  $('balance').textContent = num(d.balance);
+  const x = d.payout / amount;
+  if (d.payout) {
+    $('result').textContent = d.capped ? `MAX WIN ${num(d.payout)}` : `WIN ${num(d.payout)}`;
+    if (x >= 20) { $('result').classList.add('big'); await bigWin(x >= 50 ? 'MEGA WIN' : 'BIG WIN', d.payout); }
+  } else $('result').textContent = 'No win, try again';
+  spinning = false; $('spin').disabled = auto; $('spin').classList.remove('busy');
+  return x;
+}
+async function bigWin(label, coins) {
+  const b = document.createElement('div'); b.className = 'burst';
+  b.innerHTML = `<div><img src="art/bigwin.webp" alt="${label}"><b>+${num(coins)}</b></div>`;
+  $('grid').append(b); sound.big(); coinShower(label === 'MEGA WIN' ? 40 : 22);
+  await wait(1800); b.remove();
+}
+$('spin').onclick = spin;
+
+// AUTO: spins until tapped again, a spin fails (coins, connection), or a win of 100× or more.
+function setAuto(on) {
+  auto = on;
+  $('auto').setAttribute('aria-pressed', String(on)); $('auto').textContent = on ? 'STOP' : 'AUTO';
+  $('spin').disabled = on || spinning || !game;
+}
+$('auto').onclick = async () => {
+  if (auto) return setAuto(false);
+  setAuto(true);
+  while (auto) {
+    const x = await spin();
+    if (x === null || x >= 100) { setAuto(false); break; }
+    if (auto) await wait(600);
+  }
+};
+$('fast').onclick = () => { fast = !fast; $('fast').setAttribute('aria-pressed', String(fast)); };
+
+// ---------- help ----------
+function fillHelp() {
+  const x = (u) => `×${+(u / game.unitsPerBet).toFixed(2)}`;
+  $('rules').innerHTML = `<b>Ways to win.</b> A tile pays when it shows in columns 1, 2 and 3 (and on) side by side, in any row. Two of it in a column count twice, so wins multiply. The gold <b>胡 Wild</b> (columns 2–4 only) stands in for any tile.<br><br>`
+    + `<b>Tumbles.</b> Winning tiles burst and new ones fall in. Each win in the same spin pays more: <b>${game.ladder.map((m) => '×' + m).join(' → ')}</b> (the last step repeats).<br><br>`
+    + `<b>Pays</b> (× your bet, for each way):`;
+  $('pays').innerHTML = Object.entries(game.pays).reverse().map(([t, p]) =>
+    `<li>${tileImg(t)}<div class="x">${p.map((u, i) => `<span>${x(u)}<i>${i + 3} in a row</i></span>`).join('')}</div></li>`).join('');
+  $('fair').innerHTML = `<b>Fair play.</b> Every tile is drawn by the server at random, the same for everyone, whatever you bet. Over many spins the game pays back about <b>${Math.round(game.rtp * 100)}%</b> of what is bet. One spin pays at most <b>${num(game.maxWin)}×</b> your bet. Wins are paid in whole coins (rounded down).`;
+}
+$('openHelp').onclick = () => $('helpPanel').classList.add('show');
+$('closeHelp').onclick = () => $('helpPanel').classList.remove('show');
+
+// ---------- sound: short Web Audio effects, kept quiet ----------
+const sound = (() => {
+  let ctx = null, on = true;
+  try { on = localStorage.getItem('mahjong.sound') !== 'off'; } catch {}
+  const ensure = () => { if (!ctx) { try { ctx = new AudioContext(); } catch {} } return ctx; };
+  const tone = (f, at, dur, vol, type = 'triangle') => {
+    if (!on || !ensure()) return;
+    const o = ctx.createOscillator(), g = ctx.createGain(), t = ctx.currentTime + at;
+    o.type = type; o.frequency.value = f; g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(vol, t + .005); g.gain.exponentialRampToValueAtTime(.0001, t + dur);
+    o.connect(g).connect(ctx.destination); o.start(t); o.stop(t + dur + .02);
+  };
+  return {
+    get on() { return on; },
+    set(v) { on = v; try { localStorage.setItem('mahjong.sound', v ? 'on' : 'off'); } catch {} },
+    start() { ensure()?.resume?.(); }, suspend() { ctx?.suspend(); }, resume() { ctx?.resume(); },
+    drop() { [0, .05, .1].forEach((d) => tone(900 + Math.random() * 300, d, .05, .05, 'square')); }, // tile clacks
+    win(k) { [523, 659, 784].forEach((f, i) => tone(f * (1 + k * .12), i * .06, .25, .08)); },
+    big() { [784, 988, 1175, 1568, 1976].forEach((f, i) => tone(f, i * .1, .4, .09)); },
+  };
+})();
+function renderSound() {
+  $('soundIcon').setAttribute('href', sound.on ? '#i-sound' : '#i-mute');
+  $('soundBtn').setAttribute('aria-label', sound.on ? 'Sound on. Turn off' : 'Sound off. Turn on');
+}
+$('soundBtn').onclick = () => { sound.set(!sound.on); renderSound(); };
+renderSound();
+document.addEventListener('pointerdown', () => sound.start(), { once: true });
+let hostHidden = false;
+document.addEventListener('visibilitychange', () => (document.hidden ? sound.suspend() : !hostHidden && sound.resume()));
+window.voyaVisibility = (visible) => { hostHidden = !visible; visible ? sound.resume() : sound.suspend(); }; // auto keeps spinning while minimized
+
+// ---------- host app ----------
+const pendingToken = [];
+window.voyaToken = (t) => pendingToken.splice(0).forEach((r) => r(t));
+function getToken() {
+  if (!window.ReactNativeWebView) return Promise.resolve(new URLSearchParams(location.hash.slice(1)).get('token') || '');
+  return new Promise((r) => { pendingToken.push(r); window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'token' })); });
+}
+if (window.ReactNativeWebView) {
+  $('closeGame').hidden = false; $('closeGame').onclick = () => window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'close' }));
+  $('minimizeGame').hidden = false; $('minimizeGame').onclick = () => window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'minimize' }));
+}
+
+// ---------- socket ----------
+const socket = io({ path: '/socket.io/', transports: ['websocket'], auth: (cb) => getToken().then((token) => cb({ token })) });
+socket.on('connect', async () => {
+  const r = await socket.timeout(8000).emitWithAck('mahjong:join', {}).catch(() => null);
+  if (!r?.ok) return toast(r?.error?.message ?? 'Could not open Mahjong Tiles');
+  game = r.data;
+  $('balance').textContent = num(game.balance);
+  $('ladder').innerHTML = game.ladder.map((m) => `<span>×${m}</span>`).join('');
+  $('quick').innerHTML = game.chips.map((c) => `<button data-v="${c}">${c >= 1000 ? c / 1000 + 'K' : c}</button>`).join('') + '<button id="custom">Custom</button>';
+  $('quick').querySelectorAll('button[data-v]').forEach((b) => (b.onclick = () => setAmount(Number(b.dataset.v))));
+  $('custom').onclick = openPad;
+  setAmount(amount); fillHelp();
+  if (!spinning) $('spin').disabled = auto;
+  $('auto').disabled = false;
+});
+socket.on('connect_error', () => { if (!game) toast("Can't reach the game. Retrying…"); });
+</script>
+</body>
+</html>

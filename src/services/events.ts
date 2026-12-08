@@ -117,9 +117,11 @@ async function totals(e: Event, c: EventCounting, opts: { limit?: number; userId
           ? sql`l.entry_type = 'SLOT_WIN'`
           : c.game === "ROULETTE"
           ? sql`l.entry_type = 'ROULETTE_WIN'`
+          : c.game === "MAHJONG"
+          ? sql`l.entry_type = 'MAHJONG_WIN'`
           : c.game === "GREEDY_JUNGLE" || c.game === "GREEDY_GALAXY"
             ? sql`l.entry_type = 'GREEDY_WIN' and l.reference_id in (select id::text from greedy_rounds where game = ${GREEDY_SKIN[c.game]})`
-            : sql`l.entry_type in ('GREEDY_WIN', 'ROCKET_WIN', 'SLOT_WIN', 'ROULETTE_WIN')`;
+            : sql`l.entry_type in ('GREEDY_WIN', 'ROCKET_WIN', 'SLOT_WIN', 'ROULETTE_WIN', 'MAHJONG_WIN')`;
       q = sql`select l.user_id::text as key ${day("l.created_at")} as day, sum(l.amount)::float8 as value from wallet_ledger l
         where ${games} and l.created_at >= ${e.startsAt} and l.created_at < ${to}${peopleFilters(c, "l.user_id")}${mine("l.user_id")}
         group by 1, 2 order by value desc ${limit}`;

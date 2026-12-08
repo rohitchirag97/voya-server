@@ -6,7 +6,7 @@ import { AppError } from "../lib/errors";
 
 // Settles one play of a single-player game (slots, roulette) in one transaction: takes the stake, pays the win.
 // The wallet ledger is the record: a <GAME>_BET row and, when it pays, a <GAME>_WIN row, both referencing the play id.
-export async function settlePlay(userId: string, game: "SLOT" | "ROULETTE", stake: number, payout: number) {
+export async function settlePlay(userId: string, game: "SLOT" | "ROULETTE" | "MAHJONG", stake: number, payout: number) {
   const playId = randomUUID();
   const balance = await db.transaction(async (tx) => {
     const [wallet] = await tx
