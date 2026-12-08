@@ -4802,6 +4802,12 @@ describe("mahjong tiles", () => {
       balance += r.payout - 1000;
       expect(r.balance).toBe(balance);
     }
+    // The winners board adds up today's spins from the ledger: 15 bets of 1,000, and everything they paid.
+    const board = (await emit(sa, "instant:winners", { game: "MAHJONG", period: "day" })).data;
+    const mine = board.rows.find((r: any) => r.userId === a.id) ?? board.me;
+    expect(mine).toMatchObject({ bet: 15_000, won: balance - 100_000 + 15_000 });
+    expect(board.players).toBeGreaterThanOrEqual(1);
+    expect((await emit(sa, "instant:winners", { game: "SLOT", period: "month" })).data.rows.some((r: any) => r.userId === a.id)).toBe(false);
     await setCoins(a.id, 50);
     expect((await emit(sa, "mahjong:spin", { amount: 100 })).error.code).toBe("INSUFFICIENT_COINS");
   });

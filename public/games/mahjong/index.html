@@ -182,6 +182,7 @@
   </div>
 
 <script src="/games/socket.io.min.js"></script>
+<script src="/games/winners.js"></script>
 <script>
 'use strict';
 const $ = (id) => document.getElementById(id);
@@ -392,6 +393,7 @@ if (window.ReactNativeWebView) {
 
 // ---------- socket ----------
 const socket = io({ path: '/socket.io/', transports: ['websocket'], auth: (cb) => getToken().then((token) => cb({ token })) });
+voyaWinners(socket, 'MAHJONG'); // the trophy: top winners today / this month
 socket.on('connect', async () => {
   const r = await socket.timeout(8000).emitWithAck('mahjong:join', {}).catch(() => null);
   if (!r?.ok) return toast(r?.error?.message ?? 'Could not open Mahjong Tiles');

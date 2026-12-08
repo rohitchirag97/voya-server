@@ -11,6 +11,7 @@ import { authenticate, loadUser } from "./services/auth";
 import * as chat from "./services/chat";
 import * as gifts from "./services/gifts";
 import * as greedy from "./services/greedy";
+import * as instantGame from "./services/instantGame";
 import * as ludo from "./services/ludo";
 import * as pool from "./services/pool";
 import * as draw from "./services/draw";
@@ -255,6 +256,8 @@ io.on("connection", (socket: Socket) => {
   // Roulette: same, one spin at a time.
   handle("roulette:join", async (user) => (await assertCanPlay(user), roulette.getState(user.id)));
   handle("roulette:spin", async (user, p) => (await assertCanPlay(user), roulette.spin(user, roulette.spinSchema.parse(p))));
+  // Top winners of Lucky Slots, Roulette or Mahjong Tiles, today or this month.
+  handle("instant:winners", (user, p) => instantGame.winners(user.id, instantGame.winnersSchema.parse(p)));
 
   socket.on("room:typing", (p) => {
     const roomId = typeof p?.roomId === "string" ? p.roomId : "";

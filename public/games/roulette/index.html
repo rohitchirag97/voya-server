@@ -149,6 +149,7 @@
   <div class="toast" id="toast" role="status"></div>
 
 <script src="/games/socket.io.min.js"></script>
+<script src="/games/winners.js"></script>
 <script>
 'use strict';
 const $ = (id) => document.getElementById(id);
@@ -316,6 +317,7 @@ drawWheel(); drawTable(); drawChips(); drawBets();
 
 // ---------- socket ----------
 const socket = io({ path: '/socket.io/', transports: ['websocket'], auth: (cb) => getToken().then((token) => cb({ token })) });
+voyaWinners(socket, 'ROULETTE'); // the trophy: top winners today / this month
 socket.on('connect', async () => {
   const r = await socket.timeout(8000).emitWithAck('roulette:join', {}).catch(() => null);
   if (!r?.ok) return toast('Could not open Roulette');
