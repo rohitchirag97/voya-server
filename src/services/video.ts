@@ -1,9 +1,9 @@
 import { eq } from "drizzle-orm";
 import { db } from "../db";
-import { rooms, type User, type VideoState } from "../db/schema";
+import { rooms, type User, type VideoItem, type VideoState } from "../db/schema";
 import { emitToRoom } from "../io";
 import { AppError } from "../lib/errors";
-import { assertRoomAdmin, getRoom, systemMessage } from "./rooms";
+import { assertMember, assertRoomAdmin, getRoom, lockRoom, systemMessage } from "./rooms";
 
 // Video mode for a room: a shared YouTube player under the seat row (like the Ludo board). The owner/admins switch it on,
 // pick a video in the app's YouTube browser and pause/resume; everyone watches in sync. Phones work out the current position from `position`,
@@ -35,6 +35,23 @@ async function current(roomId: string) {
   return room.video;
 }
 
+export const QUEUE_MAX = 5;
+
+// Read-change-write of the room's video under the room row lock: every phone reports "ended" at once, and admins may
+// queue at the same moment, so changes must not trample each other. fn returns null for "nothing to change".
+async function change(roomId: string, fn: (v: VideoState) => VideoState | null) {
+  const [video, changed] = await db.transaction(async (tx) => {
+    const room = await lockRoom(tx, roomId);
+    if (!room.video) throw new AppError("VIDEO_OFF", 409, "Video mode isn't on in this room");
+    const next = fn(room.video);
+    if (next) await tx.update(rooms).set({ video: next }).where(eq(rooms.id, roomId));
+    return [next ?? room.video, !!next] as const;
+  });
+  if (changed) emitToRoom(roomId, "room:video", { roomId, video });
+  return { video };
+}
+const startItem = (v: VideoState, item: VideoItem): VideoState => ({ ...v, ...item, duration: item.duration ?? 0, position: 0, playing: true, at: new Date().toISOString() });
+
 // Where the video is right now, in seconds.
 const positionNow = (v: VideoState) => v.position + (v.playing ? Math.max(0, Date.now() - Date.parse(v.at)) / 1000 : 0);
 
@@ -56,12 +73,12 @@ export async function setMode(actor: User, roomId: string, on: boolean) {
   return result;
 }
 
-// Plays a YouTube video from the start, for everyone.
-export async function play(actor: User, roomId: string, videoId: string) {
+// Plays a YouTube video from the start, for everyone (the queue and loop setting stay).
+export async function play(actor: User, roomId: string, videoId: string, duration?: number) {
   await assertRoomAdmin(roomId, actor.id);
   await current(roomId);
   const title = await videoTitle(videoId);
-  const result = await save(roomId, { videoId, title, position: 0, playing: true, at: new Date().toISOString() });
+  const result = await change(roomId, (v) => startItem(v, { videoId, title, duration }));
   await systemMessage(roomId, `${actor.displayName} is playing "${title}"`, { kind: "VIDEO", userId: actor.id });
   return result;
 }
@@ -72,4 +89,43 @@ export async function control(actor: User, roomId: string, playing: boolean, pos
   const v = await current(roomId);
   if (!v.videoId) throw new AppError("NO_VIDEO", 409, "Pick a video first");
   return save(roomId, { ...v, playing, position: position ?? positionNow(v), at: new Date().toISOString() });
+}
+
+// Adds a video to play after the current one (up to QUEUE_MAX waiting); with nothing playing yet it starts right away.
+export async function enqueue(actor: User, roomId: string, videoId: string, duration?: number) {
+  await assertRoomAdmin(roomId, actor.id);
+  await current(roomId);
+  const title = await videoTitle(videoId);
+  const result = await change(roomId, (v) => {
+    if (!v.videoId) return startItem(v, { videoId, title, duration });
+    if ((v.queue ?? []).length >= QUEUE_MAX) throw new AppError("QUEUE_FULL", 409, `The queue already has ${QUEUE_MAX} videos`);
+    return { ...v, queue: [...(v.queue ?? []), { videoId, title, duration }] };
+  });
+  await systemMessage(roomId, `${actor.displayName} queued "${title}"`, { kind: "VIDEO", userId: actor.id });
+  return result;
+}
+
+export async function unqueue(actor: User, roomId: string, index: number) {
+  await assertRoomAdmin(roomId, actor.id);
+  return change(roomId, (v) => (v.queue?.[index] ? { ...v, queue: v.queue.filter((_, i) => i !== index) } : null));
+}
+
+export async function setLoop(actor: User, roomId: string, loop: boolean) {
+  await assertRoomAdmin(roomId, actor.id);
+  return change(roomId, (v) => (!!v.loop === loop ? null : { ...v, loop }));
+}
+
+// `videoId` ended (any member's phone reports it) or an admin skips it: the next queued video plays; with none, it
+// starts again when looping, else stops at the start. Only the first report per play counts: the rest name a video
+// that's no longer on, or arrive before this play could have ended.
+export async function next(actor: User, roomId: string, videoId: string) {
+  const admin = await assertRoomAdmin(roomId, actor.id).then(() => true, () => false);
+  if (!admin) await assertMember(roomId, actor.id);
+  return change(roomId, (v) => {
+    if (v.videoId !== videoId) return null;
+    if (!admin && (!v.playing || positionNow(v) < (v.duration ? v.duration - 3 : 5))) return null;
+    const [head, ...rest] = v.queue ?? [];
+    if (head) return { ...startItem(v, head), queue: rest };
+    return { ...v, position: 0, playing: !!v.loop, at: new Date().toISOString() };
+  });
 }

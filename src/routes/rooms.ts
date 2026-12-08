@@ -183,9 +183,26 @@ roomRoutes.post("/rooms/:roomId/video", async (c) => {
   const { on } = await json(c, z.object({ on: z.boolean() }));
   return c.json(await video.setMode(c.get("user"), roomId(c), on));
 });
+const videoPick = z.object({ videoId: z.string().regex(video.VIDEO_ID), duration: z.number().min(0).max(86_400).optional() });
 roomRoutes.put("/rooms/:roomId/video", async (c) => {
+  const { videoId, duration } = await json(c, videoPick);
+  return c.json(await video.play(c.get("user"), roomId(c), videoId, duration));
+});
+// The queue (up to 5 next videos), loop, and moving on: an admin skips, or any member's player reports the end.
+roomRoutes.post("/rooms/:roomId/video/queue", async (c) => {
+  const { videoId, duration } = await json(c, videoPick);
+  return c.json(await video.enqueue(c.get("user"), roomId(c), videoId, duration));
+});
+roomRoutes.delete("/rooms/:roomId/video/queue/:index", async (c) =>
+  c.json(await video.unqueue(c.get("user"), roomId(c), z.coerce.number().int().min(0).max(video.QUEUE_MAX).parse(c.req.param("index")))),
+);
+roomRoutes.post("/rooms/:roomId/video/loop", async (c) => {
+  const { on } = await json(c, z.object({ on: z.boolean() }));
+  return c.json(await video.setLoop(c.get("user"), roomId(c), on));
+});
+roomRoutes.post("/rooms/:roomId/video/next", async (c) => {
   const { videoId } = await json(c, z.object({ videoId: z.string().regex(video.VIDEO_ID) }));
-  return c.json(await video.play(c.get("user"), roomId(c), videoId));
+  return c.json(await video.next(c.get("user"), roomId(c), videoId));
 });
 roomRoutes.post("/rooms/:roomId/video/playback", async (c) => {
   const b = await json(c, z.object({ playing: z.boolean(), position: z.number().min(0).max(86_400).optional() }));

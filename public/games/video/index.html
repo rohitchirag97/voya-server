@@ -33,7 +33,7 @@
   // ?check=<id>: the app's pre-play test (muted, hidden): does YouTube let this video play here? Answers once.
   const check = new URLSearchParams(location.search).get('check');
   let checked = false;
-  const answer = (ok, code) => { if (!checked) { checked = true; tell({ type: 'check', ok, code }); } };
+  const answer = (ok, code, duration) => { if (!checked) { checked = true; tell({ type: 'check', ok, code, duration }); } };
   const failText = (code) => code === 101 || code === 150 ? 'Its owner only allows it on YouTube. Pick another one.' : 'It was removed or is private. Pick another one.';
   const tell = (msg) => window.ReactNativeWebView && window.ReactNativeWebView.postMessage(JSON.stringify(msg));
   const idle = (title, text) => {
@@ -53,9 +53,11 @@
       (state.playing ? player.loadVideoById : player.cueVideoById).call(player, { videoId: state.videoId, startSeconds: at });
       return;
     }
-    if (Math.abs(player.getCurrentTime() - at) > DRIFT) player.seekTo(at, true);
+    if (Math.abs(player.getCurrentTime() - at) > DRIFT) { player.seekTo(at, true); if (!state.playing) player.pauseVideo(); } // seeking an ended video starts it
     const ps = player.getPlayerState();
-    if (state.playing && ps !== YT.PlayerState.PLAYING && ps !== YT.PlayerState.BUFFERING && ps !== YT.PlayerState.ENDED) player.playVideo();
+    // An ended player restarts only when the room says it's back at an earlier point (loop, or played again); it used to stay stuck.
+    const over = ps === YT.PlayerState.ENDED && at >= player.getDuration() - 1;
+    if (state.playing && ps !== YT.PlayerState.PLAYING && ps !== YT.PlayerState.BUFFERING && !over) { if (ps === YT.PlayerState.ENDED) player.seekTo(at, true); player.playVideo(); }
     if (!state.playing && ps === YT.PlayerState.PLAYING) player.pauseVideo();
   }
 
@@ -88,7 +90,9 @@
           apply();
         },
         onStateChange: (e) => {
-          if (check) { if (e.data === YT.PlayerState.PLAYING) { answer(true); player.stopVideo(); } return; }
+          if (check) { if (e.data === YT.PlayerState.PLAYING) { answer(true, undefined, player.getDuration()); player.stopVideo(); } return; }
+          // The end: the server moves the room on (next queued video, loop, or stop); every phone says so, the first counts.
+          if (e.data === YT.PlayerState.ENDED && state && state.playing && state.videoId === loadedId) tell({ type: 'ended', videoId: loadedId });
           const d = player.getDuration(); // known once the video has loaded; the app's seek bar needs it
           if (d > 0) tell({ type: 'duration', videoId: loadedId, duration: d });
         },

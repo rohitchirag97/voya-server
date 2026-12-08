@@ -1771,6 +1771,31 @@ describe("video mode", () => {
       await nextEvent(sc, "connect");
       expect((await emit(sc, "room:join", { roomId })).data.video).toMatchObject({ playing: false, position: 42.5 });
 
+      // queue: admins only, up to 5; removing one by its place
+      const q = (id: string) => api("POST", `/rooms/${roomId}/video/queue`, host.token, { videoId: id, duration: 200 });
+      expect((await api("POST", `/rooms/${roomId}/video/queue`, b.token, { videoId: "queuedVid01" })).status).toBe(403);
+      for (const id of ["queuedVid01", "queuedVid02", "queuedVid03", "queuedVid04", "queuedVid05"]) expect((await q(id)).status).toBe(200);
+      expect((await q("queuedVid06")).body.error.code).toBe("QUEUE_FULL");
+      expect((await api("DELETE", `/rooms/${roomId}/video/queue/4`, host.token)).body.video.queue.map((x: any) => x.videoId)).toEqual(["queuedVid01", "queuedVid02", "queuedVid03", "queuedVid04"]);
+
+      // a member's "ended" only counts once the video could have ended; then the next one plays
+      const next = (t: string, id: string) => api("POST", `/rooms/${roomId}/video/next`, t, { videoId: id });
+      await api("PUT", `/rooms/${roomId}/video`, host.token, { videoId: "dQw4w9WgXcQ", duration: 100 });
+      expect((await next(b.token, "dQw4w9WgXcQ")).body.video.videoId).toBe("dQw4w9WgXcQ"); // too early: ignored
+      await api("POST", `/rooms/${roomId}/video/playback`, host.token, { playing: true, position: 99 });
+      const moved = await Promise.all([next(b.token, "dQw4w9WgXcQ"), next(c.token, "dQw4w9WgXcQ")]); // every phone reports
+      expect(moved.map((r) => r.body.video.videoId)).toEqual(["queuedVid01", "queuedVid01"]);
+      expect(moved[1].body.video).toMatchObject({ position: 0, playing: true, duration: 200, title: "Chai Songs" });
+      expect(moved[1].body.video.queue).toHaveLength(3);
+
+      // admins skip any time; with the queue empty it loops when on, else stops at the start
+      for (const id of ["queuedVid01", "queuedVid02", "queuedVid03"]) await next(host.token, id);
+      expect((await api("POST", `/rooms/${roomId}/video/loop`, b.token, { on: true })).status).toBe(403);
+      expect((await api("POST", `/rooms/${roomId}/video/loop`, host.token, { on: true })).body.video.loop).toBe(true);
+      expect((await next(host.token, "queuedVid04")).body.video).toMatchObject({ videoId: "queuedVid04", playing: true, position: 0, queue: [] });
+      await api("POST", `/rooms/${roomId}/video/loop`, host.token, { on: false });
+      expect((await next(host.token, "queuedVid04")).body.video).toMatchObject({ videoId: "queuedVid04", playing: false, position: 0 });
+
       expect((await api("POST", `/rooms/${roomId}/video`, host.token, { on: false })).body.video).toBeNull();
     } finally {
       globalThis.fetch = realFetch;
