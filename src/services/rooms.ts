@@ -948,6 +948,13 @@ async function markLeft(tx: Tx, roomId: string, userId: string, presence: "LEFT"
     .set({ presence, leftAt: new Date() })
     .where(and(eq(roomParticipants.roomId, roomId), eq(roomParticipants.userId, userId), isNull(roomParticipants.leftAt)));
   await recountListeners(tx, roomId);
+  // Videos they queued that haven't started go with them (the one playing stays). Callers hold the room lock.
+  const [{ video } = { video: null }] = await tx.select({ video: rooms.video }).from(rooms).where(eq(rooms.id, roomId));
+  if (video?.queue?.some((q) => q.by === userId)) {
+    const next = { ...video, queue: video.queue.filter((q) => q.by !== userId) };
+    await tx.update(rooms).set({ video: next }).where(eq(rooms.id, roomId));
+    emitToRoom(roomId, "room:video", { roomId, video: next }); // shortcut: sent before commit; neither caller fails after markLeft
+  }
 }
 
 // Everyone, the owner included, just leaves: rooms are permanent and stay open for anyone to join.

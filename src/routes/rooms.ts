@@ -196,6 +196,9 @@ roomRoutes.post("/rooms/:roomId/video/queue", async (c) => {
 roomRoutes.delete("/rooms/:roomId/video/queue/:index", async (c) =>
   c.json(await video.unqueue(c.get("user"), roomId(c), z.coerce.number().int().min(0).max(video.QUEUE_MAX).parse(c.req.param("index")))),
 );
+roomRoutes.post("/rooms/:roomId/video/queue/:index/top", async (c) =>
+  c.json(await video.promote(c.get("user"), roomId(c), z.coerce.number().int().min(0).max(video.QUEUE_MAX).parse(c.req.param("index")))),
+);
 roomRoutes.post("/rooms/:roomId/video/loop", async (c) => {
   const { on } = await json(c, z.object({ on: z.boolean() }));
   return c.json(await video.setLoop(c.get("user"), roomId(c), on));

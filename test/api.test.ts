@@ -1777,6 +1777,10 @@ describe("video mode", () => {
       for (const id of ["queuedVid01", "queuedVid02", "queuedVid03", "queuedVid04", "queuedVid05"]) expect((await q(id)).status).toBe(200);
       expect((await q("queuedVid06")).body.error.code).toBe("QUEUE_FULL");
       expect((await api("DELETE", `/rooms/${roomId}/video/queue/4`, host.token)).body.video.queue.map((x: any) => x.videoId)).toEqual(["queuedVid01", "queuedVid02", "queuedVid03", "queuedVid04"]);
+      // only the owner moves one to the front
+      expect((await api("POST", `/rooms/${roomId}/video/queue/2/top`, b.token)).status).toBe(403);
+      expect((await api("POST", `/rooms/${roomId}/video/queue/2/top`, host.token)).body.video.queue.map((x: any) => x.videoId)).toEqual(["queuedVid03", "queuedVid01", "queuedVid02", "queuedVid04"]);
+      await api("POST", `/rooms/${roomId}/video/queue/1/top`, host.token); // back to 01, 03, 02, 04
 
       // a member's "ended" only counts once the video could have ended; then the next one plays
       const next = (t: string, id: string) => api("POST", `/rooms/${roomId}/video/next`, t, { videoId: id });
@@ -1789,12 +1793,20 @@ describe("video mode", () => {
       expect(moved[1].body.video.queue).toHaveLength(3);
 
       // admins skip any time; with the queue empty it loops when on, else stops at the start
-      for (const id of ["queuedVid01", "queuedVid02", "queuedVid03"]) await next(host.token, id);
+      for (const id of ["queuedVid01", "queuedVid03", "queuedVid02"]) await next(host.token, id);
       expect((await api("POST", `/rooms/${roomId}/video/loop`, b.token, { on: true })).status).toBe(403);
       expect((await api("POST", `/rooms/${roomId}/video/loop`, host.token, { on: true })).body.video.loop).toBe(true);
       expect((await next(host.token, "queuedVid04")).body.video).toMatchObject({ videoId: "queuedVid04", playing: true, position: 0, queue: [] });
       await api("POST", `/rooms/${roomId}/video/loop`, host.token, { on: false });
       expect((await next(host.token, "queuedVid04")).body.video).toMatchObject({ videoId: "queuedVid04", playing: false, position: 0 });
+
+      // someone who leaves takes their waiting videos with them; the others' stay
+      await api("POST", `/rooms/${roomId}/admins/${b.id}`, host.token);
+      await api("POST", `/rooms/${roomId}/video/queue`, b.token, { videoId: "bVideo00001" });
+      await q("hostVideo01");
+      const dropped = nextEvent(sc, "room:video");
+      await api("POST", `/rooms/${roomId}/leave`, b.token);
+      expect((await dropped).video.queue.map((x: any) => x.videoId)).toEqual(["hostVideo01"]);
 
       expect((await api("POST", `/rooms/${roomId}/video`, host.token, { on: false })).body.video).toBeNull();
     } finally {

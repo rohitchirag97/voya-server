@@ -50,7 +50,7 @@ async function change(roomId: string, fn: (v: VideoState) => VideoState | null) 
   if (changed) emitToRoom(roomId, "room:video", { roomId, video });
   return { video };
 }
-const startItem = (v: VideoState, item: VideoItem): VideoState => ({ ...v, ...item, duration: item.duration ?? 0, position: 0, playing: true, at: new Date().toISOString() });
+const startItem = (v: VideoState, item: VideoItem): VideoState => ({ ...v, videoId: item.videoId, title: item.title, duration: item.duration ?? 0, position: 0, playing: true, at: new Date().toISOString() });
 
 // Where the video is right now, in seconds.
 const positionNow = (v: VideoState) => v.position + (v.playing ? Math.max(0, Date.now() - Date.parse(v.at)) / 1000 : 0);
@@ -99,7 +99,7 @@ export async function enqueue(actor: User, roomId: string, videoId: string, dura
   const result = await change(roomId, (v) => {
     if (!v.videoId) return startItem(v, { videoId, title, duration });
     if ((v.queue ?? []).length >= QUEUE_MAX) throw new AppError("QUEUE_FULL", 409, `The queue already has ${QUEUE_MAX} videos`);
-    return { ...v, queue: [...(v.queue ?? []), { videoId, title, duration }] };
+    return { ...v, queue: [...(v.queue ?? []), { videoId, title, duration, by: actor.id }] };
   });
   await systemMessage(roomId, `${actor.displayName} queued "${title}"`, { kind: "VIDEO", userId: actor.id });
   return result;
@@ -108,6 +108,15 @@ export async function enqueue(actor: User, roomId: string, videoId: string, dura
 export async function unqueue(actor: User, roomId: string, index: number) {
   await assertRoomAdmin(roomId, actor.id);
   return change(roomId, (v) => (v.queue?.[index] ? { ...v, queue: v.queue.filter((_, i) => i !== index) } : null));
+}
+
+// The owner moves a waiting video to the front, to play next.
+export async function promote(actor: User, roomId: string, index: number) {
+  if ((await getRoom(roomId)).hostUserId !== actor.id) throw new AppError("OWNER_ONLY", 403, "Only the room owner can reorder the queue");
+  return change(roomId, (v) => {
+    const item = v.queue?.[index];
+    return item && index > 0 ? { ...v, queue: [item, ...v.queue!.filter((_, i) => i !== index)] } : null;
+  });
 }
 
 export async function setLoop(actor: User, roomId: string, loop: boolean) {
