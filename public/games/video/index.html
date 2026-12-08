@@ -7,13 +7,17 @@
 <style>
   /* The shared player for a room in Video mode (app: room/VideoPlayer.tsx). The app hands it the room's playback state
      through window.voyaVideo(state); everyone's player follows it. Nobody controls this player directly: the owner/admins
-     pause, resume and pick videos from the app, so taps never reach YouTube (the shield below). */
+     pause, resume, seek and pick videos from the app, so taps never reach YouTube (the shield below). A double tap on the
+     left or right half asks the app to jump back or ahead 10 s (only owner/admins actually move it, for everyone). */
   html, body { margin: 0; height: 100%; background: #000; overflow: hidden; font-family: system-ui, -apple-system, Roboto, sans-serif; }
   #player, #shield, #idle { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
   #shield { z-index: 2; }
   #idle { z-index: 3; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; color: #fff; text-align: center; padding: 16px; box-sizing: border-box;
     background: radial-gradient(circle at 50% 40%, #3a1f6e 0%, #0b0716 75%); }
   #idle b { font-size: 16px; }
+  .skip { position: absolute; z-index: 4; top: 50%; width: 64px; height: 64px; margin-top: -32px; border-radius: 50%; background: rgba(255,255,255,.22); color: #fff; font-weight: 800; font-size: 14px;
+    display: flex; align-items: center; justify-content: center; pointer-events: none; animation: skip .6s ease-out forwards; }
+  @keyframes skip { from { transform: scale(.7); opacity: 1; } to { transform: scale(1.15); opacity: 0; } }
   #idle span { font-size: 13px; color: #c9bff0; }
   .logo { width: 54px; height: 38px; border-radius: 11px; background: #ff0033; position: relative; box-shadow: 0 4px 18px rgba(255,0,51,.45); }
   .logo::after { content: ""; position: absolute; left: 22px; top: 11px; border-left: 14px solid #fff; border-top: 8px solid transparent; border-bottom: 8px solid transparent; }
@@ -55,6 +59,19 @@
     if (!state.playing && ps === YT.PlayerState.PLAYING) player.pauseVideo();
   }
 
+  // Double tap: left half back 10 s, right half ahead 10 s.
+  let lastTap = 0;
+  document.getElementById('shield').addEventListener('pointerup', (e) => {
+    if (!loadedId || loadedId === failedId) return;
+    const now = Date.now();
+    if (now - lastTap > 300) { lastTap = now; return; }
+    lastTap = 0;
+    const back = e.clientX < innerWidth / 2, b = document.createElement('div');
+    b.className = 'skip'; b.textContent = back ? '−10s' : '+10s'; b.style[back ? 'left' : 'right'] = '18%';
+    document.body.append(b); setTimeout(() => b.remove(), 650);
+    tell({ type: 'seek', delta: back ? -10 : 10 });
+  });
+
   // Called by the app with the room's playback state (null = nothing yet).
   window.voyaVideo = (s) => { state = s; apply(); };
   setInterval(apply, 4000); // catch up after buffering or a slow phone
@@ -70,7 +87,11 @@
           tell({ type: 'ready' });
           apply();
         },
-        onStateChange: (e) => { if (check && e.data === YT.PlayerState.PLAYING) { answer(true); player.stopVideo(); } },
+        onStateChange: (e) => {
+          if (check) { if (e.data === YT.PlayerState.PLAYING) { answer(true); player.stopVideo(); } return; }
+          const d = player.getDuration(); // known once the video has loaded; the app's seek bar needs it
+          if (d > 0) tell({ type: 'duration', videoId: loadedId, duration: d });
+        },
         // 101/150: the owner doesn't allow playing it outside YouTube; 100: removed or private.
         onError: (e) => {
           if (check) return answer(false, e.data);
