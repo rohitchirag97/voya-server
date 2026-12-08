@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { capTo, COLS, drawGrid, findWins, LADDER, MAX_WIN, payoutOf, play, ROWS, RTP_TARGET, tumble, UNITS_PER_BET, type Grid } from "../src/lib/mahjong";
+import { capTo, COLS, drawGrid, findWins, FREE_LADDER, freeSpinsFor, LADDER, MAX_FREE, MAX_WIN, payoutOf, play, ROWS, RTP_TARGET, tumble, UNITS_PER_BET, type Grid } from "../src/lib/mahjong";
 
 // A seeded random source, so the simulation is the same on every run.
 function seeded(seed: number) {
@@ -70,11 +70,35 @@ describe("mahjong rules", () => {
     expect(rtp).toBeLessThan(RTP_TARGET + 0.01);
   }, 120_000);
 
-  test("capTo cuts a spin down to a lower cap at the step that reached it", () => {
+  test("3 / 4 / 5+ scatters on the first grid give free spins on the bigger ladder; retriggers add more", () => {
+    expect([2, 3, 4, 5, 9].map(freeSpinsFor)).toEqual([0, 10, 12, 15, 15]);
+    const rand = seeded(11);
+    let seen = 0, retriggers = 0;
+    for (let i = 0; seen < 40; i++) {
+      const r = play(rand);
+      const scatters = r.steps[0]!.grid.flat().filter((t) => t === "scatter").length;
+      expect(r.freeSpins).toBe(freeSpinsFor(scatters));
+      if (!r.freeSpins) { expect(r.free).toEqual([]); continue; }
+      seen++;
+      const added = r.free.reduce((n, f) => n + f.added, 0);
+      retriggers += added;
+      expect(r.freeSpins + added).toBeLessThanOrEqual(MAX_FREE);
+      if (!r.capped) expect(r.free.length).toBe(r.freeSpins + added);
+      for (const f of r.free) f.steps.forEach((s, k) => expect(s.mult).toBe(FREE_LADDER[Math.min(k, FREE_LADDER.length - 1)]!));
+      const all = [...r.steps, ...r.free.flatMap((f) => f.steps)].reduce((n, s) => n + s.units, 0);
+      expect(r.units).toBe(Math.min(all, MAX_WIN * UNITS_PER_BET));
+    }
+    expect(retriggers).toBeGreaterThan(0);
+  });
+
+  test("capTo cuts a spin down to a lower cap at the step that reached it, free spins included", () => {
     const step = (units: number) => ({ grid: [], wins: [], burst: [], mult: 1, units });
-    const spin = { steps: [step(4000), step(5000), step(30000), step(0)], units: 40000, capped: true };
-    expect(capTo(spin, 500)).toEqual({ steps: spin.steps.slice(0, 3), units: 10000, capped: true });
-    const small = { steps: [step(100), step(0)], units: 100, capped: false };
+    const spin = { steps: [step(4000), step(5000), step(30000), step(0)], freeSpins: 0, free: [], units: 40000, capped: true };
+    expect(capTo(spin, 500)).toEqual({ ...spin, steps: spin.steps.slice(0, 3), units: 10000 });
+    const small = { steps: [step(100), step(0)], freeSpins: 0, free: [], units: 100, capped: false };
     expect(capTo(small, 500)).toBe(small);
+    // 2,000 in the spin, then free spins: the second one reaches 10,000, the third is dropped.
+    const free = { steps: [step(2000), step(0)], freeSpins: 10, free: [{ steps: [step(3000), step(0)], added: 0 }, { steps: [step(6000), step(9000)], added: 0 }, { steps: [step(500)], added: 0 }], units: 20500, capped: false };
+    expect(capTo(free, 500)).toEqual({ ...free, free: [free.free[0]!, { steps: [step(6000)], added: 0 }], units: 10000, capped: true });
   });
 });

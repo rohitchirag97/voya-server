@@ -4,27 +4,33 @@
 //     ways = the product of how many matching cells each of those columns has; pay = PAYS[tile][n − 3] × ways units.
 //   - Tumble: the winning cells burst, the rest fall, new tiles drop in from the top; repeat while something wins.
 //     The k-th win of a spin is multiplied by LADDER[k] (the last step repeats).
-//   - A unit is 1/20 of the bet. A spin pays at most MAX_WIN × bet.
+//   - Scatter (any column, pays nothing itself): 3 / 4 / 5+ on a spin's first grid give FREE_SPINS free spins, played
+//     with the bet that won them and the bigger FREE_LADDER; 3+ again in a free spin adds RETRIGGER (at most MAX_FREE).
+//   - A unit is 1/UNITS_PER_BET of the bet. A spin, free spins included, pays at most MAX_WIN × bet.
 // RTP_TARGET is checked by a seeded simulation in the tests (tumbles have no closed form). Never pick tiles from bets.
 
-export const TILES = ["dots2", "dots5", "bamboo3", "bamboo6", "wan3", "wan8", "white", "green", "red", "wild"] as const;
+export const TILES = ["dots2", "dots5", "bamboo3", "bamboo6", "wan3", "wan8", "white", "green", "red", "wild", "scatter"] as const;
 export type Tile = (typeof TILES)[number];
 export const COLS = 5, ROWS = 4;
 export const UNITS_PER_BET = 20;
 export const LADDER = [1, 2, 3, 5];
+export const FREE_LADDER = [2, 4, 6, 10];
+export const FREE_SPINS = [10, 12, 15]; // for 3, 4, 5+ scatters
+export const RETRIGGER = 5;
+export const MAX_FREE = 50;
 export const MAX_WIN = 2000; // × bet
 export const LATER_MAX_WIN = 500; // × bet: the cap for the rest of the day once someone has won the full MAX_WIN today
 export const RTP_TARGET = 0.96;
 // Weight of each tile in a cell (columns 1 and 5 have no wild, so their total is lower).
-export const WEIGHTS: Record<Tile, number> = { dots2: 12, dots5: 12, bamboo3: 11, bamboo6: 11, wan3: 10, wan8: 10, white: 8, green: 7, red: 6, wild: 2 };
+export const WEIGHTS: Record<Tile, number> = { dots2: 24, dots5: 24, bamboo3: 22, bamboo6: 22, wan3: 20, wan8: 20, white: 16, green: 14, red: 12, wild: 4, scatter: 4 };
 // Units for 3 / 4 / 5 columns in a row.
-export const PAYS: Record<Exclude<Tile, "wild">, [number, number, number]> = {
+export const PAYS: Record<Exclude<Tile, "wild" | "scatter">, [number, number, number]> = {
   dots2: [2, 4, 8],
   dots5: [2, 4, 8],
   bamboo3: [2, 6, 12],
   bamboo6: [2, 5, 10],
-  wan3: [4, 6, 12],
-  wan8: [4, 6, 12],
+  wan3: [3, 6, 12],
+  wan8: [3, 6, 12],
   white: [4, 10, 20],
   green: [6, 16, 30],
   red: [10, 24, 50],
@@ -74,33 +80,60 @@ export function tumble(grid: Grid, burst: [number, number][], rand: (n: number) 
   });
 }
 
-// A whole spin: every step the phone animates, and the total in units (capped).
-export function play(rand: (n: number) => number) {
+const scatters = (grid: Grid) => grid.flat().filter((t) => t === "scatter").length;
+export const freeSpinsFor = (n: number) => (n < 3 ? 0 : FREE_SPINS[Math.min(n, 5) - 3]!);
+
+// One spin's tumbles, each win on its ladder step; stops early once `room` units are reached (the cap).
+function tumbles(rand: (n: number) => number, ladder: number[], room: number) {
   const steps: Step[] = [];
   let grid = drawGrid(rand), total = 0;
   for (let k = 0; ; k++) {
     const { wins, burst } = findWins(grid);
-    const mult = LADDER[Math.min(k, LADDER.length - 1)]!;
+    const mult = ladder[Math.min(k, ladder.length - 1)]!;
     const units = wins.reduce((s, w) => s + w.units, 0) * mult;
     steps.push({ grid, wins, burst, mult, units });
     total += units;
-    if (!wins.length || total >= MAX_WIN * UNITS_PER_BET) break;
+    if (!wins.length || total >= room) break;
     grid = tumble(grid, burst, rand);
   }
-  return { steps, units: Math.min(total, MAX_WIN * UNITS_PER_BET), capped: total >= MAX_WIN * UNITS_PER_BET };
+  return { steps, units: total };
 }
 
-// The same spin cut down to a lower cap: the steps up to where it got there, and the capped total.
+// A whole spin: every step the phone animates, then any free spins it won, and the total in units (capped).
+export type FreeSpin = { steps: Step[]; added: number }; // added: free spins this one won (a retrigger)
+export function play(rand: (n: number) => number) {
+  const cap = MAX_WIN * UNITS_PER_BET;
+  const base = tumbles(rand, LADDER, cap);
+  let total = base.units;
+  const freeSpins = total < cap ? freeSpinsFor(scatters(base.steps[0]!.grid)) : 0;
+  const free: FreeSpin[] = [];
+  for (let left = freeSpins, given = freeSpins; left > 0 && total < cap; left--) {
+    const r = tumbles(rand, FREE_LADDER, cap - total);
+    const added = scatters(r.steps[0]!.grid) >= 3 ? Math.min(RETRIGGER, MAX_FREE - given) : 0;
+    left += added; given += added; total += r.units;
+    free.push({ steps: r.steps, added });
+  }
+  return { steps: base.steps, freeSpins, free, units: Math.min(total, cap), capped: total >= cap };
+}
+
+// The same spin cut down to a lower cap: everything up to the step that reached it (free spins included), capped.
 export function capTo(spin: ReturnType<typeof play>, maxWin: number) {
   const cap = maxWin * UNITS_PER_BET;
   if (spin.units < cap) return spin;
-  const steps: Step[] = [];
   let total = 0;
-  for (const s of spin.steps) {
-    steps.push(s);
-    if ((total += s.units) >= cap) break;
-  }
-  return { steps, units: cap, capped: true };
+  const cut = (steps: Step[]) => {
+    const kept: Step[] = [];
+    for (const s of steps) {
+      if (total >= cap) break;
+      kept.push(s);
+      total += s.units;
+    }
+    return kept;
+  };
+  const steps = cut(spin.steps);
+  const free: FreeSpin[] = [];
+  for (const f of spin.free) if (total < cap) free.push({ ...f, steps: cut(f.steps) });
+  return { ...spin, steps, free, units: cap, capped: true };
 }
 
 // Coins a spin pays: whole coins, rounded down.

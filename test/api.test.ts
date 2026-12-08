@@ -4796,7 +4796,7 @@ describe("mahjong tiles", () => {
     let balance = 100_000;
     for (let i = 0; i < 15; i++) { // under the 20-spins-in-10s limit
       const r = (await emit(sa, "mahjong:spin", { amount: 1000 })).data;
-      const units = r.steps.reduce((s: number, x: any) => s + x.units, 0);
+      const units = [...r.steps, ...r.free.flatMap((f: any) => f.steps)].reduce((s: number, x: any) => s + x.units, 0); // free spins included
       expect(r.payout).toBe(Math.floor((1000 * Math.min(units, 2000 * UNITS_PER_BET)) / UNITS_PER_BET));
       expect(r.steps.at(-1).wins.length === 0 || r.capped).toBe(true);
       balance += r.payout - 1000;

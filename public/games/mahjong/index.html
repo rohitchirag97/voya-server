@@ -63,6 +63,17 @@
   .burst img { width: 100%; display: block; filter: drop-shadow(0 6px 14px rgba(0,0,0,.6)); }
   .burst b { display: inline-block; margin-top: -4%; padding: 4px 18px; border-radius: 999px; background: rgba(3,26,29,.85); border: 2px solid var(--gold); color: var(--gold); font-size: 24px; font-weight: 900; }
   @keyframes pop { from { transform: scale(.4); opacity: 0; } }
+  /* Free spins: scatters glow, an intro / outro card over the grid, a counter, the ladder turns red-gold. */
+  .cell.scatter img { animation: hit calc(300ms * var(--ms)) ease-in-out 4 alternate; filter: drop-shadow(0 0 12px #ff5a3c) drop-shadow(0 0 4px #ffe08a); }
+  .fs-card { position: absolute; inset: 0; z-index: 4; display: grid; place-items: center; pointer-events: none; background: radial-gradient(circle at 50% 50%, rgba(90,10,0,.82), rgba(10,0,0,.88)); }
+  .fs-card div { text-align: center; animation: pop .45s cubic-bezier(.3,1.6,.5,1); }
+  .fs-card img { width: 26%; filter: drop-shadow(0 0 16px rgba(255,180,60,.9)); }
+  .fs-card h3 { margin: 6px 0 0; font-size: 30px; font-weight: 900; letter-spacing: .04em; color: #ffe08a; text-shadow: 0 3px 0 #8a1c00, 0 0 18px rgba(255,120,40,.8); }
+  .fs-card p { margin: 4px 0 0; font-size: 15px; font-weight: 800; color: #fff; }
+  .fs-count { position: absolute; top: -14px; left: 50%; transform: translateX(-50%); z-index: 2; padding: 3px 14px; border-radius: 999px; font-size: 13px; font-weight: 900; color: #3a2400; background: linear-gradient(180deg, #fff0b8, #ffb63c); box-shadow: 0 0 14px rgba(255,140,40,.8); white-space: nowrap; }
+  .fs-count[hidden] { display: none; }
+  .ladder.free span { border-color: rgba(255,120,60,.6); color: rgba(255,210,180,.8); background: linear-gradient(180deg, #4a0f08, #2a0604); }
+  .ladder.free span.on { color: #3a0a00; background: linear-gradient(180deg, #ffe08a, #ff7a3c); border-color: #fff0c0; }
 
   /* Bet + spin */
   .controls { display: grid; grid-template-columns: minmax(0, 1fr) auto 62px; gap: 10px; align-items: center; padding: 0 4px 4px; }
@@ -140,6 +151,7 @@
     <div class="ladder" id="ladder" aria-label="Win multiplier for each tumble"></div>
     <div class="stage">
       <div class="framed"><div class="grid" id="grid" aria-label="Tiles"></div></div>
+      <div class="fs-count" id="fsCount" hidden aria-live="polite"></div>
       <div class="title">MAHJONG TILES</div>
     </div>
     <div class="result" id="result" aria-live="polite"></div>
@@ -192,12 +204,12 @@ const speed = () => (fast ? 0.45 : 1) * (matchMedia('(prefers-reduced-motion: re
 function toast(msg) { const t = $('toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove('show'), 2200); }
 
 // ---------- tiles: painted art (art/tiles/<name>.webp), loaded up front so a tumble never shows a half-loaded tile ----------
-const NAMES = { dots2: 'Two Dots', dots5: 'Five Dots', bamboo3: 'Three Bamboo', bamboo6: 'Six Bamboo', wan3: 'Three Characters', wan8: 'Eight Characters', white: 'White Dragon', green: 'Green Dragon', red: 'Red Dragon', wild: 'Wild' };
+const NAMES = { dots2: 'Two Dots', dots5: 'Five Dots', bamboo3: 'Three Bamboo', bamboo6: 'Six Bamboo', wan3: 'Three Characters', wan8: 'Eight Characters', white: 'White Dragon', green: 'Green Dragon', red: 'Red Dragon', wild: 'Wild', scatter: 'Fortune Scatter' };
 const TILES = Object.keys(NAMES);
 TILES.forEach((t) => { new Image().src = `art/tiles/${t}.webp`; });
 new Image().src = 'art/bigwin.webp';
 const tileImg = (t) => `<img src="art/tiles/${t}.webp" alt="${NAMES[t]}" draggable="false">`;
-const anyTile = (col) => { const pool = col === 0 || col === 4 ? TILES.filter((t) => t !== 'wild') : TILES; return pool[Math.floor(Math.random() * pool.length)]; };
+const anyTile = (col) => { const pool = TILES.filter((t) => t !== 'scatter' && (t !== 'wild' || (col > 0 && col < 4))); return pool[Math.floor(Math.random() * pool.length)]; };
 
 for (let i = 0; i < 14; i++) { // drifting sparkles
   const sp = document.createElement('span'); sp.className = 'spark';
@@ -221,7 +233,7 @@ function twinkle(el) {
   }
 }
 
-let game = null, amount = 100, spinning = false, fast = false, auto = false;
+let game = null, amount = 100, spinning = false, fast = false, auto = false, lastFree = false;
 let grid = Array.from({ length: 5 }, (_, c) => Array.from({ length: 4 }, () => anyTile(c)));
 
 // Draws the grid; `fresh[c]` = how many tiles at the top of column c just dropped in (all of them when undefined).
@@ -235,19 +247,28 @@ function render(g, fresh) {
 render(grid, []);
 
 function ladder(on) { [...$('ladder').children].forEach((s, i) => s.classList.toggle('on', i === on)); }
+// The ladder pills: the normal one, or the free spins' bigger one.
+function setLadder(free) {
+  $('ladder').classList.toggle('free', free);
+  $('ladder').innerHTML = (free ? game.freeLadder : game.ladder).map((m) => `<span>×${m}</span>`).join('');
+}
 
-// Plays the server's steps back: drop, burst the winners, climb the ladder, tumble, repeat.
-async function playSteps(steps) {
-  let total = 0;
+// Plays one spin's steps back: drop, burst the winners, climb the ladder, tumble, repeat. `before`: units already won
+// in this spin (free spins add up), so the result line shows the running total.
+async function playSteps(steps, list, before = 0) {
+  let total = before;
   for (let k = 0; k < steps.length; k++) {
     const s = steps[k];
-    if (k === 0) { render(s.grid); sound.drop(); await wait(650); }
-    else { // tumble: the new tiles at the top of each column are as many as burst there
+    if (k === 0) {
+      render(s.grid); sound.drop(); await wait(650);
+      const sc = $('grid').querySelectorAll('img[alt="Fortune Scatter"]');
+      if (sc.length >= 3) { sc.forEach((img) => img.parentElement.classList.add('scatter')); sound.scatter(); await wait(900); }
+    } else { // tumble: the new tiles at the top of each column are as many as burst there
       const fresh = [0, 0, 0, 0, 0]; steps[k - 1].burst.forEach(([c]) => fresh[c]++);
       render(s.grid, fresh); sound.drop(); await wait(420);
     }
     if (!s.wins.length) break;
-    ladder(Math.min(k, game.ladder.length - 1));
+    ladder(Math.min(k, list.length - 1));
     const cells = s.burst.map(([c, r]) => $('grid').querySelector(`[data-c="${c}"][data-r="${r}"]`));
     cells.forEach((el) => { el.classList.add('hit'); twinkle(el); });
     total += s.units;
@@ -257,6 +278,32 @@ async function playSteps(steps) {
     cells.forEach((el) => el.classList.add('gone'));
     await wait(230);
   }
+  return total;
+}
+
+// A card over the grid for a moment: free spins won, more won, or what they paid.
+async function fsCard(title, line, ms) {
+  const b = document.createElement('div'); b.className = 'fs-card';
+  b.innerHTML = `<div><img src="art/tiles/scatter.webp" alt=""><h3>${title}</h3><p>${line}</p></div>`;
+  $('grid').append(b); await wait(ms); b.remove();
+}
+
+// The free spins a spin won: all decided by the server already, played back one by one on the bigger ladder.
+async function playFree(d, units) {
+  const base = units;
+  let total = units, of = d.freeSpins;
+  await fsCard(`${d.freeSpins} FREE SPINS`, `Ladder ${game.freeLadder.map((m) => '×' + m).join(' ')}`, 2000);
+  setLadder(true);
+  for (let i = 0; i < d.free.length; i++) {
+    $('fsCount').hidden = false; $('fsCount').textContent = `FREE SPIN ${i + 1} / ${of}`;
+    ladder(-1);
+    total = await playSteps(d.free[i].steps, game.freeLadder, total);
+    if (d.free[i].added) { of += d.free[i].added; await fsCard(`+${d.free[i].added} FREE SPINS`, 'More scatters!', 1500); }
+    await wait(350);
+  }
+  $('fsCount').hidden = true; setLadder(false);
+  const won = Math.floor((amount * total) / game.unitsPerBet) - Math.floor((amount * base) / game.unitsPerBet);
+  await fsCard('FREE SPINS WON', `+${num(won)}`, 1800);
 }
 
 // ---------- bet ----------
@@ -299,8 +346,10 @@ async function spin() {
   }
   const d = r.data;
   $('balance').textContent = num(d.balance - d.payout); // the bet leaves now; the win lands at the end
-  await playSteps(d.steps);
-  grid = d.steps.at(-1).grid;
+  const units = await playSteps(d.steps, game.ladder);
+  lastFree = d.freeSpins > 0;
+  if (lastFree) await playFree(d, units);
+  grid = (d.free.at(-1)?.steps ?? d.steps).at(-1).grid;
   $('balance').textContent = num(d.balance);
   const x = d.payout / amount;
   if (d.payout) {
@@ -318,7 +367,7 @@ async function bigWin(label, coins) {
 }
 $('spin').onclick = spin;
 
-// AUTO: spins until tapped again, a spin fails (coins, connection), or a win of 100× or more.
+// AUTO: spins until tapped again, a spin fails (coins, connection), free spins come up, or a win of 100× or more.
 function setAuto(on) {
   auto = on;
   $('auto').setAttribute('aria-pressed', String(on)); $('auto').textContent = on ? 'STOP' : 'AUTO';
@@ -329,7 +378,7 @@ $('auto').onclick = async () => {
   setAuto(true);
   while (auto) {
     const x = await spin();
-    if (x === null || x >= 100) { setAuto(false); break; }
+    if (x === null || x >= 100 || lastFree) { setAuto(false); break; }
     if (auto) await wait(600);
   }
 };
@@ -340,10 +389,11 @@ function fillHelp() {
   const x = (u) => `×${+(u / game.unitsPerBet).toFixed(2)}`;
   $('rules').innerHTML = `<b>Ways to win.</b> A tile pays when it shows in columns 1, 2 and 3 (and on) side by side, in any row. Two of it in a column count twice, so wins multiply. The gold <b>胡 Wild</b> (columns 2–4 only) stands in for any tile.<br><br>`
     + `<b>Tumbles.</b> Winning tiles burst and new ones fall in. Each win in the same spin pays more: <b>${game.ladder.map((m) => '×' + m).join(' → ')}</b> (the last step repeats).<br><br>`
+    + `<b>Free spins.</b> The gold <b>福 Scatter</b> can land anywhere. 3, 4 or 5+ of them when a spin starts give <b>${game.freeSpins.join(', ')}</b> free spins, played with the same bet on a bigger ladder: <b>${game.freeLadder.map((m) => '×' + m).join(' → ')}</b>. 3 more in a free spin add <b>${game.retrigger}</b> more.<br><br>`
     + `<b>Pays</b> (× your bet, for each way):`;
   $('pays').innerHTML = Object.entries(game.pays).reverse().map(([t, p]) =>
     `<li>${tileImg(t)}<div class="x">${p.map((u, i) => `<span>${x(u)}<i>${i + 3} in a row</i></span>`).join('')}</div></li>`).join('');
-  $('fair').innerHTML = `<b>Fair play.</b> Every tile is drawn by the server at random, the same for everyone, whatever you bet. Over many spins the game pays back about <b>${Math.round(game.rtp * 100)}%</b> of what is bet. One spin pays at most <b>${num(game.maxWin)}×</b> your bet. The full ${num(game.maxWin)}× can be won once a day across the app; after it has been won, spins pay at most <b>${num(game.laterMaxWin)}×</b> until midnight (India time). Wins are paid in whole coins (rounded down).`;
+  $('fair').innerHTML = `<b>Fair play.</b> Every tile is drawn by the server at random, the same for everyone, whatever you bet. Over many spins the game pays back about <b>${Math.round(game.rtp * 100)}%</b> of what is bet. One spin, with any free spins it wins, pays at most <b>${num(game.maxWin)}×</b> your bet. The full ${num(game.maxWin)}× can be won once a day across the app; after it has been won, spins pay at most <b>${num(game.laterMaxWin)}×</b> until midnight (India time). Wins are paid in whole coins (rounded down).`;
 }
 $('openHelp').onclick = () => $('helpPanel').classList.add('show');
 $('closeHelp').onclick = () => $('helpPanel').classList.remove('show');
@@ -365,6 +415,7 @@ const sound = (() => {
     start() { ensure()?.resume?.(); }, suspend() { ctx?.suspend(); }, resume() { ctx?.resume(); },
     drop() { [0, .05, .1].forEach((d) => tone(900 + Math.random() * 300, d, .05, .05, 'square')); }, // tile clacks
     win(k) { [523, 659, 784].forEach((f, i) => tone(f * (1 + k * .12), i * .06, .25, .08)); },
+    scatter() { [392, 523, 659, 784, 1047].forEach((f, i) => tone(f, i * .08, .35, .08, 'sine')); },
     big() { [784, 988, 1175, 1568, 1976].forEach((f, i) => tone(f, i * .1, .4, .09)); },
   };
 })();
@@ -399,7 +450,7 @@ socket.on('connect', async () => {
   if (!r?.ok) return toast(r?.error?.message ?? 'Could not open Mahjong Tiles');
   game = r.data;
   $('balance').textContent = num(game.balance);
-  $('ladder').innerHTML = game.ladder.map((m) => `<span>×${m}</span>`).join('');
+  setLadder(false);
   $('quick').innerHTML = game.chips.map((c) => `<button data-v="${c}">${c >= 1000 ? c / 1000 + 'K' : c}</button>`).join('') + '<button id="custom">Custom</button>';
   $('quick').querySelectorAll('button[data-v]').forEach((b) => (b.onclick = () => setAmount(Number(b.dataset.v))));
   $('custom').onclick = openPad;
