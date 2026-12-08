@@ -342,7 +342,7 @@ function fillHelp() {
     + `<b>Pays</b> (× your bet, for each way):`;
   $('pays').innerHTML = Object.entries(game.pays).reverse().map(([t, p]) =>
     `<li>${tileImg(t)}<div class="x">${p.map((u, i) => `<span>${x(u)}<i>${i + 3} in a row</i></span>`).join('')}</div></li>`).join('');
-  $('fair').innerHTML = `<b>Fair play.</b> Every tile is drawn by the server at random, the same for everyone, whatever you bet. Over many spins the game pays back about <b>${Math.round(game.rtp * 100)}%</b> of what is bet. One spin pays at most <b>${num(game.maxWin)}×</b> your bet. Wins are paid in whole coins (rounded down).`;
+  $('fair').innerHTML = `<b>Fair play.</b> Every tile is drawn by the server at random, the same for everyone, whatever you bet. Over many spins the game pays back about <b>${Math.round(game.rtp * 100)}%</b> of what is bet. One spin pays at most <b>${num(game.maxWin)}×</b> your bet. The full ${num(game.maxWin)}× can be won once a day across the app; after it has been won, spins pay at most <b>${num(game.laterMaxWin)}×</b> until midnight (India time). Wins are paid in whole coins (rounded down).`;
 }
 $('openHelp').onclick = () => $('helpPanel').classList.add('show');
 $('closeHelp').onclick = () => $('helpPanel').classList.remove('show');

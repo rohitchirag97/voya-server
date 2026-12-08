@@ -110,21 +110,19 @@ async function totals(e: Event, c: EventCounting, opts: { limit?: number; userId
         group by 1, 2 order by value desc ${limit}`;
       break;
     case "GAME_WINS": {
+      // Each round or spin counts its profit (wins minus what was bet on it), so backing every side scores nothing.
+      const types = (g: string) => sql.raw(`'${g}_BET', '${g}_WIN'`);
       const games =
-        c.game === "ROCKET"
-          ? sql`l.entry_type = 'ROCKET_WIN'`
-          : c.game === "SLOT"
-          ? sql`l.entry_type = 'SLOT_WIN'`
-          : c.game === "ROULETTE"
-          ? sql`l.entry_type = 'ROULETTE_WIN'`
-          : c.game === "MAHJONG"
-          ? sql`l.entry_type = 'MAHJONG_WIN'`
+        c.game === "ROCKET" || c.game === "SLOT" || c.game === "ROULETTE" || c.game === "MAHJONG"
+          ? sql`l.entry_type in (${types(c.game)})`
           : c.game === "GREEDY_JUNGLE" || c.game === "GREEDY_GALAXY"
-            ? sql`l.entry_type = 'GREEDY_WIN' and l.reference_id in (select id::text from greedy_rounds where game = ${GREEDY_SKIN[c.game]})`
-            : sql`l.entry_type in ('GREEDY_WIN', 'ROCKET_WIN', 'SLOT_WIN', 'ROULETTE_WIN', 'MAHJONG_WIN')`;
-      q = sql`select l.user_id::text as key ${day("l.created_at")} as day, sum(l.amount)::float8 as value from wallet_ledger l
-        where ${games} and l.created_at >= ${e.startsAt} and l.created_at < ${to}${peopleFilters(c, "l.user_id")}${mine("l.user_id")}
-        group by 1, 2 order by value desc ${limit}`;
+            ? sql`l.entry_type in (${types("GREEDY")}) and l.reference_id in (select id::text from greedy_rounds where game = ${GREEDY_SKIN[c.game]})`
+            : sql`l.entry_type in (${types("GREEDY")}, ${types("ROCKET")}, ${types("SLOT")}, ${types("ROULETTE")}, ${types("MAHJONG")})`;
+      q = sql`select key ${day("at")} as day, sum(net)::float8 as value from (
+          select l.user_id::text as key, l.reference_id, max(l.created_at) as at, sum(l.amount) as net from wallet_ledger l
+          where ${games} and l.created_at >= ${e.startsAt} and l.created_at < ${to}${peopleFilters(c, "l.user_id")}${mine("l.user_id")}
+          group by 1, 2 having sum(l.amount) > 0
+        ) t group by 1, 2 order by value desc ${limit}`;
       break;
     }
     case "CP_POINTS": {

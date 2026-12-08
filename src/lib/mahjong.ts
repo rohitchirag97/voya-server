@@ -13,6 +13,7 @@ export const COLS = 5, ROWS = 4;
 export const UNITS_PER_BET = 20;
 export const LADDER = [1, 2, 3, 5];
 export const MAX_WIN = 2000; // × bet
+export const LATER_MAX_WIN = 500; // × bet: the cap for the rest of the day once someone has won the full MAX_WIN today
 export const RTP_TARGET = 0.96;
 // Weight of each tile in a cell (columns 1 and 5 have no wild, so their total is lower).
 export const WEIGHTS: Record<Tile, number> = { dots2: 12, dots5: 12, bamboo3: 11, bamboo6: 11, wan3: 10, wan8: 10, white: 8, green: 7, red: 6, wild: 2 };
@@ -87,6 +88,19 @@ export function play(rand: (n: number) => number) {
     grid = tumble(grid, burst, rand);
   }
   return { steps, units: Math.min(total, MAX_WIN * UNITS_PER_BET), capped: total >= MAX_WIN * UNITS_PER_BET };
+}
+
+// The same spin cut down to a lower cap: the steps up to where it got there, and the capped total.
+export function capTo(spin: ReturnType<typeof play>, maxWin: number) {
+  const cap = maxWin * UNITS_PER_BET;
+  if (spin.units < cap) return spin;
+  const steps: Step[] = [];
+  let total = 0;
+  for (const s of spin.steps) {
+    steps.push(s);
+    if ((total += s.units) >= cap) break;
+  }
+  return { steps, units: cap, capped: true };
 }
 
 // Coins a spin pays: whole coins, rounded down.

@@ -32,25 +32,26 @@ export const OUTCOMES = [
   { id: 9, wins: [4, 5, 6, 7], weight: 13, special: true }, // all big items win
 ];
 
-// Fortune Wheel: Marigold ×2 and Lotus ×2, each landing just under half the time and returning 99.95% of what is bet;
+// Fortune Wheel: Marigold ×1.95 and Lotus ×1.95, each landing just under half the time and returning 97.4% of what is
+// bet (×2 was 99.95%, so backing both was nearly free: changed 2026-12-08);
 // and the Golden Elephant ×50, kept rare on purpose (the owner's choice): 1 round in 1,920, so with 30 s rounds (20 s
 // betting + 10 s reveal) about 1.5 a day. It returns only ~2.6% of what is bet on it. Changing the round length changes
 // how often it lands per day. No specials.
 export const FORTUNE_ITEMS = [
-  { id: 0, mult: 2, weight: 11_514 },
-  { id: 1, mult: 2, weight: 11_514 },
+  { id: 0, mult: 1.95, weight: 11_514 },
+  { id: 1, mult: 1.95, weight: 11_514 },
   { id: 2, mult: 50, weight: 12 }, // of 23,040
 ] as const;
 const FORTUNE_OUTCOMES = FORTUNE_ITEMS.map((i) => ({ id: i.id, wins: [i.id] as number[], weight: i.weight, special: false }));
-// Derby Racing: 5 horses, each wins 1 race in 5 and pays ×3.2, so 64% back on every horse (the owner's choice: it was
-// 3 horses at ×1.9 = 63.3% on 2026-12-05; the other games return 96-98%). A player backs at most 3 horses a race.
+// Derby Racing: 5 horses, each wins 1 race in 5 and pays ×3, so 60% back on every horse (the owner's choice, 2026-12-08: it was
+// ×3.2 = 64%, and 3 horses at ×1.9 = 63.3% on 2026-12-05; the other games return 96-98%). A player backs at most 3 horses a race.
 // A winning bet pays floor(amount × mult), so tiny bets lose the fraction.
 export const DERBY_ITEMS = [
-  { id: 0, mult: 3.2, weight: 1 },
-  { id: 1, mult: 3.2, weight: 1 },
-  { id: 2, mult: 3.2, weight: 1 },
-  { id: 3, mult: 3.2, weight: 1 },
-  { id: 4, mult: 3.2, weight: 1 },
+  { id: 0, mult: 3, weight: 1 },
+  { id: 1, mult: 3, weight: 1 },
+  { id: 2, mult: 3, weight: 1 },
+  { id: 3, mult: 3, weight: 1 },
+  { id: 4, mult: 3, weight: 1 },
 ] as const;
 const DERBY_OUTCOMES = DERBY_ITEMS.map((i) => ({ id: i.id, wins: [i.id] as number[], weight: i.weight, special: false }));
 

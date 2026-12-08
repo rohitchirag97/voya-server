@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { COLS, drawGrid, findWins, LADDER, MAX_WIN, payoutOf, play, ROWS, RTP_TARGET, tumble, UNITS_PER_BET, type Grid } from "../src/lib/mahjong";
+import { capTo, COLS, drawGrid, findWins, LADDER, MAX_WIN, payoutOf, play, ROWS, RTP_TARGET, tumble, UNITS_PER_BET, type Grid } from "../src/lib/mahjong";
 
 // A seeded random source, so the simulation is the same on every run.
 function seeded(seed: number) {
@@ -69,4 +69,12 @@ describe("mahjong rules", () => {
     expect(rtp).toBeGreaterThan(RTP_TARGET - 0.01);
     expect(rtp).toBeLessThan(RTP_TARGET + 0.01);
   }, 120_000);
+
+  test("capTo cuts a spin down to a lower cap at the step that reached it", () => {
+    const step = (units: number) => ({ grid: [], wins: [], burst: [], mult: 1, units });
+    const spin = { steps: [step(4000), step(5000), step(30000), step(0)], units: 40000, capped: true };
+    expect(capTo(spin, 500)).toEqual({ steps: spin.steps.slice(0, 3), units: 10000, capped: true });
+    const small = { steps: [step(100), step(0)], units: 100, capped: false };
+    expect(capTo(small, 500)).toBe(small);
+  });
 });

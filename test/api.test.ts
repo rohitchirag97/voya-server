@@ -1903,10 +1903,10 @@ describe("ludo", () => {
 });
 
 describe("greedy game", () => {
-  test("Fortune Wheel: ×2, ×2 and a ×50 that lands 1 round in 1,920, its own 20 s rounds; picks beyond 3 are refused", async () => {
+  test("Fortune Wheel: ×1.95, ×1.95 and a ×50 that lands 1 round in 1,920, its own 20 s rounds; picks beyond 3 are refused", async () => {
     const { openRound, settleRound, rtp, GAMES } = await import("../src/services/greedy");
     const back = rtp("fortune");
-    for (const r of back.slice(0, 2)) expect(r).toBeCloseTo(1919 / 1920, 6);
+    for (const r of back.slice(0, 2)) expect(r).toBeCloseTo((1919 / 1920) * 0.975, 6);
     expect(back[2]).toBeCloseTo(50 / 1920, 6);
     expect(GAMES.fortune.outcomes.reduce((s, o) => s + o.weight, 0) / GAMES.fortune.outcomes[2]!.weight).toBe(1920);
     expect(24 * 3600 * 1000 / (GAMES.fortune.betMs + 10_000) / 1920).toBeCloseTo(1.5, 1); // about 1.5 a day
@@ -1917,37 +1917,37 @@ describe("greedy game", () => {
     const round = await openRound("fortune");
     expect(round.betEndsAt.getTime() - Date.now()).toBeGreaterThan(GAMES.fortune.betMs - 2000);
     const join = await emit(sp, "greedy:join", { game: "fortune" });
-    expect(join.data.items).toEqual([{ id: 0, mult: 2, name: "Marigold" }, { id: 1, mult: 2, name: "Lotus" }, { id: 2, mult: 50, name: "Golden Elephant" }]);
+    expect(join.data.items).toEqual([{ id: 0, mult: 1.95, name: "Marigold" }, { id: 1, mult: 1.95, name: "Lotus" }, { id: 2, mult: 50, name: "Golden Elephant" }]);
     expect(join.data.round.roundId).toBe(round.id);
     expect((await emit(sp, "greedy:bet", { roundId: round.id, item: 3, amount: 10 })).error.code).toBe("VALIDATION_ERROR");
     await emit(sp, "greedy:bet", { roundId: round.id, item: 1, amount: 100 });
     await emit(sp, "greedy:bet", { roundId: round.id, item: 0, amount: 50 });
-    const result = await settleRound(round.id, 1); // Lotus ×2
-    expect(result).toMatchObject({ game: "fortune", item: 1, winners: [{ userId: p.id, payout: 200, balance: 1050 }] });
+    const result = await settleRound(round.id, 1); // Lotus ×1.95
+    expect(result).toMatchObject({ game: "fortune", item: 1, winners: [{ userId: p.id, payout: 195, balance: 1045 }] });
   });
 
-  test("Derby Racing: 5 horses at ×3.2 each, 64% back, up to 3 horses a race; winning bets are paid in whole coins", async () => {
+  test("Derby Racing: 5 horses at ×3 each, 60% back, up to 3 horses a race", async () => {
     const { openRound, settleRound, rtp } = await import("../src/services/greedy");
-    for (const r of rtp("derby")) expect(r).toBeCloseTo(3.2 / 5, 6);
+    for (const r of rtp("derby")) expect(r).toBeCloseTo(3 / 5, 6);
     const p = await signup("derbyp");
     await db.execute(sql`update users set xp = 100000000 where id = ${p.id}`); // past the level-5 game gate
     const sp = socketFor(p.token);
     const round = await openRound("derby");
     const join = await emit(sp, "greedy:join", { game: "derby" });
-    expect(join.data.items.map((i: { name: string; mult: number }) => [i.name, i.mult])).toEqual([["Toofan", 3.2], ["Bijli", 3.2], ["Sultan", 3.2], ["Badal", 3.2], ["Chetak", 3.2]]);
+    expect(join.data.items.map((i: { name: string; mult: number }) => [i.name, i.mult])).toEqual([["Toofan", 3], ["Bijli", 3], ["Sultan", 3], ["Badal", 3], ["Chetak", 3]]);
     expect(join.data.maxPicks).toBe(3);
     expect((await emit(sp, "greedy:bet", { roundId: round.id, item: 5, amount: 10 })).error.code).toBe("VALIDATION_ERROR");
     await emit(sp, "greedy:bet", { roundId: round.id, item: 2, amount: 100 });
-    await emit(sp, "greedy:bet", { roundId: round.id, item: 2, amount: 15 }); // 115 × 3.2 = 368
+    await emit(sp, "greedy:bet", { roundId: round.id, item: 2, amount: 15 }); // 115 × 3 = 345
     await emit(sp, "greedy:bet", { roundId: round.id, item: 0, amount: 50 });
     await emit(sp, "greedy:bet", { roundId: round.id, item: 4, amount: 5 });
     const fourth = await emit(sp, "greedy:bet", { roundId: round.id, item: 3, amount: 10 }); // a 4th horse: refused, no coins taken
     expect(fourth.error.code).toBe("PICK_LIMIT");
     expect((await emit(sp, "greedy:bet", { roundId: round.id, item: 0, amount: 7 })).ok).toBe(true); // more on a horse already backed is fine
     const result = await settleRound(round.id, 2);
-    expect(result).toMatchObject({ game: "derby", item: 2, winners: [{ userId: p.id, payout: 368, balance: 1000 - 177 + 368 }] });
+    expect(result).toMatchObject({ game: "derby", item: 2, winners: [{ userId: p.id, payout: 345, balance: 1000 - 177 + 345 }] });
     const today = await emit(sp, "greedy:today", { game: "derby", period: "day" });
-    expect(today.data.rows[0]).toMatchObject({ userId: p.id, won: 368 });
+    expect(today.data.rows[0]).toMatchObject({ userId: p.id, won: 345 });
   });
 
   test("bets debit the wallet, winners are paid once, closed rounds refuse bets", async () => {
