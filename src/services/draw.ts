@@ -4,12 +4,13 @@ import { db } from "../db";
 import { rooms, users, type User } from "../db/schema";
 import { emitToRoom, io } from "../io";
 import { AppError, toSafeError } from "../lib/errors";
-import { drawerOf, endTurn, guess as judge, lobbyState, MAX_PLAYERS, MIN_PLAYERS, publicView, removePlayer, startGame, TURN_MS, type DrawState } from "../lib/draw";
+import { rateLimit } from "../lib/rateLimit";
+import { drawerOf, endTurn, guess as judge, spoils, lobbyState, MAX_PLAYERS, MIN_PLAYERS, publicView, removePlayer, startGame, TURN_MS, type DrawState } from "../lib/draw";
 import { assertCanModerateIn, assertMember, assertRoomAdmin, getRoom, getSeats, systemMessage, userSummary } from "./rooms";
 
 // Draw & Guess mode for a room, run like 8 Ball Pool mode: owner/admins switch it on, seated people join, the
 // owner/admins start. The drawer's strokes are relayed on the `draw:<roomId>` channel and kept in memory for the turn
-// (so late watchers see the picture); guesses are room chat, judged in chat.ts before a message is posted.
+// (so late watchers see the picture). Players guess in the game's guess box; room chat only refuses the word.
 //
 // shortcut: games and strokes live in memory (state written through to rooms.draw; strokes are not) with one
 // in-process clock, so this is only correct with one server instance; move both to shared storage before scaling out.
@@ -17,10 +18,10 @@ import { assertCanModerateIn, assertMember, assertRoomAdmin, getRoom, getSeats, 
 export const channel = (roomId: string) => `draw:${roomId}`;
 
 const coord = z.number().min(0).max(1);
-// Part of one stroke: its id, colour and width, and more points as flat [x, y, x, y, ...] in 0..1 of the canvas.
+// Part of one stroke: its id, colour ("erase" for the eraser) and width, and more points as flat [x, y, x, y, ...] in 0..1 of the canvas.
 export const strokeSchema = z.object({
   id: z.string().min(1).max(40),
-  c: z.string().regex(/^#[0-9a-fA-F]{6}$/),
+  c: z.string().regex(/^(#[0-9a-fA-F]{6}|erase)$/),
   w: z.number().min(1).max(40),
   pts: z.array(coord).min(2).max(400),
 });
@@ -158,7 +159,7 @@ export async function start(actor: User, roomId: string) {
     if (people.length < MIN_PLAYERS) throw new AppError("DRAW_NEED_PLAYERS", 409, `${MIN_PLAYERS} seated players must join`);
     return save(roomId, startGame(cur, people, Date.now()));
   });
-  await systemMessage(roomId, `🎨 Draw & Guess started: ${s!.players.map((p) => p.displayName).join(", ")}. Type your guesses in chat!`, { kind: "DRAW", userId: actor.id });
+  await systemMessage(roomId, `🎨 Draw & Guess started: ${s!.players.map((p) => p.displayName).join(", ")}. Guess in the game's guess box!`, { kind: "DRAW", userId: actor.id });
   return s;
 }
 
@@ -183,30 +184,50 @@ export async function stroke(user: User, roomId: string, p: Stroke) {
   return null;
 }
 
-// clear: wipe the canvas; undo: drop the last stroke. Both resend the whole picture.
-export async function edit(user: User, roomId: string, what: "clear" | "undo") {
+// Wipe the canvas and resend the (empty) picture. (The eraser is ordinary strokes, so it needs nothing here.)
+export async function clear(user: User, roomId: string) {
   const s = games.get(roomId);
   assertDrawing(s, user.id);
-  const pic = what === "clear" ? [] : (strokes.get(roomId) ?? []).slice(0, -1);
-  strokes.set(roomId, pic);
-  io.to(channel(roomId)).emit("draw:picture", { roomId, turn: s.turn, strokes: pic });
+  strokes.set(roomId, []);
+  io.to(channel(roomId)).emit("draw:picture", { roomId, turn: s.turn, strokes: [] });
   return null;
 }
 
-// ---------- guessing (from room chat) ----------
+// ---------- guessing ----------
 
-// Called by sendChat before posting. "hit": post "guessed the word" instead of the text; "spoiler": refuse the message.
-// Only rooms with a running game do any work here; everyone else's chat is untouched.
-export async function guess(user: User, roomId: string, text: string): Promise<"hit" | "spoiler" | "none"> {
-  if (games.get(roomId)?.phase !== "playing") return "none";
-  return serial(roomId, async () => {
-    const s = games.get(roomId);
-    if (!s) return "none";
+export const guessSchema = z.object({ text: z.string().trim().min(1).max(60) });
+const REFUSED = {
+  closed: ["DRAW_NOT_OPEN", "Wait for the turn to start"],
+  not_player: ["DRAW_NOT_PLAYING", "Only players in this game can guess. Join the next one!"],
+  knows: ["DRAW_ALREADY_KNOW", "You already know the word"],
+} as const;
+
+// A guess from the guess box. Everyone watching sees wrong guesses in the game's feed; a right one shows as
+// "got it" there and in the room chat, never the word.
+export async function guessWord(user: User, roomId: string, text: string) {
+  rateLimit(`draw:guess:${user.id}`, 10, 10_000);
+  const r = await serial(roomId, async () => {
+    const s = await need(roomId);
     const r = judge(s, user.id, text, Date.now());
-    if (r.result === "spoiler") throw new AppError("DRAW_NO_SPOILERS", 409, "No giving away the word!");
+    if (r.result in REFUSED) {
+      const [code, message] = REFUSED[r.result as keyof typeof REFUSED];
+      throw new AppError(code, 409, message);
+    }
     if (r.state !== s) await save(roomId, r.state);
-    return r.result;
+    return { ...r, turn: s.turn };
   });
+  const name = user.displayName ?? "Someone";
+  const hit = r.result === "hit";
+  io.to(channel(roomId)).emit("draw:guess", { roomId, turn: r.turn, userId: user.id, displayName: name, text: hit ? null : text, hit });
+  if (hit) await systemMessage(roomId, `🎯 ${name} guessed the word!`, { kind: "DRAW", userId: user.id });
+  return { hit, points: r.points };
+}
+
+// Room chat, before a message is posted: the secret word can't be said there (guesses go in the guess box).
+// Only rooms with a running game do any work here; everyone else's chat is untouched.
+export function assertNoSpoiler(roomId: string, text: string) {
+  const s = games.get(roomId);
+  if (s && spoils(s, text)) throw new AppError("DRAW_NO_SPOILERS", 409, "No saying the word in chat! Guess in the game's guess box.");
 }
 
 // ---------- the clock ----------

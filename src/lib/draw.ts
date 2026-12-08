@@ -1,8 +1,8 @@
 // Draw & Guess rules, pure: no database, no sockets, no clock (callers pass `now`). The service (services/draw.ts)
-// owns time, storage and the strokes; guesses arrive as ordinary room chat (services/chat.ts asks `guess` first).
+// owns time, storage and the strokes; guesses come from the game's own guess box (room chat only refuses the word).
 //
 // Rules: 2-8 seated players take turns drawing, ROUNDS times each. The drawer sees the word, everyone else sees its
-// letter count. A guess in chat that matches the word scores more the sooner it comes; the drawer scores for every
+// letter count. Players guess in the game's box; a guess that matches the word scores more the sooner it comes; the drawer scores for every
 // right guess. The turn ends when every player has guessed or time runs out, then the word is shown for PAUSE_MS.
 // shortcut: no letter hints and no word choice for the drawer; add them if turns often end with nobody guessing.
 
@@ -73,26 +73,26 @@ export function endTurn(s: DrawState, now: number, rnd = Math.random): DrawState
   return begin({ ...s, last }, s.turn + 1, (s.drawer + 1) % s.players.length, now, rnd, PAUSE_MS);
 }
 
-// A chat message during a game. "hit": a first right guess (scored; the chat shows that they guessed, not the word).
-// "spoiler": the drawer, or someone who already knows the word, typing it (the message is refused). "none": ordinary chat.
-export function guess(s: DrawState, userId: string, text: string, now: number, rnd = Math.random): { state: DrawState; result: "hit" | "spoiler" | "none" } {
-  const none = { state: s, result: "none" as const };
-  if (s.phase !== "playing" || !s.word || !s.startsAt || Date.parse(s.startsAt) > now) return none;
-  const said = norm(text);
-  const word = norm(s.word);
-  const knows = drawerOf(s)!.userId === userId || s.guessed.includes(userId);
-  if (knows) return said.includes(word) ? { state: s, result: "spoiler" } : none;
-  if (said !== word) return none;
-  const player = s.players.some((p) => p.userId === userId);
-  // Listeners may guess too (so the word never shows in chat), but only players score.
-  if (!player) return { state: s, result: "hit" };
+// A guess from the game's guess box. Only players may guess: not the drawer, not someone who already got it, and not
+// listeners who didn't join. "closed": no turn is open (between turns, or no game).
+export type GuessResult = "hit" | "miss" | "closed" | "not_player" | "knows";
+export function guess(s: DrawState, userId: string, text: string, now: number, rnd = Math.random): { state: DrawState; result: GuessResult; points: number } {
+  const no = (result: GuessResult) => ({ state: s, result, points: 0 });
+  if (s.phase !== "playing" || !s.word || !s.startsAt || Date.parse(s.startsAt) > now) return no("closed");
+  if (!s.players.some((p) => p.userId === userId)) return no("not_player");
+  const drawer = drawerOf(s)!.userId;
+  if (drawer === userId || s.guessed.includes(userId)) return no("knows");
+  if (norm(text) !== norm(s.word)) return no("miss");
   const left = Math.max(0, Date.parse(s.deadline!) - now) / TURN_MS;
   const points = Math.max(MIN_POINTS, Math.round(MAX_POINTS * left));
-  const drawer = drawerOf(s)!.userId;
   const players = s.players.map((p) => (p.userId === userId ? { ...p, score: p.score + points } : p.userId === drawer ? { ...p, score: p.score + DRAWER_POINTS } : p));
   const n = { ...s, v: s.v + 1, players, guessed: [...s.guessed, userId] };
-  return { state: n.guessed.length >= n.players.length - 1 ? endTurn(n, now, rnd) : n, result: "hit" };
+  return { state: n.guessed.length >= n.players.length - 1 ? endTurn(n, now, rnd) : n, result: "hit", points };
 }
+
+// Room chat while a word is secret: a message with the word in it is refused, whoever sends it, so chat never gives it away.
+const words = (t: string) => ` ${norm(t).replace(/[^\p{L}\p{N} ]/gu, " ").replace(/\s+/g, " ").trim()} `;
+export const spoils = (s: DrawState, text: string) => s.phase === "playing" && !!s.word && words(text).includes(words(s.word));
 
 // A player leaves mid-game: off the scoreboard. Under MIN_PLAYERS left ends the game; the drawer leaving ends the turn.
 export function removePlayer(s: DrawState, userId: string, now: number, rnd = Math.random): DrawState {

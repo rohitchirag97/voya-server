@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { DRAWER_POINTS, drawerOf, endTurn, guess, lobbyState, MAX_POINTS, PAUSE_MS, publicView, removePlayer, ROUNDS, startGame, TURN_MS, WORDS } from "../src/lib/draw";
+import { DRAWER_POINTS, drawerOf, endTurn, guess, lobbyState, MAX_POINTS, PAUSE_MS, publicView, removePlayer, ROUNDS, spoils, startGame, TURN_MS, WORDS } from "../src/lib/draw";
 
 // Pure rules: no server, no database.
 const people = ["a", "b", "c"].map((userId) => ({ userId, displayName: userId.toUpperCase(), avatarUrl: null }));
@@ -22,20 +22,26 @@ describe("draw & guess", () => {
   test("a right guess scores by speed, pays the drawer, ignores case and spaces", () => {
     const s = game();
     const r = guess(s, "b", `  ${s.word!.toUpperCase()} `, T0);
-    expect(r.result).toBe("hit");
+    expect(r).toMatchObject({ result: "hit", points: MAX_POINTS });
     expect(r.state.players.find((p) => p.userId === "b")!.score).toBe(MAX_POINTS);
     expect(r.state.players.find((p) => p.userId === "a")!.score).toBe(DRAWER_POINTS);
-    expect(guess(s, "b", "not it", T0).result).toBe("none");
+    expect(guess(s, "b", "not it", T0)).toMatchObject({ result: "miss", state: s });
   });
 
-  test("the drawer and those who already guessed can't spoil it; listeners guess but don't score", () => {
+  test("only players guess: not the drawer, not twice, not listeners who didn't join", () => {
     const s = game();
-    expect(guess(s, "a", `it's ${s.word}`, T0).result).toBe("spoiler");
+    expect(guess(s, "a", s.word!, T0).result).toBe("knows");
     const after = guess(s, "b", s.word!, T0).state;
-    expect(guess(after, "b", s.word!, T0).result).toBe("spoiler");
-    const l = guess(after, "listener", s.word!, T0);
-    expect(l.result).toBe("hit");
-    expect(l.state).toBe(after);
+    expect(guess(after, "b", s.word!, T0).result).toBe("knows");
+    expect(guess(after, "listener", s.word!, T0)).toMatchObject({ result: "not_player", state: after });
+  });
+
+  test("room chat can't say the secret word, whoever types it; other words that contain it are fine", () => {
+    const s = { ...game(), word: "ice cream" };
+    expect(spoils(s, "is it ICE  cream?")).toBe(true);
+    expect(spoils(s, "ice-cream")).toBe(true);
+    expect(spoils(s, "nice creamy")).toBe(false);
+    expect(spoils(lobbyState(), "ice cream")).toBe(false);
   });
 
   test("everyone guessing ends the turn: the word is shown, the next drawer starts after the pause", () => {
@@ -47,7 +53,7 @@ describe("draw & guess", () => {
     expect(drawerOf(s)!.userId).toBe("b");
     expect(s.word).not.toBe(word);
     expect(Date.parse(s.startsAt!)).toBe(T0 + TURN_MS / 2 + PAUSE_MS);
-    expect(guess(s, "c", s.word!, T0 + TURN_MS / 2).result).toBe("none"); // still in the pause
+    expect(guess(s, "c", s.word!, T0 + TURN_MS / 2).result).toBe("closed"); // still in the pause
   });
 
   test("the game ends after every player drew ROUNDS times", () => {

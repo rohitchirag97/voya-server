@@ -6,7 +6,7 @@
 <title>Draw &amp; Guess</title>
 <style>
   /* Draw & Guess canvas for a room in Draw mode, shown inline under the seat row. The drawer draws; everyone else
-     watches and types guesses in the room chat. The server relays strokes and judges guesses. */
+     watches; players type guesses in the guess box under the canvas. The server relays strokes and judges guesses. */
   :root { --ink:#1d1b2e; --muted:#77748c; --accent:#7b5cff; --panel:rgba(20,16,40,.92); }
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
   html, body { margin: 0; height: 100%; background: transparent; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; overflow: hidden; user-select: none; -webkit-user-select: none; touch-action: none; }
@@ -27,12 +27,27 @@
   .av { flex: none; width: 22px; height: 22px; border-radius: 50%; background: #4a3f80 center/cover no-repeat; display: flex; align-items: center; justify-content: center; font-size: 10px; font-weight: 900; }
   #stage { position: relative; flex: 1; min-height: 0; margin: 0 8px; border-radius: 12px; overflow: hidden; background: #fff; }
   canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
-  #tools { flex: none; display: flex; align-items: center; gap: 6px; padding: 6px 8px; }
+  #tools { flex: none; display: flex; flex-direction: column; gap: 6px; padding: 6px 8px; }
   #tools[hidden] { display: none; }
+  .row { display: flex; align-items: center; gap: 6px; }
+  .row.colours { justify-content: space-between; }
   .sw { width: 24px; height: 24px; border-radius: 50%; border: 2px solid rgba(255,255,255,.35); padding: 0; flex: none; }
   .sw.on { border-color: #fff; box-shadow: 0 0 0 2px var(--accent); }
   .tb { flex: none; border: 0; border-radius: 99px; padding: 5px 10px; font-size: 11px; font-weight: 800; background: rgba(255,255,255,.14); color: #fff; }
   .tb.on { background: var(--accent); }
+  .tb.icon { padding: 5px 9px; font-size: 13px; }
+  #feed { position: absolute; left: 6px; right: 6px; bottom: 6px; display: flex; flex-direction: column; align-items: flex-start; gap: 3px; pointer-events: none; }
+  .fi { max-width: 100%; padding: 3px 9px; border-radius: 99px; background: rgba(42,33,80,.82); font-size: 11px; font-weight: 800; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; transition: opacity .6s; }
+  .fi.hit { background: #2fb57a; }
+  .fi.gone { opacity: 0; }
+  #guess { flex: none; display: flex; gap: 6px; padding: 6px 8px 8px; }
+  #guess[hidden] { display: none; }
+  #guess input { flex: 1; min-width: 0; border: 0; border-radius: 99px; padding: 9px 14px; font: 700 13px system-ui, sans-serif; background: rgba(255,255,255,.95); color: var(--ink); user-select: text; -webkit-user-select: text; outline: none; }
+  #guess input:disabled { background: rgba(255,255,255,.2); color: #fff; }
+  #guess input:disabled::placeholder { color: #c9ffe0; }
+  #guess .btn { padding: 9px 16px; }
+  #guess.shake { animation: shake .3s; }
+  @keyframes shake { 25% { transform: translateX(-5px); } 75% { transform: translateX(5px); } }
   .grow { flex: 1; }
   #panel { position: absolute; inset: 0; z-index: 10; display: flex; align-items: center; justify-content: center; background: rgba(10,8,24,.5); backdrop-filter: blur(1.5px); }
   #panel[hidden] { display: none; }
@@ -58,8 +73,9 @@
 <div id="app">
   <div id="hud"><div id="word" aria-live="polite"></div><button id="leave" hidden>Leave</button><div id="timer" hidden><span id="secs"></span></div></div>
   <div id="scores"></div>
-  <div id="stage"><canvas id="c" aria-label="Drawing canvas"></canvas></div>
+  <div id="stage"><canvas id="c" aria-label="Drawing canvas"></canvas><div id="feed" aria-live="polite"></div></div>
   <div id="tools" hidden></div>
+  <form id="guess" hidden autocomplete="off"><input id="gtext" maxlength="60" placeholder="Type your guess…" aria-label="Your guess" enterkeyhint="send" /><button class="btn" type="submit">Guess</button></form>
   <div id="panel"><div class="card" id="card"><h2>🎨 Draw &amp; Guess</h2><p>Connecting…</p></div></div>
   <div id="toast" role="status"></div>
 </div>
@@ -73,7 +89,7 @@ const SIZES = [3, 8, 18];
 
 let state = null, me = null, admin = false, offset = 0, turnMs = 80000, word = null;
 let pic = []; // this turn's strokes: { id, c, w, pts: [x, y, ...] } in 0..1
-let color = COLORS[0], size = SIZES[0];
+let color = COLORS[0], size = SIZES[0], eraser = false;
 const now = () => Date.now() + offset;
 const drawing = () => state?.phase === 'playing' && state.players[state.drawer]?.userId === me?.userId;
 const open = () => state?.startsAt && Date.parse(state.startsAt) <= now();
@@ -89,10 +105,12 @@ function layout() {
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   redraw();
 }
-// Widths are in 1/400ths of the canvas width, so a stroke looks the same on every phone.
+// Widths are in 1/400ths of the canvas width, so a stroke looks the same on every phone. An "erase" stroke cuts
+// through to the white board underneath.
 function line(s, from) {
   const p = s.pts;
-  ctx.strokeStyle = s.c; ctx.fillStyle = s.c; ctx.lineWidth = (s.w * W) / 400; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+  ctx.globalCompositeOperation = s.c === 'erase' ? 'destination-out' : 'source-over';
+  ctx.strokeStyle = s.c === 'erase' ? '#000' : s.c; ctx.fillStyle = ctx.strokeStyle; ctx.lineWidth = (s.w * W) / 400; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
   if (p.length === 2) { ctx.beginPath(); ctx.arc(p[0] * W, p[1] * H, ctx.lineWidth / 2, 0, 7); ctx.fill(); return; }
   ctx.beginPath();
   const i0 = Math.max(0, from - 2);
@@ -108,7 +126,7 @@ const pt = (e) => { const r = cv.getBoundingClientRect(); return [Math.min(1, Ma
 cv.addEventListener('pointerdown', (e) => {
   if (!drawing() || !open()) return;
   cv.setPointerCapture(e.pointerId);
-  pen = { id: Math.random().toString(36).slice(2, 12), c: color, w: size, pts: pt(e) };
+  pen = { id: Math.random().toString(36).slice(2, 12), c: eraser ? 'erase' : color, w: eraser ? size * 2 : size, pts: pt(e) };
   pic.push(pen); line(pen, 0);
   outbox = [...pen.pts]; flush();
 });
@@ -132,13 +150,47 @@ function tools() {
   const t = $('tools');
   t.hidden = !drawing();
   if (t.hidden) return;
-  t.innerHTML = COLORS.map((c) => `<button class="sw ${c === color ? 'on' : ''}" style="background:${c}" data-c="${c}" aria-label="Colour ${c}"></button>`).join('')
-    + '<span class="grow"></span>'
-    + SIZES.map((s, i) => `<button class="tb ${s === size ? 'on' : ''}" data-s="${s}" aria-label="Brush ${['thin', 'medium', 'thick'][i]}">${['S', 'M', 'L'][i]}</button>`).join('')
-    + '<button class="tb" data-a="undo">Undo</button><button class="tb" data-a="clear">Clear</button>';
-  t.querySelectorAll('[data-c]').forEach((b) => (b.onclick = () => { color = b.dataset.c; tools(); }));
+  t.innerHTML = `<div class="row colours">${COLORS.map((c) => `<button class="sw ${!eraser && c === color ? 'on' : ''}" style="background:${c}" data-c="${c}" aria-label="Colour ${c}"></button>`).join('')}</div>
+    <div class="row"><button class="tb ${eraser ? '' : 'on'}" data-m="pen">✏️ Pen</button><button class="tb ${eraser ? 'on' : ''}" data-m="erase">🧽 Eraser</button><span class="grow"></span>`
+    + SIZES.map((s, i) => `<button class="tb ${s === size ? 'on' : ''}" data-s="${s}" aria-label="${eraser ? 'Eraser' : 'Brush'} ${['thin', 'medium', 'thick'][i]}">${['S', 'M', 'L'][i]}</button>`).join('')
+    + '<button class="tb icon" data-a="clear" aria-label="Clear the drawing">🗑</button></div>';
+  t.querySelectorAll('[data-c]').forEach((b) => (b.onclick = () => { color = b.dataset.c; eraser = false; tools(); }));
+  t.querySelectorAll('[data-m]').forEach((b) => (b.onclick = () => { eraser = b.dataset.m === 'erase'; tools(); }));
   t.querySelectorAll('[data-s]').forEach((b) => (b.onclick = () => { size = +b.dataset.s; tools(); }));
-  t.querySelectorAll('[data-a]').forEach((b) => (b.onclick = () => act(`draw:${b.dataset.a}`)));
+  t.querySelector('[data-a]').onclick = () => confirm('Clear the whole drawing?') && act('draw:clear');
+}
+
+// ---------- guessing: players type in the box; everyone sees the guesses fade by on the canvas ----------
+const playerNow = () => state?.players.some((p) => p.userId === me?.userId);
+function guessBox() {
+  const f = $('guess'), input = $('gtext');
+  const show = state?.phase === 'playing' && open() && playerNow() && !drawing();
+  f.hidden = !show;
+  if (!show) return;
+  const got = state.guessed.includes(me.userId);
+  input.disabled = got;
+  input.placeholder = got ? '✓ Got it! Waiting for the others' : 'Type your guess…';
+  if (got) input.value = '';
+}
+$('guess').onsubmit = async (e) => {
+  e.preventDefault();
+  const input = $('gtext'), text = input.value.trim();
+  if (!text) return;
+  input.value = '';
+  const r = await act('draw:guess', { text });
+  if (!r?.ok) return;
+  if (r.data.hit) toast(`🎯 You got it! +${r.data.points}`);
+  else { $('guess').classList.remove('shake'); void $('guess').offsetWidth; $('guess').classList.add('shake'); input.focus(); }
+};
+function feed(e) {
+  const el = document.createElement('div');
+  el.className = 'fi' + (e.hit ? ' hit' : '');
+  el.textContent = e.hit ? `🎯 ${e.userId === me?.userId ? 'You' : e.displayName} got it!` : `${e.userId === me?.userId ? 'You' : e.displayName}: ${e.text} ✗`;
+  const box = $('feed');
+  box.append(el);
+  while (box.children.length > 3) box.firstChild.remove();
+  setTimeout(() => el.classList.add('gone'), 3500);
+  setTimeout(() => el.remove(), 4200);
 }
 
 // ---------- HUD and panels ----------
@@ -149,12 +201,13 @@ function render() {
   const s = state, playing = s?.phase === 'playing';
   const drawer = playing ? s.players[s.drawer] : null;
   $('word').innerHTML = !playing ? '' : drawing() ? `${esc(word || '…')}<small>Your turn · draw this word</small>`
-    : `${esc(s.hint)}<small>${nameOf(drawer)} is drawing · guess in chat</small>`;
+    : `${esc(s.hint)}<small>${nameOf(drawer)} is drawing · ${playerNow() ? 'guess below' : 'only players guess'}</small>`;
   $('timer').hidden = !playing;
   $('leave').hidden = !(playing && s.players.some((p) => p.userId === me?.userId));
   $('scores').innerHTML = playing || s?.phase === 'finished'
     ? s.players.map((p, i) => `<div class="sc ${playing && i === s.drawer ? 'drawing' : ''} ${s.guessed.includes(p.userId) ? 'got' : ''}">${avatar(p)}${nameOf(p)} · ${p.score}</div>`).join('') : '';
   tools();
+  guessBox();
   panel();
 }
 
@@ -212,7 +265,7 @@ async function receive(s) {
   const turnChanged = !state || !s || state.turn !== s.turn || state.phase !== s.phase;
   if (state && s && s.v < state.v) return;
   state = s;
-  if (turnChanged) { pic = []; pen = null; redraw(); word = null; }
+  if (turnChanged) { pic = []; pen = null; redraw(); word = null; $('feed').textContent = ''; }
   if (turnChanged && drawing()) {
     const r = await act('draw:word');
     if (r?.ok && state === s) word = r.data.word;
@@ -260,6 +313,7 @@ socket.on('draw:stroke', (e) => {
   if (s) s.pts.push(...e.pts); else pic.push((s = { id: e.id, c: e.c, w: e.w, pts: [...e.pts] }));
   line(s, from);
 });
+socket.on('draw:guess', (e) => { if (e.roomId === ROOM && e.turn === state?.turn) feed(e); });
 socket.on('draw:picture', (e) => {
   if (e.roomId !== ROOM || e.turn !== state?.turn) return;
   pic = e.strokes; pen = null; redraw();

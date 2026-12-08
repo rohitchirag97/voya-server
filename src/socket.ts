@@ -171,8 +171,8 @@ io.on("connection", (socket: Socket) => {
   handle("draw:start", (user, p) => draw.start(user, id(p)));
   handle("draw:word", (user, p) => draw.myWord(user, id(p)));
   handle("draw:stroke", (user, p) => draw.stroke(user, id(p), draw.strokeSchema.parse(p)));
-  handle("draw:clear", (user, p) => draw.edit(user, id(p), "clear"));
-  handle("draw:undo", (user, p) => draw.edit(user, id(p), "undo"));
+  handle("draw:clear", (user, p) => draw.clear(user, id(p)));
+  handle("draw:guess", (user, p) => draw.guessWord(user, id(p), draw.guessSchema.parse(p).text));
 
   // Mafia (rooms in Mafia mode), same shape again. The channel is public; each page asks for its own secrets.
   handle("mafia:watch", async (user, p) => {

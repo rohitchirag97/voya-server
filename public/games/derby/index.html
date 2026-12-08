@@ -316,7 +316,6 @@ setInterval(() => {
   if (phase === 'betting') setTimer(String(Math.ceil(msLeft / 1000)), 'Place bets', msLeft <= 5000);
   else setTimer('·', 'Drawing');
 }, 200);
-
 async function bet(item) {
   if (phase !== 'betting') return toast('Bets are closed. Next round starts shortly');
   const amount = betAmount();
