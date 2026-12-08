@@ -40,7 +40,7 @@
   .fi { max-width: 100%; padding: 3px 9px; border-radius: 99px; background: rgba(42,33,80,.82); font-size: 11px; font-weight: 800; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; transition: opacity .6s; }
   .fi.hit { background: #2fb57a; }
   .fi.gone { opacity: 0; }
-  #guess { flex: none; display: flex; gap: 6px; padding: 6px 8px 8px; }
+  #guess { flex: none; display: flex; gap: 6px; padding: 0 8px 6px; }
   #guess[hidden] { display: none; }
   #guess input { flex: 1; min-width: 0; border: 0; border-radius: 99px; padding: 9px 14px; font: 700 13px system-ui, sans-serif; background: rgba(255,255,255,.95); color: var(--ink); user-select: text; -webkit-user-select: text; outline: none; }
   #guess input:disabled { background: rgba(255,255,255,.2); color: #fff; }
@@ -73,9 +73,9 @@
 <div id="app">
   <div id="hud"><div id="word" aria-live="polite"></div><button id="leave" hidden>Leave</button><div id="timer" hidden><span id="secs"></span></div></div>
   <div id="scores"></div>
+  <form id="guess" hidden autocomplete="off"><input id="gtext" maxlength="60" placeholder="Type your guess…" aria-label="Your guess" enterkeyhint="send" /><button class="btn" type="submit">Guess</button></form>
   <div id="stage"><canvas id="c" aria-label="Drawing canvas"></canvas><div id="feed" aria-live="polite"></div></div>
   <div id="tools" hidden></div>
-  <form id="guess" hidden autocomplete="off"><input id="gtext" maxlength="60" placeholder="Type your guess…" aria-label="Your guess" enterkeyhint="send" /><button class="btn" type="submit">Guess</button></form>
   <div id="panel"><div class="card" id="card"><h2>🎨 Draw &amp; Guess</h2><p>Connecting…</p></div></div>
   <div id="toast" role="status"></div>
 </div>
@@ -182,6 +182,12 @@ $('guess').onsubmit = async (e) => {
   if (r.data.hit) toast(`🎯 You got it! +${r.data.points}`);
   else { $('guess').classList.remove('shake'); void $('guess').offsetWidth; $('guess').classList.add('shake'); input.focus(); }
 };
+// The app folds game boards away while its keyboard is up; this keeps ours open while the guess box has it. Sent on
+// the first touch as well as on focus, so it arrives before the keyboard does.
+const typing = (on) => window.ReactNativeWebView?.postMessage(JSON.stringify({ type: 'typing', on }));
+$('gtext').addEventListener('pointerdown', () => typing(true));
+$('gtext').addEventListener('focus', () => typing(true));
+$('gtext').addEventListener('blur', () => typing(false));
 function feed(e) {
   const el = document.createElement('div');
   el.className = 'fi' + (e.hit ? ' hit' : '');
