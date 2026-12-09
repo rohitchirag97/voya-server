@@ -3702,6 +3702,23 @@ describe("CP levels", () => {
     expect(cpLevel(10_000_000)).toMatchObject({ level: CP_MAX_LEVEL, next: null });
   });
 
+  test("Love CP entrance: plays the pair's level animation when one enters a room the other is in; empty levels play none", async () => {
+    const { roomId } = await liveRoom();
+    const her = await joined(roomId, "cpenher");
+    const him = await signup("cpenhim");
+    const [a, b] = [her.id, him.id].sort();
+    const { rows } = await db.execute<{ id: string }>(sql`insert into cp_proposals (from_id, to_id, type, price, status, expires_at) values (${a}, ${b}, 'LOVE', 0, 'ACCEPTED', now()) returning id`);
+    await db.execute(sql`insert into cp_pairs (user_a, user_b, type, proposal_id, intimacy) values (${a}, ${b}, 'LOVE', ${rows[0]!.id}, 150)`); // level 2
+    await db.execute(sql`insert into cp_entry_effects (level, svga) values (2, 'games/items/cp2.svga') on conflict (level) do update set svga = excluded.svga`);
+    await db.execute(sql`delete from cp_entry_effects where level = 3`);
+    const enter = await api("POST", `/rooms/${roomId}/join`, him.token);
+    expect(enter.body.cpEntrance).toMatchObject({ level: 2, svga: "games/items/cp2.svga", user: { userId: him.id }, partner: { userId: her.id } });
+    await api("POST", `/rooms/${roomId}/leave`, him.token);
+    await db.execute(sql`update cp_pairs set intimacy = 700 where proposal_id = ${rows[0]!.id}`); // level 3: nothing uploaded
+    expect((await api("POST", `/rooms/${roomId}/join`, him.token)).body.cpEntrance).toBeNull();
+    await db.execute(sql`delete from cp_entry_effects where level = 2`);
+  });
+
   test("partners earn points from gifts, inbox messages (capped daily) and time together in a room", async () => {
     const { awardTogether } = await import("../src/services/cp");
     const { host, roomId } = await liveRoom();

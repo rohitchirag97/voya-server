@@ -1,13 +1,13 @@
 import { and, asc, desc, eq, gte, inArray, isNull, lt, or, sql } from "drizzle-orm";
 import { db, type Tx } from "../db";
-import { blocks, follows, cpPairs, cpPointsDaily, cpProposals, directMessages, roomParticipants, rooms, roomSeats, users, walletAccounts, walletLedger, type User } from "../db/schema";
+import { blocks, cpEntryEffects, follows, cpPairs, cpPointsDaily, cpProposals, directMessages, roomParticipants, rooms, roomSeats, users, walletAccounts, walletLedger, type User } from "../db/schema";
 import { CP_POINTS, cpLevel } from "../lib/cpLevels";
 import { io, userChannel } from "../io";
 import { AppError } from "../lib/errors";
 import { rateLimit } from "../lib/rateLimit";
 import { assertCanParticipate } from "./auth";
 import { userSummary } from "./rooms";
-import { announceToAllRooms } from "./svip";
+import { announceToAllRooms, isHiddenIdentity } from "./svip";
 import { pushDm } from "./dmPush";
 
 export type CpType = (typeof cpProposals.$inferSelect)["type"];
@@ -307,6 +307,26 @@ export async function relationshipsOf(userId: string) {
     .where(and(involves(userId), isNull(cpPairs.endedAt)))
     .orderBy(asc(cpPairs.createdAt))
     .then((rows) => rows.map(({ intimacy, ...r }) => ({ ...r, level: cpLevel(intimacy) })));
+}
+
+// Love CP entrance: `user` just entered a room their Love CP partner is already in. The animation for the pair's
+// current CP level (admin panel > SVIP > Love CP entrances), or null: that level has none, either of them hides their
+// identity, or the one entering switched their entrance off.
+export async function cpEntrance(roomId: string, user: User) {
+  if (!user.showEntrance || isHiddenIdentity(user.id)) return null;
+  const partner = sql`case when ${cpPairs.userA} = ${user.id} then ${cpPairs.userB} else ${cpPairs.userA} end`;
+  const [p] = await db
+    .select({ intimacy: cpPairs.intimacy, partner: userSummary })
+    .from(cpPairs)
+    .innerJoin(users, eq(users.id, partner))
+    .innerJoin(roomParticipants, and(eq(roomParticipants.userId, partner), eq(roomParticipants.roomId, roomId), isNull(roomParticipants.leftAt), eq(roomParticipants.presence, "CONNECTED")))
+    .where(and(involves(user.id), eq(cpPairs.type, "LOVE"), isNull(cpPairs.endedAt)))
+    .limit(1);
+  if (!p || isHiddenIdentity(p.partner.userId)) return null;
+  const level = cpLevel(p.intimacy).level;
+  const [fx] = await db.select({ svga: cpEntryEffects.svga }).from(cpEntryEffects).where(eq(cpEntryEffects.level, level));
+  if (!fx) return null;
+  return { level, svga: fx.svga, user: { userId: user.id, displayName: user.displayName, avatarUrl: user.avatarUrl }, partner: { userId: p.partner.userId, displayName: p.partner.displayName, avatarUrl: p.partner.avatarUrl } };
 }
 
 // Cards for DM messages that carry a proposal.

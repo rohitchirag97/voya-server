@@ -1336,6 +1336,18 @@ export const svipAssets = pgTable(
   (t) => [primaryKey({ columns: [t.kind, t.tier] }), check("svip_asset_tier", sql`${t.tier} between 1 and 7`)],
 );
 
+// Love CP entrances by CP level (admin panel > SVIP): plays full screen for the room when one Love CP partner enters
+// a room the other is already in. No row: that level has none.
+export const cpEntryEffects = pgTable(
+  "cp_entry_effects",
+  {
+    level: integer("level").primaryKey(),
+    svga: text("svga").notNull(), // games/items/<file>: an SVGA or a picture
+    updatedAt: ts("updated_at").notNull().defaultNow(),
+  },
+  (t) => [check("cp_entry_level", sql`${t.level} between 1 and 15`)],
+);
+
 // Splash screens (admin panel > Splash screens): full-screen artwork the app shows on opening, between startsAt and
 // endsAt (several live at once take turns). Tapping can open an event, notice, room, profile or website. None live:
 // the app's default start screen.

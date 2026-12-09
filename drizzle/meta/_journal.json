@@ -841,6 +841,13 @@
       "when": 1796793450112,
       "tag": "0119_show_entrance",
       "breakpoints": true
+    },
+    {
+      "idx": 120,
+      "version": "7",
+      "when": 1796793598124,
+      "tag": "0120_cp_entry_effects",
+      "breakpoints": true
     }
   ]
 }

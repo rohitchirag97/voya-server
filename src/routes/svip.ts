@@ -1,7 +1,8 @@
 import { Hono } from "hono";
 import { and, asc, eq, gt } from "drizzle-orm";
 import { db } from "../db";
-import { cosmetics, svipAssets, type SvipFxKind } from "../db/schema";
+import { cosmetics, cpEntryEffects, svipAssets, type SvipFxKind } from "../db/schema";
+import { CP_MAX_LEVEL } from "../lib/cpLevels";
 import { requireAuth, type Env } from "../http";
 import { AppError } from "../lib/errors";
 import { createItem, fileType, saveItemFile, updateItem, type ItemKind } from "../services/items";
@@ -39,8 +40,29 @@ svipRoutes.get("/admin/svip", async (c) =>
   c.json({
     assets: await db.select().from(svipAssets).orderBy(asc(svipAssets.kind), asc(svipAssets.tier)),
     items: await db.select().from(cosmetics).where(gt(cosmetics.minSvip, 0)).orderBy(asc(cosmetics.minSvip), asc(cosmetics.kind)),
+    cpEntry: await db.select().from(cpEntryEffects).orderBy(asc(cpEntryEffects.level)),
+    cpMaxLevel: CP_MAX_LEVEL,
   }),
 );
+
+// Love CP entrances, one per CP level (empty levels have none): an SVGA or a picture, played full screen.
+const cpLevelOf = (raw: string) => {
+  const l = Number(raw);
+  if (!Number.isInteger(l) || l < 1 || l > CP_MAX_LEVEL) throw new AppError("VALIDATION_ERROR", 400, `CP level 1 to ${CP_MAX_LEVEL}`);
+  return l;
+};
+svipRoutes.post("/admin/svip/cp-entry/:level", async (c) => {
+  const level = cpLevelOf(c.req.param("level"));
+  const file = (await c.req.formData().catch(() => null))?.get("svga");
+  if (!(file instanceof File) || !file.size) throw new AppError("FILE_REQUIRED", 400, "Choose an SVGA, PNG or WebP file");
+  const svga = await saveItemFile(file, (await fileType(file)) === "svga" ? "svga" : "image");
+  await db.insert(cpEntryEffects).values({ level, svga }).onConflictDoUpdate({ target: cpEntryEffects.level, set: { svga, updatedAt: new Date() } });
+  return c.json({ level, svga });
+});
+svipRoutes.delete("/admin/svip/cp-entry/:level", async (c) => {
+  await db.delete(cpEntryEffects).where(eq(cpEntryEffects.level, cpLevelOf(c.req.param("level"))));
+  return c.json({ ok: true });
+});
 
 // Replace (or add) a tier's design: an SVGA, or a PNG/WebP/JPEG picture (shown still). A fresh file name, so phones
 // fetch the new design.

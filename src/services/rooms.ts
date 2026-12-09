@@ -719,7 +719,11 @@ export async function joinRoom(user: User, roomId: string, password?: string) {
     });
     await announceEntry(roomId, user, svip);
   }
-  return { room: await getSnapshot(roomId), zego: await zegoCredentials(roomId, user.id), entryFx, ...(!user.showEntrance && { noEntry: true }) };
+  // Love CP entrance (when their partner is already here): everyone here now, and the one entering via this answer
+  // (their phone isn't listening to the room yet).
+  const cpEntrance = isNew ? await (await import("./cp")).cpEntrance(roomId, user) : null; // import here: cp.ts imports this file
+  if (cpEntrance) emitToRoom(roomId, "room:cp:entrance", { roomId, ...cpEntrance });
+  return { room: await getSnapshot(roomId), zego: await zegoCredentials(roomId, user.id), entryFx, ...(!user.showEntrance && { noEntry: true }), cpEntrance };
 }
 
 // The animation of the entry effect someone has on (a prize item; services/items.ts takes it off when it expires).
