@@ -17,7 +17,7 @@ import { normalizeSpecialId } from "./specialIds";
 // kind of item, direct grants by the owner, Special ID vouchers, and expiry.
 
 export const ITEM_FILES_DIR = () => join(config.uploadsDir, "items");
-export type ItemKind = "BADGE" | "AVATAR_FRAME" | "CARD_DECOR" | "CHAT_BUBBLE" | "ENTRY_EFFECT";
+export type ItemKind = "BADGE" | "AVATAR_FRAME" | "CARD_DECOR" | "CHAT_BUBBLE" | "ENTRY_EFFECT" | "SEAT_SKIN";
 const now = () => new Date();
 const until = (days: number | null) => (days === null ? null : new Date(Date.now() + days * 86_400_000));
 
@@ -155,6 +155,8 @@ export type ItemInput = {
   forPrize?: boolean;
   forMall?: boolean;
   internal?: boolean; // never a prize or in the Mall: wins over forPrize/forMall
+  mall?: { price: number | null; days: number | null };
+  lockedArt?: File | null; // seat skins: the locked seat's own art (an SVGA or a picture) // Mall price in coins (null = not for sale) and days it lasts (null = forever)
   minSvip?: number; // an SVIP item (admin panel > SVIP): free to wear from this tier up, never owned
 };
 
@@ -167,7 +169,7 @@ export async function listItems() {
   const flags = (x: { forPrize: boolean; forMall: boolean; internal: boolean; enabled: boolean }) => ({ forPrize: x.forPrize, forMall: x.forMall, internal: x.internal, enabled: x.enabled });
   return [
     ...b.map((x) => ({ kind: "BADGE" as ItemKind, id: x.id, name: x.name, description: x.description, svg: x.svg, svga: x.svga, style: null, ...flags(x) })),
-    ...c.map((x) => ({ kind: x.kind as ItemKind, id: x.id, name: x.name, description: "", svg: x.svg, svga: x.svga, style: x.style, ...flags(x) })),
+    ...c.map((x) => ({ kind: x.kind as ItemKind, id: x.id, name: x.name, description: "", svg: x.svg, svga: x.svga, style: x.style, mallPrice: x.mallPrice, mallDays: x.mallDays, ...flags(x) })),
   ];
 }
 
@@ -183,9 +185,9 @@ export async function createItem(i: ItemInput) {
     await db.insert(badges).values({ id, name: i.name, description: i.description ?? "", svg: art.svg ?? "", svga: art.svga ?? null, ...placement(i), sortOrder: 1000 });
   } else {
     if (i.kind === "AVATAR_FRAME" && !art.svg && !art.svga) throw new AppError("FILE_REQUIRED", 400, "Upload the frame's image or animation");
-    if ((i.kind === "CARD_DECOR" || i.kind === "ENTRY_EFFECT") && !art.svg && !art.svga) throw new AppError("FILE_REQUIRED", 400, "Upload its artwork (SVGA, PNG or WebP)");
+    if ((i.kind === "CARD_DECOR" || i.kind === "ENTRY_EFFECT" || i.kind === "SEAT_SKIN") && !art.svg && !art.svga) throw new AppError("FILE_REQUIRED", 400, "Upload its artwork (SVGA, PNG or WebP)");
     if (i.kind === "CHAT_BUBBLE" && !i.bubble) throw new AppError("VALIDATION_ERROR", 400, "Pick the bubble's colours");
-    await db.insert(cosmetics).values({ id, kind: i.kind, name: i.name, svg: art.svg ?? "", svga: art.svga ?? null, style: itemStyle(i), exclusive: !i.minSvip, minSvip: i.minSvip ?? 0, ...placement(i), sortOrder: 1000 });
+    await db.insert(cosmetics).values({ id, kind: i.kind, name: i.name, svg: art.svg ?? "", svga: art.svga ?? null, style: await itemStyle(i), exclusive: !i.minSvip, minSvip: i.minSvip ?? 0, ...placement(i), ...(i.mall && { mallPrice: i.mall.price, mallDays: i.mall.days }), sortOrder: 1000 });
   }
   return id;
 }
@@ -211,7 +213,7 @@ export async function updateItem(kind: ItemKind, id: string, i: Omit<ItemInput, 
           .returning({ id: badges.id })
       : await db
           .update(cosmetics)
-          .set({ name: i.name, ...(i.enabled !== undefined && { enabled: i.enabled }), ...(i.bubble && { style: bubbleStyle({ ...i, kind }) }), ...(kind === "CARD_DECOR" && i.edge !== undefined && { style: { edge: i.edge } }), ...flags, ...files })
+          .set({ name: i.name, ...(i.enabled !== undefined && { enabled: i.enabled }), ...(i.bubble && { style: bubbleStyle({ ...i, kind }) }), ...(kind === "CARD_DECOR" && i.edge !== undefined && { style: { edge: i.edge } }), ...(kind === "SEAT_SKIN" && i.lockedArt && { style: (await lockedStyle({ kind, lockedArt: i.lockedArt }))! }), ...(i.mall && { mallPrice: i.mall.price, mallDays: i.mall.days }), ...flags, ...files })
           .where(and(eq(cosmetics.id, id), eq(cosmetics.kind, kind)))
           .returning({ id: cosmetics.id });
   if (!rows.length) throw new AppError("NOT_FOUND", 404, "No such item");
@@ -226,7 +228,7 @@ async function artwork(i: ItemInput) {
   const anim = files.find((_, k) => kinds[k] === "svga");
   const image = pic ? await saveItemFile(pic, "image") : null;
   const svga = anim ? await saveItemFile(anim, "svga") : null;
-  const box = { AVATAR_FRAME: [200, 200], CARD_DECOR: [400, 160], CHAT_BUBBLE: [44, 26], BADGE: [100, 100], ENTRY_EFFECT: [100, 100] }[i.kind] as [number, number];
+  const box = { AVATAR_FRAME: [200, 200], CARD_DECOR: [400, 160], CHAT_BUBBLE: [44, 26], BADGE: [100, 100], ENTRY_EFFECT: [100, 100], SEAT_SKIN: [100, 100] }[i.kind] as [number, number];
   if (i.kind === "BADGE") {
     // Badges keep their own shape (often wide): 100 high, as wide as the art; the picture is never cropped.
     const size = (pic && (await artSize(pic))) || (anim && (await artSize(anim)));
@@ -248,7 +250,10 @@ async function artwork(i: ItemInput) {
   return { svg: image ? imageSvg(image, ...box) : null, svga };
 }
 const bubbleStyle = (i: ItemInput) => (i.bubble ? { gradient: [i.bubble.from, i.bubble.to], border: i.bubble.border, text: i.bubble.text } : null);
-const itemStyle = (i: ItemInput) => bubbleStyle(i) ?? (i.kind === "CARD_DECOR" && i.edge !== undefined ? { edge: i.edge } : null);
+const itemStyle = async (i: ItemInput) => bubbleStyle(i) ?? (i.kind === "CARD_DECOR" && i.edge !== undefined ? { edge: i.edge } : await lockedStyle(i));
+// A seat skin's locked-seat art, saved as whatever it really is (an SVGA plays; a picture shows).
+const lockedStyle = async (i: Pick<ItemInput, "kind" | "lockedArt">) =>
+  i.kind === "SEAT_SKIN" && i.lockedArt ? { locked: await saveItemFile(i.lockedArt, (await fileType(i.lockedArt)) === "svga" ? "svga" : "image") } : null;
 
 // Names and art for the items prizes mention, for the event page and the panel (missing ones are skipped).
 export async function itemLabels(ids: { badges: string[]; items: string[] }) {
@@ -398,7 +403,7 @@ export async function decideSpecialId(actor: User, voucherId: string, approve: b
 // Every minute: take off prize items whose ownership ran out, profile cards worn without owning one or an SVIP tier
 // item, and remove Special IDs whose time is up.
 export async function sweepExpired() {
-  const lapsed = (col: typeof users.avatarFrameId | typeof users.cardDecorId | typeof users.chatBubbleId | typeof users.entryEffectId) =>
+  const lapsed = (col: typeof users.avatarFrameId | typeof users.cardDecorId | typeof users.chatBubbleId | typeof users.entryEffectId | typeof users.seatSkinId) =>
     sql`${col} is not null and ${col} in (select id from cosmetics where exclusive)
       and not exists (select 1 from user_cosmetics uc where uc.user_id = ${users.id} and uc.cosmetic_id = ${col} and (uc.expires_at is null or uc.expires_at > now()))`;
   await db.update(users).set({ avatarFrameId: null }).where(lapsed(users.avatarFrameId));
@@ -410,6 +415,7 @@ export async function sweepExpired() {
       and not exists (select 1 from user_cosmetics uc where uc.user_id = ${users.id} and uc.cosmetic_id = ${users.cardDecorId} and (uc.expires_at is null or uc.expires_at > now()))`);
   await db.update(users).set({ chatBubbleId: null }).where(lapsed(users.chatBubbleId));
   await db.update(users).set({ entryEffectId: null }).where(lapsed(users.entryEffectId));
+  await db.update(users).set({ seatSkinId: null }).where(lapsed(users.seatSkinId));
   await db.update(users).set({ specialId: null, specialIdExpiresAt: null }).where(and(isNotNull(users.specialIdExpiresAt), lte(users.specialIdExpiresAt, sql`now()`)));
 }
 
@@ -417,7 +423,7 @@ export const runItemSweep = (ms = 60_000) => setInterval(() => sweepExpired().ca
 
 // ---------- direct grants (owner) ----------
 
-const KIND_NAME: Record<string, string> = { AVATAR_FRAME: "frame", CARD_DECOR: "profile card", CHAT_BUBBLE: "chat bubble", ENTRY_EFFECT: "entry effect" };
+const KIND_NAME: Record<string, string> = { AVATAR_FRAME: "frame", CARD_DECOR: "profile card", CHAT_BUBBLE: "chat bubble", ENTRY_EFFECT: "entry effect", SEAT_SKIN: "seat skin" };
 // "5,000 coins + Gold ring frame (30 days) + Special ID of your choice".
 export async function itemsText(items: RewardItem[]) {
   const L = await itemLabels({ badges: items.flatMap((i) => (i.type === "BADGE" ? [i.id] : [])), items: items.flatMap((i) => (i.type === "ITEM" ? [i.id] : [])) });

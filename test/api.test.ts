@@ -4959,3 +4959,55 @@ describe("song uploads (website Add songs page)", () => {
     expect((await api("GET", "/song-uploads/access", fan.token)).body.access).toBeNull();
   });
 });
+
+describe("mall", () => {
+  test("buy a seat skin with coins: it lasts its days, a second buy adds days on, and the owner's rooms wear it", async () => {
+    const { host, roomId } = await liveRoom();
+    const id = `mall-${Date.now()}`;
+    const hidden = `${id}-hidden`;
+    await db.execute(sql`insert into cosmetics (id, kind, name, svg, exclusive, for_mall, mall_price, mall_days) values
+      (${id}, 'SEAT_SKIN', 'Gold seats', '<svg/>', true, true, 300, 7), (${hidden}, 'SEAT_SKIN', 'Not yet', '<svg/>', true, false, 300, 7)`);
+    await setCoins(host.id, 500);
+
+    const list = await api("GET", "/mall", host.token);
+    expect(list.body.balance).toBe(500);
+    const item = list.body.items.find((x: any) => x.id === id);
+    expect(item).toMatchObject({ kind: "SEAT_SKIN", price: 300, days: 7, ownedUntil: null });
+    expect(list.body.items.some((x: any) => x.id === hidden)).toBe(false); // not ticked for the Mall
+
+    // can't wear it before buying; can't buy what isn't on sale
+    expect((await api("PATCH", "/me/cosmetics", host.token, { seatSkinId: id })).body.error.code).toBe("NOT_OWNED");
+    expect((await api("POST", `/mall/${hidden}/buy`, host.token)).body.error.code).toBe("NOT_FOR_SALE");
+
+    const first = await api("POST", `/mall/${id}/buy`, host.token);
+    expect(first.body.balance).toBe(200);
+    const until1 = Date.parse(first.body.ownedUntil);
+    expect(Math.round((until1 - Date.now()) / 86_400_000)).toBe(7);
+    expect((await api("POST", `/mall/${id}/buy`, host.token)).body.error.code).toBe("INSUFFICIENT_COINS"); // 200 < 300
+    await setCoins(host.id, 300);
+    const second = await api("POST", `/mall/${id}/buy`, host.token);
+    expect(Math.round((Date.parse(second.body.ownedUntil) - until1) / 86_400_000)).toBe(7); // added on, not restarted
+    const ledger = await db.execute<{ n: number }>(sql`select count(*)::int as n from wallet_ledger where user_id = ${host.id} and entry_type = 'MALL_PURCHASE'`);
+    expect(ledger.rows[0]!.n).toBe(2);
+
+    // worn by the owner: every seat of their room wears it
+    expect((await api("PATCH", "/me/cosmetics", host.token, { seatSkinId: id })).status).toBe(200);
+    expect((await api("GET", `/rooms/${roomId}`, host.token)).body.seatSkin).toMatchObject({ id, svg: "<svg/>" });
+
+    // taken off sale later: buyers keep it, still wear it, and can't buy more
+    await db.execute(sql`update cosmetics set for_mall = false where id = ${id}`);
+    expect((await api("GET", "/mall", host.token)).body.items.some((x: any) => x.id === id)).toBe(false);
+    expect((await api("GET", "/me/items", host.token)).body.items.some((x: any) => x.id === id)).toBe(true);
+    expect((await api("PATCH", "/me/cosmetics", host.token, { seatSkinId: id })).status).toBe(200);
+    expect((await api("GET", `/rooms/${roomId}`, host.token)).body.seatSkin).toMatchObject({ id });
+    expect((await api("POST", `/mall/${id}/buy`, host.token)).body.error.code).toBe("NOT_FOR_SALE");
+
+    // it runs out: the sweep takes it off and the room goes back to plain seats
+    await db.execute(sql`update user_cosmetics set expires_at = now() - interval '1 minute' where user_id = ${host.id} and cosmetic_id = ${id}`);
+    const { sweepExpired } = await import("../src/services/items");
+    await sweepExpired();
+    expect((await api("GET", `/rooms/${roomId}`, host.token)).body.seatSkin).toBeNull();
+    await db.execute(sql`delete from user_cosmetics where cosmetic_id in (${id}, ${hidden})`);
+    await db.execute(sql`delete from cosmetics where id in (${id}, ${hidden})`);
+  });
+});

@@ -18,7 +18,7 @@ import { lightupsOf, weeklyGiftPeople, weeklyGiftStats } from "../services/gifts
 import { onBlock, relationshipsOf } from "../services/cp";
 import { myFamily } from "../services/families";
 import { pushDm } from "../services/dmPush";
-import { ejectBlocked, findRoomByNumber, shownSpecialId, userSummary } from "../services/rooms";
+import { ejectBlocked, findRoomByNumber, refreshOwnerRooms, shownSpecialId, userSummary } from "../services/rooms";
 import { cosmeticMinSvip, isHiddenIdentity, maskHidden, refreshHiddenIdentities, SVIP_PERKS, TOP_TIER, svipOf, svipSql, svipStatus, visibleAvatar, wearable } from "../services/svip";
 import { claimSpecialId, openVouchers, ownedCosmetics, ownsCosmetic } from "../services/items";
 import { permissionsOf, publicRoles } from "../services/roles";
@@ -135,7 +135,7 @@ account.delete("/me", async (c) => {
       .update(users)
       .set({
         phone: null, googleSub: null, displayName: null, avatarUrl: null, bio: null, coverUrls: [], birthday: null, hometown: null, interests: [], gender: null,
-        pinnedBadges: [], specialId: null, specialIdExpiresAt: null, avatarFrameId: null, cardDecorId: null, chatBubbleId: null, entryEffectId: null,
+        pinnedBadges: [], specialId: null, specialIdExpiresAt: null, avatarFrameId: null, cardDecorId: null, chatBubbleId: null, entryEffectId: null, seatSkinId: null,
         status: "BANNED", bannedUntil: null, banReason: "Account deleted", updatedAt: new Date(),
       })
       .where(eq(users.id, id));
@@ -301,15 +301,15 @@ account.get("/cosmetics", async (c) =>
 // only SVIP cards (with the tier) or owned ones (event prizes, staff grants).
 account.patch("/me/cosmetics", async (c) => {
   const slot = z.string().max(64).nullable().optional();
-  const b = await json(c, z.object({ avatarFrameId: slot, cardDecorId: slot, chatBubbleId: slot, entryEffectId: slot }));
+  const b = await json(c, z.object({ avatarFrameId: slot, cardDecorId: slot, chatBubbleId: slot, entryEffectId: slot, seatSkinId: slot }));
   const me = c.get("user").id;
   let svip: number | undefined;
-  const check = async (id: string | null | undefined, kind: "AVATAR_FRAME" | "CARD_DECOR" | "CHAT_BUBBLE" | "ENTRY_EFFECT") => {
+  const check = async (id: string | null | undefined, kind: "AVATAR_FRAME" | "CARD_DECOR" | "CHAT_BUBBLE" | "ENTRY_EFFECT" | "SEAT_SKIN") => {
     if (!id) return;
     const [row] = await db.select().from(cosmetics).where(and(eq(cosmetics.id, id), eq(cosmetics.enabled, true)));
     if (row?.kind !== kind) throw new AppError("COSMETIC_NOT_FOUND", 404);
     if (await ownsCosmetic(me, id)) return;
-    if (row.exclusive || kind === "ENTRY_EFFECT") throw new AppError("NOT_OWNED", 403, "You don't own this item");
+    if (row.exclusive || kind === "ENTRY_EFFECT" || kind === "SEAT_SKIN") throw new AppError("NOT_OWNED", 403, "You don't own this item");
     if (kind === "CARD_DECOR" && row.minSvip === 0) throw new AppError("NOT_OWNED", 403, "Profile cards come with SVIP or as event rewards");
     if (row.minSvip > (svip ??= await svipOf(me))) throw new AppError("SVIP_REQUIRED", 403, `Needs SVIP${row.minSvip}`);
   };
@@ -317,7 +317,9 @@ account.patch("/me/cosmetics", async (c) => {
   await check(b.cardDecorId, "CARD_DECOR");
   await check(b.chatBubbleId, "CHAT_BUBBLE");
   await check(b.entryEffectId, "ENTRY_EFFECT");
+  await check(b.seatSkinId, "SEAT_SKIN");
   const [u] = await db.update(users).set({ ...b, updatedAt: new Date() }).where(eq(users.id, c.get("user").id)).returning();
+  if (b.seatSkinId !== undefined) await refreshOwnerRooms(me).catch(() => {});
   return c.json({ ...publicUser(u!), ...(await decorationsOf(u!)) });
 });
 
@@ -344,7 +346,7 @@ account.get("/me/items", async (c) => {
   const u = c.get("user");
   return c.json({
     items: await ownedCosmetics(u.id),
-    equipped: { avatarFrameId: u.avatarFrameId, cardDecorId: u.cardDecorId, chatBubbleId: u.chatBubbleId, entryEffectId: u.entryEffectId },
+    equipped: { avatarFrameId: u.avatarFrameId, cardDecorId: u.cardDecorId, chatBubbleId: u.chatBubbleId, entryEffectId: u.entryEffectId, seatSkinId: u.seatSkinId },
     vouchers: await openVouchers(u.id),
     specialId: u.specialId,
     specialIdExpiresAt: u.specialIdExpiresAt,

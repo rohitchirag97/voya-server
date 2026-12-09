@@ -69,7 +69,7 @@ export async function getSnapshot(roomId: string) {
   const room = await getRoom(roomId);
   const pkLive = !!room.pk && new Date(room.pk.endsAt) > new Date();
   if (room.pk && !pkLive) await finishPk(room.id, room.pk.startedAt); // overdue (missed timer)
-  const [seats, participants, admins, [owner], level] = await Promise.all([
+  const [seats, participants, admins, [owner], level, [skin]] = await Promise.all([
     getSeats(roomId),
     db
       .select({ ...userSummary, role: roomParticipants.role, presence: roomParticipants.presence })
@@ -80,6 +80,12 @@ export async function getSnapshot(roomId: string) {
     // Whose room this is, even when they aren't in it (the side panel shows it).
     db.select({ ...userSummary, publicId: users.publicId, specialId: shownSpecialId }).from(users).where(eq(users.id, room.hostUserId)),
     roomLevelOf(room),
+    // The owner's seat skin (an owned item; the item sweep takes it off when it runs out): every seat wears it.
+    db
+      .select({ id: cosmetics.id, svg: cosmetics.svg, svga: cosmetics.svga, style: cosmetics.style })
+      .from(users)
+      .innerJoin(cosmetics, and(eq(cosmetics.id, users.seatSkinId), eq(cosmetics.enabled, true)))
+      .where(eq(users.id, room.hostUserId)),
   ]);
   return {
     roomId: room.id,
@@ -103,6 +109,7 @@ export async function getSnapshot(roomId: string) {
     background: room.background,
     backgroundUrl: room.backgroundUrl, // custom photo backdrop, if set (wins over `background`)
     owner: owner ?? null,
+    seatSkin: skin ?? null,
     createdAt: room.createdAt,
     // Now a choice each viewer makes on their phone; always on here so older apps show everything.
     showEntry: true,
@@ -634,6 +641,15 @@ export async function clearSeats(roomId: string, { fromSeat = 0, keep, by, reaso
   if (!result) return;
   await broadcastSeats(roomId, result.roomVersion);
   for (const { userId } of result.freed) io.to(userChannel(userId!)).emit("room:unseated", { roomId, seatIndex: null, by, reason });
+}
+
+// The owner put on or took off a seat skin: the rooms of theirs that are open show it now.
+export async function refreshOwnerRooms(userId: string) {
+  const open = await db.select({ id: rooms.id }).from(rooms).where(and(eq(rooms.hostUserId, userId), eq(rooms.status, "LIVE")));
+  for (const r of open) {
+    await db.transaction((tx) => bumpVersion(tx, r.id));
+    emitToRoom(r.id, "room:state", await getSnapshot(r.id));
+  }
 }
 
 // Solo mode: the seats are the stage, for the singer whose turn it is (and their duet partner) only; seat 0 stays the

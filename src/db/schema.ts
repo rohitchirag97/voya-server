@@ -44,7 +44,7 @@ export const participantRole = pgEnum("participant_role", ["HOST", "MODERATOR", 
 export const presenceStatus = pgEnum("presence_status", ["CONNECTED", "DISCONNECTED", "LEFT", "REMOVED"]);
 export const messageType = pgEnum("message_type", ["USER", "SYSTEM"]);
 
-export const cosmeticKind = pgEnum("cosmetic_kind", ["AVATAR_FRAME", "CARD_DECOR", "CHAT_BUBBLE", "ENTRY_EFFECT"]);
+export const cosmeticKind = pgEnum("cosmetic_kind", ["AVATAR_FRAME", "CARD_DECOR", "CHAT_BUBBLE", "ENTRY_EFFECT", "SEAT_SKIN"]);
 
 // Profile decorations. The artwork is SVG markup stored here, so new items need no app release.
 export const cosmetics = pgTable("cosmetics", {
@@ -56,14 +56,17 @@ export const cosmetics = pgTable("cosmetics", {
   svga: text("svga"),
   // Chat bubbles: { gradient: [from, to], border, text }. The svg is the corner ornament.
   // Profile cards: { edge }: where the card's top edge crosses the art, % from its top.
-  style: jsonb("style").$type<{ gradient: string[]; border: string; text: string } | { edge: number }>(),
+  // Seat skins: { locked }: the locked seat's art (games/items/<file>: an SVGA or a picture), if it has its own.
+  style: jsonb("style").$type<{ gradient: string[]; border: string; text: string } | { edge: number } | { locked: string }>(),
   enabled: boolean("enabled").notNull().default(true),
   // SVIP tier needed to equip and show it (0 = anyone). A lapsed tier hides the item until earned again.
   minSvip: integer("min_svip").notNull().default(0),
   // Items made in the admin panel (Items): only people who own one (user_cosmetics, until it expires) can wear it.
   exclusive: boolean("exclusive").notNull().default(false),
   forPrize: boolean("for_prize").notNull().default(false), // offered as an event prize
-  forMall: boolean("for_mall").notNull().default(false), // to be sold in the Mall (coming); hidden until then
+  forMall: boolean("for_mall").notNull().default(false), // sold in the Mall (needs a mallPrice too)
+  mallPrice: integer("mall_price"), // coins; null = not for sale yet
+  mallDays: integer("mall_days"), // how long a purchase lasts; null = forever. Buying again adds the days on.
   // Internal only (e.g. staff frames): never an event prize or in the Mall; only given by staff (Give to user, Roles).
   internal: boolean("internal").notNull().default(false),
   sortOrder: integer("sort_order").notNull().default(0),
@@ -103,6 +106,7 @@ export const users = pgTable(
     cardDecorId: text("card_decor_id").references(() => cosmetics.id),
     chatBubbleId: text("chat_bubble_id").references(() => cosmetics.id),
     entryEffectId: text("entry_effect_id").references(() => cosmetics.id), // an owned entry effect, played on entering rooms
+    seatSkinId: text("seat_skin_id").references(() => cosmetics.id), // an owned seat skin: every seat in the rooms they own wears it
     // Public 9-digit number shown on the profile, in signup order from 630000001 (migration 0079).
     publicId: bigint("public_id", { mode: "number" }).notNull().unique().default(sql`nextval('user_public_id_seq')`),
     // Premium short ID: capital letters/digits (stored uppercase), granted by staff. New ones are 4-6 characters (older 3-9 ones stay), so they never clash with a 9-digit public id.
