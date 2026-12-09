@@ -43,7 +43,7 @@ async function save(roomId: string, s: KaraokeState | null) {
   emitToRoom(roomId, "karaoke:state", { roomId, state: s });
   const c = s?.current;
   // Solo: the stage is the singer's alone; whoever else is on a seat (the last singer, anyone from before) steps off.
-  if (s?.solo) await clearSeats(roomId, { keep: [c?.userId, c?.partner?.userId].filter((x): x is string => !!x), by: "Solo", reason: "SOLO" }).catch(toSafeError);
+  if (s?.solo) await clearSeats(roomId, { fromSeat: 1, keep: [c?.userId, c?.partner?.userId].filter((x): x is string => !!x), by: "Solo", reason: "SOLO" }).catch(toSafeError);
   if (c && c.id !== before) await systemMessage(roomId, `🎤 Now singing: ${c.displayName ?? "Someone"}${c.partner ? ` & ${c.partner.displayName ?? "someone"}` : ""} · ${c.title}${c.artist ? ` (${c.artist})` : ""}`, { kind: "KARAOKE", userId: c.userId });
   return s;
 }

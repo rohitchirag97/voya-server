@@ -2974,22 +2974,27 @@ describe("solo mode", () => {
     const on = await api("POST", `/rooms/${roomId}/karaoke`, host.token, { on: true, solo: true });
     expect(on.body).toEqual({ on: true, solo: true });
     const seatedNow = async () => (await api("GET", `/rooms/${roomId}`, host.token)).body.seats.flatMap((x: any) => (x.occupant ? [x.occupant.userId] : []));
-    expect(await seatedNow()).toEqual([]); // nobody's turn yet: the stage is empty
+    expect(await seatedNow()).toEqual([host.id]); // nobody's turn yet: the stage is empty but the admin seat (0) stays
     const refused = await emit(sb, "room:seat:claim", { roomId, seatIndex: 2 });
     expect(refused.error?.code).toBe("SOLO_STAGE");
+    // seat 0 stays the admin seat: the owner may sit there, others may not
+    const sh = socketFor(host.token);
+    await new Promise<void>((r) => sh.once("connect", () => r()));
+    expect((await emit(sh, "room:seat:claim", { roomId, seatIndex: 0 })).ok).toBe(true);
+    expect((await emit(sb, "room:seat:claim", { roomId, seatIndex: 0 })).error?.code).toBe("HOST_SEAT_RESERVED");
 
     // a queues and it's their turn: they take the stage, even a locked seat
     await api("POST", `/rooms/${roomId}/seats/1/lock`, host.token, { locked: true });
     expect((await emit(sa, "karaoke:queue", { roomId, songId: song!.id })).ok).toBe(true);
     expect((await emit(sa, "room:seat:claim", { roomId, seatIndex: 1 })).ok).toBe(true);
-    expect(await seatedNow()).toEqual([a.id]);
+    expect(await seatedNow()).toEqual([host.id, a.id]);
     expect((await api("POST", `/rooms/${roomId}/seats/2/invite`, host.token, { userId: b.id })).body.error.code).toBe("SOLO_STAGE");
 
     // b queues next; a's song ends: a steps off and b may take the stage
     expect((await emit(sb, "karaoke:queue", { roomId, songId: song!.id })).ok).toBe(true);
     const cur = (await api("GET", `/rooms/${roomId}`, host.token)).body.karaoke.current;
     expect((await emit(sa, "karaoke:finish", { roomId, entryId: cur.id })).ok).toBe(true);
-    expect(await seatedNow()).toEqual([]);
+    expect(await seatedNow()).toEqual([host.id]); // the admin seat stays
     expect((await emit(sb, "room:seat:claim", { roomId, seatIndex: 2 })).ok).toBe(true);
 
     // back to plain Karaoke keeps the queue; anyone may sit again

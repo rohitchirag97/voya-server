@@ -636,7 +636,8 @@ export async function clearSeats(roomId: string, { fromSeat = 0, keep, by, reaso
   for (const { userId } of result.freed) io.to(userChannel(userId!)).emit("room:unseated", { roomId, seatIndex: null, by, reason });
 }
 
-// Solo mode: the seats are the stage, for the singer whose turn it is (and their duet partner) only.
+// Solo mode: the seats are the stage, for the singer whose turn it is (and their duet partner) only; seat 0 stays the
+// admin seat.
 const soloSinger = (room: Room, userId: string) => {
   const c = room.karaoke?.current;
   return !!c && (c.userId === userId || c.partner?.userId === userId);
@@ -798,7 +799,8 @@ export async function claimSeat(user: User, roomId: string, seatIndex: number, {
     const power = await powerOf(tx, room, user.id);
     if (seatIndex === 0 && !power) throw new AppError("HOST_SEAT_RESERVED", 403, "Only the owner or an admin can sit here");
     const singer = soloSinger(room, user.id);
-    if (room.karaoke?.solo && !singer) throw new AppError("SOLO_STAGE", 409, "In Solo mode only the singer whose turn it is takes the stage");
+    // Solo keeps seat 0 as the admin seat (announcements, judging); the other seats are the singers'.
+    if (room.karaoke?.solo && !singer && seatIndex !== 0) throw new AppError("SOLO_STAGE", 409, "In Solo mode only the singer whose turn it is takes the stage");
     const current = await seatOf(roomId, user.id, tx);
     if (current?.seatIndex === seatIndex) return null; // idempotent retry
 
