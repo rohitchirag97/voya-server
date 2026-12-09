@@ -552,18 +552,19 @@ describe("decorations", () => {
 });
 
 describe("levels and recharge", () => {
-  test("thresholds: coin anchors, every level costs at least the previous, max 50", () => {
+  test("thresholds: coin anchors, every level costs at least the previous, max 101", () => {
     // New users start at level 0; 100 coins (any recharge) unlocks Lv 1.
     expect([0, 99, 100, 9_999, 10_000, 29_999, 30_000, 59_999, 60_000].map(levelOf)).toEqual([0, 0, 1, 1, 2, 2, 3, 3, 4]);
     expect(levelInfo(0)).toEqual({ level: 0, xp: 0, levelXp: 0, levelXpNeeded: 100, nextLevelAt: 100 });
     // The agreed anchors (1 XP per coin recharged; ₹12,000 … ₹12,00,000 at ₹1 = 100 coins).
     expect([10, 20, 30, 40, 50].map(xpToReach)).toEqual([12_00_000, 48_00_000, 2_50_00_000, 5_87_00_000, 12_00_00_000]);
-    expect([11_99_999, 12_00_000, 11_99_99_999, 12_00_00_000, 99_99_99_999].map(levelOf)).toEqual([9, 10, 49, 50, 50]);
-    expect(maxLevel()).toBe(50);
-    const steps = Array.from({ length: 49 }, (_, i) => xpToReach(i + 2) - xpToReach(i + 1));
+    expect([11_99_999, 12_00_000, 11_99_99_999, 12_00_00_000, 2_81_02_49_999, 2_81_02_50_000, 9_99_99_99_99_999].map(levelOf)).toEqual([9, 10, 49, 50, 100, 101, 101]);
+    expect(xpToReach(101)).toBe(2_81_02_50_000); // ₹2.81 crore: past 2^31, so the column is a bigint
+    expect(maxLevel()).toBe(101);
+    const steps = Array.from({ length: 100 }, (_, i) => xpToReach(i + 2) - xpToReach(i + 1));
     expect(steps.every((d, i) => i === 0 || d >= steps[i - 1]!)).toBe(true);
     expect(levelInfo(15_000)).toEqual({ level: 2, xp: 15_000, levelXp: 5_000, levelXpNeeded: 20_000, nextLevelAt: 30_000 });
-    expect(levelInfo(15_00_00_000)).toMatchObject({ level: 50, nextLevelAt: null });
+    expect(levelInfo(3_00_00_00_000)).toMatchObject({ level: 101, nextLevelAt: null });
   });
 
   test("editing the thresholds table changes levels without a release", async () => {

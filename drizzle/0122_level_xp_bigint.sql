@@ -1,0 +1,1 @@
+ALTER TABLE "level_thresholds" ALTER COLUMN "xp_required" SET DATA TYPE bigint;

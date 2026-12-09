@@ -564,7 +564,7 @@ export const levelThresholds = pgTable(
   "level_thresholds",
   {
     level: integer("level").primaryKey(),
-    xpRequired: integer("xp_required").notNull(),
+    xpRequired: bigint("xp_required", { mode: "number" }).notNull(), // bigint: the top levels pass 2^31 coins
   },
   (t) => [check("level_positive", sql`${t.level} >= 1`), check("xp_required_non_negative", sql`${t.xpRequired} >= 0`)],
 );
