@@ -34,6 +34,8 @@ import { roomRoutes } from "./routes/rooms";
 import { support } from "./routes/support";
 import { taskRoutes } from "./routes/tasks";
 import "./socket";
+import { maskIdentity } from "./lib/mystery";
+import { hiddenIdentities } from "./services/svip";
 
 export const app = new Hono<Env>();
 
@@ -44,6 +46,20 @@ app.use(async (c, next) => {
   // Never log bodies or tokens.
   // userId: who did it (staff actions included), so the log answers "who changed this".
   console.log(JSON.stringify({ level: "info", reqId: c.get("requestId"), userId: c.get("user")?.id, method: c.req.method, path: c.req.path, status: c.res.status, ms: Math.round(performance.now() - t) }));
+});
+
+// Hide my identity: every JSON answer of the app's API goes through maskIdentity (lib/mystery.ts), as the person
+// asking sees it. The admin website (/v1/admin) sees real names.
+app.use("/v1/*", async (c, next) => {
+  await next();
+  if (!hiddenIdentities.size || c.req.path.startsWith("/v1/admin") || !c.res.headers.get("content-type")?.includes("application/json")) return;
+  const body = await c.res.clone().json().catch(() => undefined);
+  if (body === undefined) return;
+  const shown = maskIdentity(body, hiddenIdentities, c.get("user")?.id ?? null);
+  if (shown === body) return;
+  const headers = new Headers(c.res.headers);
+  headers.delete("content-length");
+  c.res = new Response(JSON.stringify(shown), { status: c.res.status, headers });
 });
 
 app.onError((e, c) => {

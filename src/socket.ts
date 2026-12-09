@@ -1,4 +1,4 @@
-import type { Socket } from "socket.io";
+import { Socket } from "socket.io";
 import { config } from "./config";
 import type { User } from "./db/schema";
 import { schemas } from "./http";
@@ -26,7 +26,8 @@ import * as roulette from "./services/roulette";
 import * as slots from "./services/slots";
 import * as mahjong from "./services/mahjong";
 import * as rooms from "./services/rooms";
-import { isGhost } from "./services/svip";
+import { hiddenIdentities } from "./services/svip";
+import { maskIdentity } from "./lib/mystery";
 
 // shortcut: grace timers live in memory, so a restart forgets them; add a stale-session reconciler job before scaling out.
 const graceTimers = new Map<string, Timer>();
@@ -73,6 +74,15 @@ io.use(async (socket, next) => {
   }
 });
 
+// Hide my identity: every event the server sends goes through maskIdentity (lib/mystery.ts). Broadcasts have no
+// single viewer, so hidden people see themselves as a Mystery User there too.
+for (const proto of [Object.getPrototypeOf(io.to("_")), Socket.prototype]) {
+  const emit = proto.emit;
+  proto.emit = function (event: string, ...args: unknown[]) {
+    return emit.call(this, event, ...(hiddenIdentities.size ? args.map((a) => maskIdentity(a, hiddenIdentities, null)) : args));
+  };
+}
+
 io.on("connection", (socket: Socket) => {
   const userId: string = socket.data.userId;
   socket.join(userChannel(userId));
@@ -83,7 +93,7 @@ io.on("connection", (socket: Socket) => {
     socket.on(event, async (payload, ack) => {
       try {
         const data = await fn(await loadUser(userId), payload ?? {});
-        if (typeof ack === "function") ack({ ok: true, data });
+        if (typeof ack === "function") ack({ ok: true, data: maskIdentity(data, hiddenIdentities, null) });
       } catch (e) {
         const { code, message } = toSafeError(e);
         if (typeof ack === "function") ack({ ok: false, error: { code, message } });
@@ -100,7 +110,7 @@ io.on("connection", (socket: Socket) => {
     socket.join(roomChannel(roomId));
     cancelGrace(roomId, user.id);
     // Back after a dropped connection (bad network, switching networks): announce them again.
-    if ((await rooms.setPresence(roomId, user.id, "CONNECTED")) && !(await isGhost(user.id))) await rooms.announceEntry(roomId, user);
+    if (await rooms.setPresence(roomId, user.id, "CONNECTED")) await rooms.announceEntry(roomId, user);
     return rooms.getSnapshot(roomId);
   });
 

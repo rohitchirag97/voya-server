@@ -10,7 +10,8 @@ import { rateLimit } from "../lib/rateLimit";
 import { MAX_MINUTES_PER_VISIT, POINTS_PER_LISTENER_MINUTE, roomLevel } from "../lib/roomLevels";
 import { generateToken04, roomPrivilege } from "../lib/zegoToken";
 import { assertCanParticipate } from "./auth";
-import { assertNotSvipProtected, avatarSql, frameSql, ghostSql, isGhost, SVIP_PERKS, svipOf, svipSql } from "./svip";
+import { assertNotSvipProtected, avatarSql, frameSql, isHiddenIdentity, SVIP_PERKS, svipOf, svipSql } from "./svip";
+import { MYSTERY_NAME } from "../lib/mystery";
 import { cancelOpenPks, pkActive } from "./live";
 import { pushDm } from "./dmPush";
 
@@ -74,14 +75,7 @@ export async function getSnapshot(roomId: string) {
       .select({ ...userSummary, role: roomParticipants.role, presence: roomParticipants.presence })
       .from(roomParticipants)
       .innerJoin(users, eq(users.id, roomParticipants.userId))
-      // Invisible entry (SVIP perk): not listed until they take a seat. The owner always shows.
-      .where(
-        and(
-          eq(roomParticipants.roomId, roomId),
-          isNull(roomParticipants.leftAt),
-          sql`(not ${ghostSql} or ${users.id} = ${room.hostUserId} or exists (select 1 from ${roomSeats} s where s.room_id = ${roomId} and s.occupant_user_id = ${users.id}))`,
-        ),
-      ),
+      .where(and(eq(roomParticipants.roomId, roomId), isNull(roomParticipants.leftAt))),
     db.select({ userId: roomAdmins.userId }).from(roomAdmins).where(eq(roomAdmins.roomId, roomId)),
     // Whose room this is, even when they aren't in it (the side panel shows it).
     db.select({ ...userSummary, publicId: users.publicId, specialId: shownSpecialId }).from(users).where(eq(users.id, room.hostUserId)),
@@ -590,7 +584,7 @@ async function assertAdmin(q: Tx | typeof db, room: Room, userId: string) {
 // For other services (e.g. Ludo): the room's owner or one of its admins, else NOT_ROOM_ADMIN.
 export const assertRoomAdmin = async (roomId: string, userId: string) => assertAdmin(db, await getRoom(roomId), userId);
 
-// The owner can act on anyone else; admins can't act on the owner or on other admins; nobody below an SVIP5+ member's tier can act on them.
+// The owner can act on anyone else; admins can't act on the owner or on other admins; nobody (but staff) can act on an SVIP5+ member.
 export const assertCanModerateIn = async (roomId: string, actorId: string, targetId: string) => assertCanModerate(db, await getRoom(roomId), actorId, targetId);
 async function assertCanModerate(q: Tx | typeof db, room: Room, actorId: string, targetId: string) {
   const power = await assertAdmin(q, room, actorId);
@@ -713,7 +707,7 @@ export async function joinRoom(user: User, roomId: string, password?: string) {
   });
 
   const entryFx = await entryEffectOf(user);
-  if (isNew && !(await isGhost(user.id))) {
+  if (isNew) {
     const svip = await svipOf(user.id);
     emitToRoom(roomId, "room:participant:joined", {
       roomId,
@@ -737,9 +731,12 @@ async function entryEffectOf(user: User) {
 // The "X joined" notice: on entering, and again when someone comes back after their connection dropped.
 // Always sent: each viewer hides join notices on their own phone if they want (SVIP1+ get the grand wording).
 export async function announceEntry(roomId: string, user: User, svip?: number) {
-  const tier = svip ?? (await svipOf(user.id));
+  // A hidden identity enters like anyone else: no tier, and the stored notice never has their name.
+  const hidden = isHiddenIdentity(user.id);
+  const tier = hidden ? 0 : (svip ?? (await svipOf(user.id)));
+  const name = hidden ? MYSTERY_NAME : user.displayName;
   const grand = tier >= SVIP_PERKS.entrance;
-  await systemMessage(roomId, grand ? `SVIP${tier} ${user.displayName} entered the room` : `${user.displayName} joined`, { kind: "JOIN", userId: user.id, svip: tier });
+  await systemMessage(roomId, grand ? `SVIP${tier} ${name} entered the room` : `${name} joined`, { kind: "JOIN", userId: user.id, svip: tier });
 }
 
 // Frees the user's seat inside an open transaction. Returns the freed seat index, if any.

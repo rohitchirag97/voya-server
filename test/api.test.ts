@@ -356,7 +356,7 @@ describe("svip", () => {
     expect(got).toEqual([expect.objectContaining({ kind: "RECHARGE", userId: u.id })]); // every recharge is announced
   });
 
-  test("SVIP4+ visit invisibly; SVIP5+ can't be moderated by lower tiers; SVIP1+ entrances are announced", async () => {
+  test("SVIP4+ visit invisibly; no owner or admin can moderate SVIP5+, whatever their tier; SVIP1+ entrances are announced", async () => {
     const owner = await signup("svo");
     const seen = await signup("svseen");
     const ghost = await signup("svghost");
@@ -375,8 +375,8 @@ describe("svip", () => {
 
     expect((await api("POST", `/rooms/${roomId}/participants/${vip.id}/mute`, host.token, { muted: true })).body.error.code).toBe("SVIP_PROTECTED");
     expect((await api("POST", `/rooms/${roomId}/participants/${vip.id}/remove`, host.token)).body.error.code).toBe("SVIP_PROTECTED");
-    await paid(host.id, 2_50_000, "this"); // a higher tier (SVIP6) owner can
-    expect((await api("POST", `/rooms/${roomId}/participants/${vip.id}/remove`, host.token)).status).toBe(200);
+    await paid(host.id, 2_50_000, "this"); // an SVIP6 owner can't either
+    expect((await api("POST", `/rooms/${roomId}/participants/${vip.id}/remove`, host.token)).body.error.code).toBe("SVIP_PROTECTED");
   });
 });
 
@@ -384,19 +384,26 @@ describe("svip privacy perks", () => {
   const coins = (userId: string, n: number) =>
     db.execute(sql`insert into recharges (user_id, package_id, coins, price_paise, provider, idempotency_key) values (${userId}, 'test', ${n}, ${n}, 'DEV', ${crypto.randomUUID()})`);
 
-  test("invisible entry (SVIP6): no notice and not listed until they take a seat", async () => {
+  test("hide my identity (SVIP6): a Mystery User to others, profile closed; they still see themselves; off again restores", async () => {
     const { host, roomId } = await liveRoom();
-    const ghost = await signup("pghost");
-    expect((await api("PATCH", "/me/style", ghost.token, { ghostEntry: true })).body.error.code).toBe("SVIP_REQUIRED");
-    await coins(ghost.id, 2_50_00_000);
-    expect((await api("PATCH", "/me/style", ghost.token, { ghostEntry: true })).body.ghostEntry).toBe(true);
-    expect((await api("POST", `/rooms/${roomId}/join`, ghost.token)).status).toBe(200);
-    const listed = async () => (await api("GET", `/rooms/${roomId}`, host.token)).body.participants.map((p: any) => p.userId);
-    expect(await listed()).not.toContain(ghost.id);
-    expect((await api("GET", `/rooms/${roomId}/messages?limit=50`, host.token)).body.messages.filter((m: any) => m.payload?.userId === ghost.id)).toEqual([]);
-    expect((await api("GET", `/users/${ghost.id}`, host.token)).body.inRoom).toBeNull();
-    await db.execute(sql`update room_seats set occupant_user_id = ${ghost.id} where room_id = ${roomId} and seat_index = 3`);
-    expect(await listed()).toContain(ghost.id);
+    const shy = await signup("pmyst");
+    expect((await api("PATCH", "/me/style", shy.token, { hideIdentity: true })).body.error.code).toBe("SVIP_REQUIRED");
+    await coins(shy.id, 2_50_00_000);
+    expect((await api("PATCH", "/me/style", shy.token, { hideIdentity: true })).body.hideIdentity).toBe(true);
+    expect((await api("POST", `/rooms/${roomId}/join`, shy.token)).status).toBe(200);
+    const seen = (await api("GET", `/rooms/${roomId}`, host.token)).body.participants.find((p: any) => p.userId === shy.id);
+    expect(seen).toMatchObject({ displayName: "Mystery User", avatarUrl: null, svip: 0 });
+    expect(seen.level).toBeUndefined();
+    const notice = (await api("GET", `/rooms/${roomId}/messages?limit=50`, host.token)).body.messages.find((m: any) => m.payload?.userId === shy.id);
+    expect(notice.body).toContain("Mystery User");
+    expect(notice.body).not.toContain(shy.handle);
+    for (const path of [`/users/${shy.id}`, `/users/${shy.id}/followers`, `/users/${shy.id}/posts`])
+      expect((await api("GET", path, host.token)).body.error.code).toBe("IDENTITY_HIDDEN");
+    expect((await api("POST", "/users/cards", host.token, { ids: [shy.id] })).body.profiles[0]).toMatchObject({ displayName: "Mystery User", followers: 0, badges: [], relationships: [] });
+    expect((await api("GET", `/users/${shy.id}`, shy.token)).body.displayName).toBe(shy.handle); // their own profile: real
+    expect((await api("POST", `/users/${shy.id}/block`, host.token)).status).toBeLessThan(300); // blocking still works
+    await api("PATCH", "/me/style", shy.token, { hideIdentity: false });
+    expect((await api("GET", `/users/${shy.id}`, host.token)).body.displayName).toBe(shy.handle);
   });
 
   test("hidden rank (SVIP4): others see the place but not who; they still see themselves", async () => {

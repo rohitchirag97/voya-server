@@ -14,6 +14,7 @@ import { runKaraokeLoop } from "./services/karaoke";
 import { runChessLoop } from "./services/chess";
 import { runWheelLoop } from "./services/wheel";
 import { runCarromLoop } from "./services/carrom";
+import { runHiddenIdentities } from "./services/svip";
 import { runRocketLoop } from "./services/rocket";
 import { runEventLoop } from "./services/events";
 import { runTaskAnnouncer } from "./services/tasks";
@@ -34,6 +35,7 @@ void runKaraokeLoop();
 void runChessLoop();
 void runWheelLoop();
 void runCarromLoop();
+void runHiddenIdentities();
 runCpLoop();
 runMicLoop();
 runRoomRewardLoop(); // Monday: 15% of last week's room gifts to each room owner

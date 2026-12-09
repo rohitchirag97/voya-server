@@ -1,6 +1,6 @@
 import { gamesOn } from "../services/flags";
 import { and, asc, count, desc, eq, inArray, isNull, lt, lte, ne, or, sql } from "drizzle-orm";
-import { Hono } from "hono";
+import { Hono, type Context, type Next } from "hono";
 import { z } from "zod";
 import { db, isUniqueViolation, pgCode } from "../db";
 import { agencies, blocks, coinSellers, cosmetics, cpPairs, directMessages, dmReads, families, familyMembers, follows, payoutDetails, postComments, postLikes, posts, profileLikes, profileVisits, reports, roomParticipants, rooms, SYSTEM_PHONE, userSessions, users } from "../db/schema";
@@ -19,7 +19,7 @@ import { onBlock, relationshipsOf } from "../services/cp";
 import { myFamily } from "../services/families";
 import { pushDm } from "../services/dmPush";
 import { ejectBlocked, findRoomByNumber, shownSpecialId, userSummary } from "../services/rooms";
-import { cosmeticMinSvip, isGhost, maskHidden, SVIP_PERKS, TOP_TIER, svipOf, svipSql, svipStatus, visibleAvatar, wearable } from "../services/svip";
+import { cosmeticMinSvip, isHiddenIdentity, maskHidden, refreshHiddenIdentities, SVIP_PERKS, TOP_TIER, svipOf, svipSql, svipStatus, visibleAvatar, wearable } from "../services/svip";
 import { claimSpecialId, openVouchers, ownedCosmetics, ownsCosmetic } from "../services/items";
 import { permissionsOf, publicRoles } from "../services/roles";
 import { nameError, normalizeName } from "../lib/displayName";
@@ -326,15 +326,16 @@ account.patch("/me/cosmetics", async (c) => {
 account.patch("/me/style", async (c) => {
   const b = await json(
     c,
-    z.object({ hideSpecialId: z.boolean().optional(), showSeatMedal: z.boolean().optional(), showFollows: z.boolean().optional(), showLastSeen: z.boolean().optional(), hideRank: z.boolean().optional(), ghostEntry: z.boolean().optional() }),
+    z.object({ hideSpecialId: z.boolean().optional(), showSeatMedal: z.boolean().optional(), showFollows: z.boolean().optional(), showLastSeen: z.boolean().optional(), hideRank: z.boolean().optional(), hideIdentity: z.boolean().optional() }),
   );
   // Hiding lists or last seen is an SVIP perk; showing them again is always allowed.
   if ((b.showFollows === false || b.showLastSeen === false) && (await svipOf(c.get("user").id)) < SVIP_PERKS.privacy)
     throw new AppError("SVIP_REQUIRED", 403, `Privacy settings are an SVIP${SVIP_PERKS.privacy} perk`);
-  for (const [key, what] of [["hideRank", "Hiding on leaderboards"], ["ghostEntry", "Invisible entry"]] as const)
+  for (const [key, what] of [["hideRank", "Hiding on leaderboards"], ["hideIdentity", "Hide my identity"]] as const)
     if (b[key] && (await svipOf(c.get("user").id)) < SVIP_PERKS[key]) throw new AppError("SVIP_REQUIRED", 403, `${what} is an SVIP${SVIP_PERKS[key]} perk`);
   const [u] = await db.update(users).set({ ...b, updatedAt: new Date() }).where(eq(users.id, c.get("user").id)).returning();
-  return c.json({ hideSpecialId: u!.hideSpecialId, showSeatMedal: u!.showSeatMedal, showFollows: u!.showFollows, showLastSeen: u!.showLastSeen, hideRank: u!.hideRank, ghostEntry: u!.ghostEntry });
+  if (b.hideIdentity !== undefined) await refreshHiddenIdentities(); // takes effect everywhere at once
+  return c.json({ hideSpecialId: u!.hideSpecialId, showSeatMedal: u!.showSeatMedal, showFollows: u!.showFollows, showLastSeen: u!.showLastSeen, hideRank: u!.hideRank, hideIdentity: u!.hideIdentity });
 });
 
 // My items: frames, profile cards, bubbles and entry effects I own (won, given, or bought) (with when each ends), what I'm wearing, and Special ID
@@ -369,6 +370,17 @@ account.get("/users/search", async (c) => {
     );
   return c.json({ users: rows, rooms: /^\d{6,9}$/.test(q) ? await findRoomByNumber(Number(q)) : [] });
 });
+
+// Hide my identity: nobody else can open a hidden person's profile or its lists (VoyaLive staff still can).
+// Following, blocking and reporting them still work.
+const closedProfile = async (c: Context<Env>, next: Next) => {
+  const id = c.req.param("userId") ?? "";
+  if (c.req.method === "GET" && isHiddenIdentity(id) && id !== c.get("user").id && !c.get("user").staffRole)
+    throw new AppError("IDENTITY_HIDDEN", 403, "This user keeps their identity hidden");
+  await next();
+};
+account.get("/users/:userId", closedProfile);
+account.get("/users/:userId/*", closedProfile);
 
 account.get("/users/:userId", async (c) => {
   const id = schemas.uuid.parse(c.req.param("userId"));
@@ -418,7 +430,7 @@ async function profileOf(u: typeof users.$inferSelect, me: string) {
     ...publicUser(u),
     system: u.phone === SYSTEM_PHONE, // the Recharge Notification account: not visitable, shown verified
     specialId: u.hideSpecialId && id !== me ? null : u.specialId, // hidden from others if they chose so
-    ...(id === me && { hideSpecialId: u.hideSpecialId, showSeatMedal: u.showSeatMedal, showFollows: u.showFollows, showLastSeen: u.showLastSeen, hideRank: u.hideRank, ghostEntry: u.ghostEntry }),
+    ...(id === me && { hideSpecialId: u.hideSpecialId, showSeatMedal: u.showSeatMedal, showFollows: u.showFollows, showLastSeen: u.showLastSeen, hideRank: u.hideRank, hideIdentity: u.hideIdentity }),
     followsHidden: id !== me && !u.showFollows && svip >= SVIP_PERKS.privacy, // their lists are private (counts still show)
     avatarUrl: visibleAvatar(u.avatarUrl, svip), // a GIF only while they have the SVIP perk
     followers: followers!.n,
@@ -433,7 +445,7 @@ async function profileOf(u: typeof users.$inferSelect, me: string) {
     ...(await decorationsOf(u)),
     ...(await badgesWithWall(u)),
     svip,
-    inRoom: !isMe && (await isGhost(u.id)) ? null : await currentRoom(u.id), // the live room they're in right now, so visitors can join them
+    inRoom: await currentRoom(u.id), // the live room they're in right now, so visitors can join them
     online: (isMe || u.showLastSeen || svip < SVIP_PERKS.privacy) && isOnline(u.id), // app open right now (hidden if they chose so, while SVIP4+)
     lastSeenAt: isMe || u.showLastSeen || svip < SVIP_PERKS.privacy ? u.lastSeenAt : null, // when they were last around (shown when not online)
     week: await weeklyGiftStats(u.id), // gift contribution / charisma since Monday

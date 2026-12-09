@@ -35,9 +35,9 @@ export const SVIP_PERKS = {
   invisibleVisits: 4, // opening a profile doesn't add you to its Visitors
   privacy: 4, // hide your followers/following lists and your online/last seen (Settings > Privacy)
   nameDecor: 4, // an animated shimmer on your name (profile, profile card, seat)
-  antiKick: 5, // room owners/admins with a lower tier can't kick, mute or unseat you
+  antiKick: 5, // no room owner or admin (whatever their tier) can kick, mute or unseat you; VoyaLive staff still can
   profileBadge: 5, // an animated title badge on your profile and profile card
-  ghostEntry: 6, // enter rooms unannounced and unlisted until you take a seat (Settings > Privacy)
+  hideIdentity: 6, // others see a "Mystery User": no name, picture, level, badges, charisma; profile closed (Settings > Privacy)
 } as const;
 
 export const SVIP_PERK_TEXT: { key: keyof typeof SVIP_PERKS; title: string; detail: string }[] = [
@@ -53,8 +53,8 @@ export const SVIP_PERK_TEXT: { key: keyof typeof SVIP_PERKS; title: string; deta
   { key: "hideRank", title: "Hidden on leaderboards", detail: "Others see your rank, but not your name or picture" },
   { key: "invisibleVisits", title: "Invisible visits", detail: "Visit profiles without showing in their Visitors" },
   { key: "privacy", title: "Privacy", detail: "Hide your followers, following and last seen from others" },
-  { key: "antiKick", title: "Kick protection", detail: "Owners and admins below your tier can't kick, mute or unseat you" },
-  { key: "ghostEntry", title: "Invisible entry", detail: "Enter rooms without a notice or a place in the list, until you take a seat" },
+  { key: "antiKick", title: "Kick protection", detail: "No room owner or admin can kick, mute or unseat you" },
+  { key: "hideIdentity", title: "Hide my identity", detail: "Show as a Mystery User: no name, picture, level, badges or charisma, and your profile stays closed" },
 ];
 
 export const tierFor = (coins: number) => SVIP_TIERS.filter((t) => coins >= t.coins).at(-1)?.tier ?? 0;
@@ -120,14 +120,14 @@ export async function svipStatus(userId: string) {
   };
 }
 
-// Kick protection: an SVIP at antiKick level or above can't be moderated by someone with a lower tier (staff excepted).
+// Kick protection: an SVIP at antiKick level or above can't be kicked, muted or unseated by any room owner or admin,
+// whatever their tier. VoyaLive staff still can (they handle abuse reports).
 export async function assertNotSvipProtected(actorId: string, targetId: string) {
   const rows = await db.select({ id: users.id, svip: svipSql, staffRole: users.staffRole }).from(users).where(inArray(users.id, [actorId, targetId]));
   const actor = rows.find((r) => r.id === actorId);
   const target = rows.find((r) => r.id === targetId);
   if (!actor || !target || actor.staffRole) return;
-  if (target.svip >= SVIP_PERKS.antiKick && target.svip > actor.svip)
-    throw new AppError("SVIP_PROTECTED", 403, `SVIP${target.svip} members can't be moderated by lower tiers`);
+  if (target.svip >= SVIP_PERKS.antiKick) throw new AppError("SVIP_PROTECTED", 403, `SVIP${target.svip} members have kick protection`);
 }
 
 // SVIP-only cosmetics: id → tier needed. Cached briefly; the catalog is small and rarely changes.
@@ -166,11 +166,22 @@ const isGif = (url: string | null) => !!url && url.endsWith(".gif");
 export const visibleAvatar = (url: string | null, svip: number) => (isGif(url) && svip < SVIP_PERKS.gifAvatar ? null : url);
 export const avatarSql = sql<string | null>`(case when ${users.avatarUrl} like '%.gif' and ${svipSql} < ${SVIP_PERKS.gifAvatar} then null else ${users.avatarUrl} end)`;
 
-// Entered unseen: the setting is on and they still have the tier.
-export const ghostSql = sql<boolean>`(${users.ghostEntry} and ${svipSql} >= ${SVIP_PERKS.ghostEntry})`;
-export async function isGhost(userId: string) {
-  const [row] = await db.select({ ghost: ghostSql }).from(users).where(eq(users.id, userId));
-  return !!row?.ghost;
+// Hide my identity: who is hidden right now (the setting on and the tier still held) -> their real name, for
+// lib/mystery.ts. Refreshed every minute (tiers lapse) and at once when someone changes the setting.
+// shortcut: per server process; fine while the API runs on one node.
+export const hiddenIdentities = new Map<string, string>();
+export async function refreshHiddenIdentities() {
+  const rows = await db
+    .select({ id: users.id, name: users.displayName })
+    .from(users)
+    .where(and(eq(users.hideIdentity, true), sql`${svipSql} >= ${SVIP_PERKS.hideIdentity}`));
+  hiddenIdentities.clear();
+  for (const r of rows) hiddenIdentities.set(r.id, r.name ?? "");
+}
+export const isHiddenIdentity = (userId: string) => hiddenIdentities.has(userId);
+export async function runHiddenIdentities() {
+  await refreshHiddenIdentities();
+  setInterval(() => refreshHiddenIdentities().catch(toSafeError), 60_000);
 }
 
 // Leaderboard rows as `viewerId` sees them: people who hide their rank keep the place and score, nothing that names them.
