@@ -455,7 +455,7 @@ export const diamondAccounts = pgTable(
   "diamond_accounts",
   {
     userId: uuid("user_id").primaryKey().references(() => users.id),
-    balance: integer("balance").notNull().default(0),
+    balance: bigint("balance", { mode: "number" }).notNull().default(0),
   },
   (t) => [check("diamonds_non_negative", sql`${t.balance} >= 0`)],
 );
@@ -467,7 +467,7 @@ export const diamondLedger = pgTable(
     id: bigserial("id", { mode: "number" }).primaryKey(),
     userId: uuid("user_id").notNull().references(() => users.id),
     entryType: text("entry_type").notNull(), // GIFT_RECEIVED | CONVERT_TO_COINS
-    amount: integer("amount").notNull(),
+    amount: bigint("amount", { mode: "number" }).notNull(),
     referenceType: text("reference_type").notNull(),
     referenceId: text("reference_id").notNull(),
     idempotencyKey: text("idempotency_key"),
@@ -992,8 +992,8 @@ export const hostMonths = pgTable(
     userId: uuid("user_id").notNull().references(() => users.id),
     agencyId: uuid("agency_id").notNull().references(() => agencies.id),
     month: date("month").notNull(), // first day of the India month, e.g. 2026-10-01
-    earned: integer("earned").notNull().default(0),
-    converted: integer("converted").notNull().default(0),
+    earned: bigint("earned", { mode: "number" }).notNull().default(0),
+    converted: bigint("converted", { mode: "number" }).notNull().default(0),
     settledAt: ts("settled_at"),
   },
   (t) => [primaryKey({ columns: [t.userId, t.agencyId, t.month] }), check("host_month_converted", sql`${t.converted} <= ${t.earned}`)],
@@ -1035,7 +1035,7 @@ export const roomRewards = pgTable(
     roomId: uuid("room_id").notNull().references(() => rooms.id),
     ownerId: uuid("owner_id").notNull().references(() => users.id),
     giftCoins: bigint("gift_coins", { mode: "number" }).notNull(),
-    rewardCoins: integer("reward_coins").notNull(),
+    rewardCoins: bigint("reward_coins", { mode: "number" }).notNull(),
     createdAt: createdAt(),
   },
   (t) => [primaryKey({ columns: [t.week, t.roomId] })],

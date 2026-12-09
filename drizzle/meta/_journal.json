@@ -883,6 +883,13 @@
       "when": 1796815704043,
       "tag": "0125_goat_dash",
       "breakpoints": true
+    },
+    {
+      "idx": 126,
+      "version": "7",
+      "when": 1796836003394,
+      "tag": "0126_money_bigint",
+      "breakpoints": true
     }
   ]
 }

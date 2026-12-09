@@ -19,7 +19,7 @@ const openPools = (userId: string) => and(eq(hostMonths.userId, userId), isNull(
 export async function diamondBalance(userId: string) {
   const [[a], [p]] = await Promise.all([
     db.select({ balance: diamondAccounts.balance }).from(diamondAccounts).where(eq(diamondAccounts.userId, userId)),
-    db.select({ left: sql<number>`coalesce(sum(${hostMonths.earned} - ${hostMonths.converted}), 0)::int` }).from(hostMonths).where(openPools(userId)),
+    db.select({ left: sql<number>`coalesce(sum(${hostMonths.earned} - ${hostMonths.converted}), 0)::float8` }).from(hostMonths).where(openPools(userId)),
   ]);
   const pool = Number(p?.left ?? 0);
   return { balance: (a?.balance ?? 0) + pool, pool };

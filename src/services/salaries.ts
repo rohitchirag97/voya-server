@@ -109,7 +109,7 @@ export async function payMonth(staff: User, month: string) {
 
   // Owner bonuses from the host lines now on record (also those paid by an earlier, interrupted run).
   const { rows } = await db.execute<{ agency_id: string; owner_id: string; gross: number }>(sql`
-    select l.agency_id, a.owner_id, sum(l.gross_paise)::int as gross from ${salaryLines} l join ${agencies} a on a.id = l.agency_id
+    select l.agency_id, a.owner_id, sum(l.gross_paise)::float8 as gross from ${salaryLines} l join ${agencies} a on a.id = l.agency_id
     where l.month = ${day1(month)} and l.kind = 'HOST' group by l.agency_id, a.owner_id`);
   for (const r of rows) {
     const payPaise = Math.round(Number(r.gross) * AGENCY_SHARE);

@@ -14,7 +14,7 @@ const inFamily = () => new AppError("ALREADY_IN_FAMILY", 409, "You are already i
 
 // Contribution = coins spent on gifts this India calendar month, counted only since joining this family.
 const monthStart = sql`(date_trunc('month', now() at time zone 'Asia/Kolkata') at time zone 'Asia/Kolkata')`;
-const contribution = sql<number>`coalesce(sum(${giftTransactions.coinsDebited}), 0)::int`;
+const contribution = sql<number>`coalesce(sum(${giftTransactions.coinsDebited}), 0)::float8`;
 const giftsSinceJoining = and(eq(giftTransactions.senderId, familyMembers.userId), sql`${giftTransactions.createdAt} >= greatest(${familyMembers.joinedAt}, ${monthStart})`);
 
 async function roleIn(familyId: string, userId: string): Promise<Role | null> {

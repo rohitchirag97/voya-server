@@ -3366,6 +3366,19 @@ describe("CP relationships", () => {
 });
 
 describe("Families", () => {
+  test("pages still open once gift totals pass the 32-bit limit (over 214 crore coins)", async () => {
+    const { roomId, host } = await liveRoom();
+    await setCoins(host.id, 60_000);
+    const fid = (await api("POST", "/families", host.token, { name: "Whales" })).body.familyId;
+    for (const k of ["big1", "big2"]) // two gifts of 2 billion coins each: 4 billion in all
+      await db.execute(sql`insert into gift_transactions (sender_id, recipient_id, gift_id, room_id, recipient_seat_index, quantity, coins_debited, idempotency_key)
+        values (${host.id}, ${host.id}, 'chai', ${roomId}, 0, 1, 2000000000, ${k})`);
+    const fam = await api("GET", `/families/${fid}`, host.token);
+    expect(fam.status).toBe(200);
+    expect((await api("GET", "/tasks", host.token)).status).toBe(200);
+    expect((await api("GET", "/families", host.token)).status).toBe(200);
+  });
+
   const fund = (id: string, balance: number) => setCoins(id, balance);
 
   test("create costs 5000, one family each; owner appoints admins, admins remove members only", async () => {

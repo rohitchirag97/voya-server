@@ -29,7 +29,7 @@ async function progressOf(t: Task, ids: string[], period: string) {
   const minutes = (key: AnyColumn, extra = sql``) => sql`select ${key}::text as k, floor(sum(least(
       extract(epoch from coalesce(${p.leftAt}, now()) - greatest(${p.joinedAt}, ${start})) / 60, ${MAX_MINUTES_PER_VISIT})))::int as v
     from ${p} where ${inArray(key, ids)}${extra} and coalesce(${p.leftAt}, now()) > ${start} group by 1`;
-  const gifts = (key: AnyColumn) => sql`select ${key}::text as k, sum(${g.coinsDebited})::int as v from ${g} where ${inArray(key, ids)} and ${g.createdAt} >= ${start} group by 1`;
+  const gifts = (key: AnyColumn) => sql`select ${key}::text as k, sum(${g.coinsDebited})::float8 as v from ${g} where ${inArray(key, ids)} and ${g.createdAt} >= ${start} group by 1`;
   const q = {
     MINUTES_IN_ROOMS: minutes(p.userId),
     LISTENER_MINUTES: minutes(p.roomId, sql` and ${p.userId} <> (select ${rooms.hostUserId} from ${rooms} where ${rooms.id} = ${p.roomId})`),
