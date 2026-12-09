@@ -16,6 +16,7 @@ export type KaraokeState = {
   v: number; // bumps on every change, so clients drop stale updates
   queue: Entry[]; // waiting, in order
   current: (Entry & { startedAt: string | null; deadline: string }) | null;
+  solo?: boolean; // Solo mode: one stage; only the singer (and a duet partner) is on a seat
 };
 
 export const MAX_QUEUE = 30;
@@ -32,7 +33,7 @@ export class RuleError extends Error {}
 // The next singer's turn (or nobody's).
 function advance(s: KaraokeState, now: number): KaraokeState {
   const [next, ...queue] = s.queue;
-  return { v: s.v + 1, queue, current: next ? { ...next, startedAt: null, deadline: iso(now + READY_MS) } : null };
+  return { ...s, v: s.v + 1, queue, current: next ? { ...next, startedAt: null, deadline: iso(now + READY_MS) } : null };
 }
 
 export function add(s: KaraokeState, e: Entry, now: number): KaraokeState {
@@ -105,6 +106,7 @@ export function leaveDuet(s: KaraokeState, entryId: string, userId: string, forc
 
 function withEntry(s: KaraokeState, entryId: string, patch: Partial<Entry>): KaraokeState {
   return {
+    ...s,
     v: s.v + 1,
     queue: s.queue.map((q) => (q.id === entryId ? { ...q, ...patch } : q)),
     current: s.current?.id === entryId ? { ...s.current, ...patch } : s.current,

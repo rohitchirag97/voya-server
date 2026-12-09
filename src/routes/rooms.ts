@@ -155,10 +155,10 @@ roomRoutes.post("/rooms/:roomId/carrom", async (c) => {
   return c.json(await carrom.setMode(c.get("user"), roomId(c), on));
 });
 
-// Karaoke mode on (empty queue) / off (ends any song). Owner and admins only.
+// Karaoke mode on (empty queue) / off (ends any song); `solo`: Solo mode (one stage). Owner and admins only.
 roomRoutes.post("/rooms/:roomId/karaoke", async (c) => {
-  const { on } = await json(c, z.object({ on: z.boolean() }));
-  return c.json(await karaoke.setMode(c.get("user"), roomId(c), on));
+  const { on, solo } = await json(c, z.object({ on: z.boolean(), solo: z.boolean().optional() }));
+  return c.json(await karaoke.setMode(c.get("user"), roomId(c), on, solo));
 });
 
 // The karaoke song library: search (title or artist), and one song's files and lyrics.

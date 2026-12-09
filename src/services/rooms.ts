@@ -611,20 +611,36 @@ async function broadcastSeats(roomId: string, roomVersion: number) {
 }
 
 // Live PK starting: co-hosts (seats 1-3) step off so the battle is host vs host; each gets a "room:unseated" notice.
-export async function clearCoHosts(roomId: string) {
+export const clearCoHosts = (roomId: string) => clearSeats(roomId, { fromSeat: 1, keep: [], by: "PK", reason: "PK_STARTED" });
+
+// Everyone on a seat from `fromSeat` on, except `keep`, steps off; each gets a "room:unseated" notice.
+export async function clearSeats(roomId: string, { fromSeat = 0, keep, by, reason }: { fromSeat?: number; keep: string[]; by: string; reason: string }) {
   const result = await db.transaction(async (tx) => {
     await lockRoom(tx, roomId);
     const freed = await tx
       .update(roomSeats)
       .set({ occupantUserId: null, streamId: null, micMuted: false, modMuted: false, cameraOff: false, assignedAt: null, updatedAt: new Date() })
-      .where(and(eq(roomSeats.roomId, roomId), sql`${roomSeats.seatIndex} > 0`, sql`${roomSeats.occupantUserId} is not null`))
+      .where(
+        and(
+          eq(roomSeats.roomId, roomId),
+          sql`${roomSeats.seatIndex} >= ${fromSeat}`,
+          sql`${roomSeats.occupantUserId} is not null`,
+          keep.length ? sql`${roomSeats.occupantUserId} not in (${sql.join(keep.map((k) => sql`${k}`), sql`, `)})` : undefined,
+        ),
+      )
       .returning({ userId: roomSeats.occupantUserId });
     return freed.length ? { freed, roomVersion: await bumpVersion(tx, roomId) } : null;
   });
   if (!result) return;
   await broadcastSeats(roomId, result.roomVersion);
-  for (const { userId } of result.freed) io.to(userChannel(userId!)).emit("room:unseated", { roomId, seatIndex: null, by: "PK", reason: "PK_STARTED" });
+  for (const { userId } of result.freed) io.to(userChannel(userId!)).emit("room:unseated", { roomId, seatIndex: null, by, reason });
 }
+
+// Solo mode: the seats are the stage, for the singer whose turn it is (and their duet partner) only.
+const soloSinger = (room: Room, userId: string) => {
+  const c = room.karaoke?.current;
+  return !!c && (c.userId === userId || c.partner?.userId === userId);
+};
 
 // Live streams: switch your own seat's camera off (audio only; viewers see your avatar) or back on.
 export async function setCameraOff(user: User, roomId: string, off: boolean) {
@@ -781,6 +797,8 @@ export async function claimSeat(user: User, roomId: string, seatIndex: number, {
     // Seat 0 is the owner seat: only the owner and admins sit there.
     const power = await powerOf(tx, room, user.id);
     if (seatIndex === 0 && !power) throw new AppError("HOST_SEAT_RESERVED", 403, "Only the owner or an admin can sit here");
+    const singer = soloSinger(room, user.id);
+    if (room.karaoke?.solo && !singer) throw new AppError("SOLO_STAGE", 409, "In Solo mode only the singer whose turn it is takes the stage");
     const current = await seatOf(roomId, user.id, tx);
     if (current?.seatIndex === seatIndex) return null; // idempotent retry
 
@@ -802,7 +820,7 @@ export async function claimSeat(user: User, roomId: string, seatIndex: number, {
           eq(roomSeats.roomId, roomId),
           eq(roomSeats.seatIndex, seatIndex),
           isNull(roomSeats.occupantUserId),
-          invited ? undefined : eq(roomSeats.locked, false), // locked: only via an invite, owner/admins included
+          invited || singer ? undefined : eq(roomSeats.locked, false), // locked: only via an invite (or a Solo turn), owner/admins included
         ),
       )
       .returning();
@@ -848,6 +866,7 @@ export async function inviteToSeat(actor: User, roomId: string, seatIndex: numbe
   if (room.status !== "LIVE") throw new AppError("ROOM_NOT_LIVE", 409);
   assertGuestSeat(room, seatIndex);
   await assertCoHostAllowed(room, seatIndex);
+  if (room.karaoke?.solo) throw new AppError("SOLO_STAGE", 409, "In Solo mode the stage is for whoever's turn it is");
   if (targetUserId === actor.id) throw new AppError("CANNOT_TARGET_SELF", 400);
   rateLimit(`invite:${actor.id}`, 20, 60_000);
   if (!(await getActiveParticipant(roomId, targetUserId))) throw new AppError("NOT_IN_ROOM", 404);

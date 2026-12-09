@@ -6,7 +6,7 @@ import { rooms, songs, users, type User } from "../db/schema";
 import { emitToRoom, io, roomChannel } from "../io";
 import { AppError, toSafeError } from "../lib/errors";
 import { add as addEntry, dropUnseated, emptyState, finish as finishTurn, hasParts, joinDuet as joinEntry, playNext as playNextEntry, leaveDuet as leaveEntry, remove as removeEntry, RuleError, started as startTurn, timeout, type KaraokeState } from "../lib/karaoke";
-import { assertMember, assertRoomAdmin, getRoom, getSeats, systemMessage, userSummary } from "./rooms";
+import { assertMember, assertRoomAdmin, clearSeats, getRoom, getSeats, systemMessage, userSummary } from "./rooms";
 import { getSong, songLength } from "./songs";
 
 // Karaoke mode for a room: owner/admins switch it on; seated people queue songs from the library and sing in turn. The
@@ -42,6 +42,8 @@ async function save(roomId: string, s: KaraokeState | null) {
   else games.delete(roomId);
   emitToRoom(roomId, "karaoke:state", { roomId, state: s });
   const c = s?.current;
+  // Solo: the stage is the singer's alone; whoever else is on a seat (the last singer, anyone from before) steps off.
+  if (s?.solo) await clearSeats(roomId, { keep: [c?.userId, c?.partner?.userId].filter((x): x is string => !!x), by: "Solo", reason: "SOLO" }).catch(toSafeError);
   if (c && c.id !== before) await systemMessage(roomId, `🎤 Now singing: ${c.displayName ?? "Someone"}${c.partner ? ` & ${c.partner.displayName ?? "someone"}` : ""} · ${c.title}${c.artist ? ` (${c.artist})` : ""}`, { kind: "KARAOKE", userId: c.userId });
   return s;
 }
@@ -64,9 +66,11 @@ function rule<T>(fn: () => T): T {
   }
 }
 
-export async function setMode(actor: User, roomId: string, on: boolean) {
+// `solo`: Solo mode, the same queue with one stage (see save).
+export async function setMode(actor: User, roomId: string, on: boolean, solo = false) {
   await assertRoomAdmin(roomId, actor.id);
   const room = await getRoom(roomId);
+  if (on && solo && room.kind === "LIVE") throw new AppError("NOT_FOR_LIVE", 400, "Solo mode is for audio rooms");
   if (on && room.ludo) throw new AppError("LUDO_ON", 409, "Turn off Ludo first");
   if (on && room.carrom) throw new AppError("CARROM_ON", 409, "Turn off Carrom first");
   if (on && room.wheel) throw new AppError("WHEEL_ON", 409, "Turn off the Wheel first");
@@ -77,12 +81,13 @@ export async function setMode(actor: User, roomId: string, on: boolean) {
   if (on && room.video) throw new AppError("VIDEO_ON", 409, "Turn off Video mode first");
   const changed = await serial(roomId, async () => {
     const cur = await load(roomId);
-    if (!!cur === on) return false;
-    await save(roomId, on ? emptyState() : null);
+    if (!!cur === on && (!on || !!cur!.solo === solo)) return false;
+    await save(roomId, on ? { ...(cur ?? emptyState()), v: (cur?.v ?? 0) + 1, solo } : null);
     return true;
   });
-  if (changed) await systemMessage(roomId, on ? `${actor.displayName} switched the room to Karaoke. Take a seat and pick a song!` : `${actor.displayName} turned Karaoke off`, { kind: "KARAOKE", userId: actor.id });
-  return { on };
+  const name = solo ? "Solo" : "Karaoke";
+  if (changed) await systemMessage(roomId, on ? `${actor.displayName} switched the room to ${name}. ${solo ? "Pick a song to take the stage!" : "Take a seat and pick a song!"}` : `${actor.displayName} turned ${name} off`, { kind: "KARAOKE", userId: actor.id });
+  return { on, solo: on && solo };
 }
 
 const person = async (userId: string) => {

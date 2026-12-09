@@ -9,6 +9,14 @@ const entry = (userId: string, duet = false): Entry => ({ id: `e${++n}`, userId,
 const person = (userId: string) => ({ userId, displayName: userId, avatarUrl: null });
 
 describe("karaoke queue", () => {
+  test("Solo mode survives every change to the queue", () => {
+    let s = add({ ...emptyState(), solo: true }, entry("a", true), T0);
+    s = add(s, entry("b"), T0);
+    s = joinDuet(s, s.current!.id, person("p"));
+    s = finish(s, "a", s.current!.id, T0);
+    expect(s.solo).toBe(true);
+  });
+
   test("the first song starts a turn at once; later ones wait", () => {
     let s = add(emptyState(), entry("a"), T0);
     expect(s.current?.userId).toBe("a");

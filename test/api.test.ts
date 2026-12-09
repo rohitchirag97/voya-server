@@ -2960,6 +2960,45 @@ describe("animated profile pictures", () => {
   });
 });
 
+describe("solo mode", () => {
+  test("one stage: only the singer whose turn it is sits; everyone else steps off, and so does the singer when the turn passes", async () => {
+    const { host, roomId } = await liveRoom();
+    const a = await joined(roomId, "soloa");
+    const b = await joined(roomId, "solob");
+    const [song] = await db.execute<{ id: string }>(sql`insert into songs (title, track, lyrics, duration_ms) values ('Solo Song', 't.mp3', '[00:01.00]la', 60000) returning id`).then((r) => r.rows);
+    const sa = socketFor(a.token);
+    const sb = socketFor(b.token);
+    await Promise.all([sa, sb].map((x) => new Promise<void>((r) => x.once("connect", () => r()))));
+    expect((await emit(sb, "room:seat:claim", { roomId, seatIndex: 2 })).ok).toBe(true); // seated before Solo starts
+
+    const on = await api("POST", `/rooms/${roomId}/karaoke`, host.token, { on: true, solo: true });
+    expect(on.body).toEqual({ on: true, solo: true });
+    const seatedNow = async () => (await api("GET", `/rooms/${roomId}`, host.token)).body.seats.flatMap((x: any) => (x.occupant ? [x.occupant.userId] : []));
+    expect(await seatedNow()).toEqual([]); // nobody's turn yet: the stage is empty
+    const refused = await emit(sb, "room:seat:claim", { roomId, seatIndex: 2 });
+    expect(refused.error?.code).toBe("SOLO_STAGE");
+
+    // a queues and it's their turn: they take the stage, even a locked seat
+    await api("POST", `/rooms/${roomId}/seats/1/lock`, host.token, { locked: true });
+    expect((await emit(sa, "karaoke:queue", { roomId, songId: song!.id })).ok).toBe(true);
+    expect((await emit(sa, "room:seat:claim", { roomId, seatIndex: 1 })).ok).toBe(true);
+    expect(await seatedNow()).toEqual([a.id]);
+    expect((await api("POST", `/rooms/${roomId}/seats/2/invite`, host.token, { userId: b.id })).body.error.code).toBe("SOLO_STAGE");
+
+    // b queues next; a's song ends: a steps off and b may take the stage
+    expect((await emit(sb, "karaoke:queue", { roomId, songId: song!.id })).ok).toBe(true);
+    const cur = (await api("GET", `/rooms/${roomId}`, host.token)).body.karaoke.current;
+    expect((await emit(sa, "karaoke:finish", { roomId, entryId: cur.id })).ok).toBe(true);
+    expect(await seatedNow()).toEqual([]);
+    expect((await emit(sb, "room:seat:claim", { roomId, seatIndex: 2 })).ok).toBe(true);
+
+    // back to plain Karaoke keeps the queue; anyone may sit again
+    expect((await api("POST", `/rooms/${roomId}/karaoke`, host.token, { on: true })).body).toEqual({ on: true, solo: false });
+    expect((await emit(sa, "room:seat:claim", { roomId, seatIndex: 3 })).ok).toBe(true);
+    await db.execute(sql`delete from songs where id = ${song!.id}`);
+  });
+});
+
 describe("live streams", () => {
   test("go live (alongside your audio room), listed separately, co-host seats, host ending or leaving ends it", async () => {
     const { host, roomId: audioRoom } = await liveRoom();
@@ -3012,7 +3051,7 @@ describe("live streams", () => {
     expect((await api("POST", `/rooms/${liveId}/karaoke`, viewer.token, { on: true })).status).toBe(403);
     const on = await api("POST", `/rooms/${liveId}/karaoke`, host.token, { on: true });
     expect(on.status).toBe(200);
-    expect(on.body).toEqual({ on: true });
+    expect(on.body).toMatchObject({ on: true });
     expect((await api("GET", `/rooms/${liveId}`, host.token)).body.karaoke).toBeTruthy();
   });
 
