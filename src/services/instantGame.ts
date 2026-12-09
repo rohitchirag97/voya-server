@@ -31,7 +31,7 @@ export const balanceOf = async (userId: string) =>
 
 // Everyone who played this game today (or this month), India time, ranked by what they won: the top 100, plus the
 // viewer's own row wherever they stand. Read from the ledger, so it needs no table of its own.
-export const winnersSchema = z.object({ game: z.enum(["SLOT", "ROULETTE", "MAHJONG"]), period: z.enum(["day", "month"]).default("day") });
+export const winnersSchema = z.object({ game: z.enum(["SLOT", "ROULETTE", "MAHJONG", "GOAT"]), period: z.enum(["day", "month"]).default("day") });
 const WINNERS_SIZE = 100;
 export async function winners(userId: string, { game, period }: z.infer<typeof winnersSchema>) {
   const unit = period === "month" ? "month" : "day";

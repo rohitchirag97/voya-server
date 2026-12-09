@@ -1,0 +1,401 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
+<title>Goat Dash</title>
+<style>
+  /* Goat Dash: the goat crosses a street lane by lane; cash out before a vehicle gets it (odds: server/src/lib/goat.ts).
+     The server draws every lane when the goat steps into it and settles the coins; this page only animates. */
+  :root { --bg: #1a0f24; --glass: rgba(30,16,44,.82); --hair: rgba(255,255,255,.1); --hair-2: rgba(255,255,255,.18);
+    --text: #fff7ee; --muted: #c9b8d6; --gold: #ffd36b; --go: #34c759; --cash: #ff9f1c; --pink: #d6336c; --lane: 112px; }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; user-select: none; }
+  html, body { margin: 0; height: 100%; color: var(--text); font: 600 14px/1.35 Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; font-variant-numeric: tabular-nums; }
+  body { background: var(--bg); display: flex; flex-direction: column; gap: 8px; padding: 10px 0 12px; overflow: hidden; }
+  button { font: inherit; color: inherit; cursor: pointer; }
+  button:disabled { cursor: default; }
+  [hidden] { display: none !important; }
+  svg.i { width: 18px; height: 18px; stroke: currentColor; fill: none; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+  .pad-x { padding-inline: 12px; }
+
+  header { display: flex; align-items: center; gap: 6px; }
+  header .spacer { flex: 1; }
+  header h1 { margin: 0 0 0 4px; font-size: 18px; font-weight: 900; letter-spacing: .02em; }
+  .balance { display: flex; align-items: center; gap: 7px; height: 34px; padding: 0 12px 0 10px; border-radius: 17px; background: var(--glass); border: 1px solid var(--hair); font-weight: 800; color: var(--gold); }
+  .balance svg { width: 16px; height: 16px; }
+  .ghost { width: 34px; height: 34px; border-radius: 17px; border: 1px solid var(--hair); background: var(--glass); display: grid; place-items: center; color: var(--muted); }
+
+  /* The street: start footpath, the lanes, the chai stall. The track slides left as the goat crosses. */
+  .street { flex: 1; min-height: 260px; position: relative; overflow: hidden; background: #3a3540; }
+  .track { position: absolute; top: 0; bottom: 0; left: 0; display: flex; transition: transform .45s cubic-bezier(.3,.8,.3,1); will-change: transform; }
+  .track > img.edge { height: 100%; display: block; -webkit-user-drag: none; }
+  .lane { position: relative; width: var(--lane); height: 100%; flex: none; background: url(img/asphalt.webp) center / 100% 100%;
+    /* the lane line on its right edge */
+    box-shadow: inset -3px 0 0 transparent; }
+  .lane::after { content: ''; position: absolute; top: 0; bottom: 0; right: -3px; width: 6px; z-index: 1;
+    background: repeating-linear-gradient(180deg, #ece8dc 0 34px, transparent 34px 64px); opacity: .9; }
+  .sign { position: absolute; top: 2%; left: 50%; width: 78%; transform: translateX(-50%); z-index: 2; transition: filter .3s, transform .3s; }
+  .sign img { width: 100%; display: block; -webkit-user-drag: none; }
+  .sign b { position: absolute; left: 0; right: 0; top: 33%; transform: translateY(-50%); text-align: center; font-weight: 900; font-size: calc(var(--lane) * .16); color: #ffe08a; text-shadow: 0 1px 2px #000; }
+  .sign.passed { filter: drop-shadow(0 0 6px #3cff5a) drop-shadow(0 0 12px #3cff5a); }
+  .sign.passed b { color: #b6ffc2; }
+  .sign.next { transform: translateX(-50%) scale(1.08); }
+  .actor { position: absolute; z-index: 4; pointer-events: none; -webkit-user-drag: none; }
+  .goat { width: calc(var(--lane) * 1.05); bottom: 14%; transition: left .42s cubic-bezier(.3,.9,.4,1), transform .3s; }
+  .goat.big { width: calc(var(--lane) * 1.5); }
+  .car { width: calc(var(--lane) * .8); top: -45%; }
+  .car.bus { width: calc(var(--lane) * .92); }
+  .car.drive { animation: drive var(--t, 1.6s) linear forwards; }
+  @keyframes drive { to { top: 115%; } }
+  .car.hit { animation: hit .5s cubic-bezier(.5,0,.9,.6) forwards; }
+  @keyframes hit { to { top: 42%; } }
+  .car.leave { animation: leave .5s ease-in forwards; }
+  @keyframes leave { from { top: 42%; } to { top: 120%; } }
+  .cow { width: calc(var(--lane) * .9); bottom: 2%; }
+  .banner { position: absolute; left: 50%; top: 40%; transform: translate(-50%, -50%) scale(.8); z-index: 6; opacity: 0; pointer-events: none; transition: all .25s;
+    min-width: 72%; padding: 12px 18px; border-radius: 18px; text-align: center; box-shadow: 0 8px 24px rgba(0,0,0,.45); }
+  .banner.show { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+  .banner.lost { background: rgba(190,30,60,.95); }
+  .banner.won { background: rgba(20,120,60,.95); top: 18%; }
+  .banner h2 { margin: 0; font-size: 20px; font-weight: 900; }
+  .banner p { margin: 4px 0 0; font-size: 15px; color: #ffe8a0; }
+  .coin { position: fixed; z-index: 7; width: 24px; height: 24px; border-radius: 50%; pointer-events: none; background: radial-gradient(circle at 35% 30%, #fff6c8, #ffcf4a 45%, #c98a12); border: 2px solid #8a5a00;
+    animation: fall linear forwards; top: -30px; }
+  @keyframes fall { to { transform: translateY(110vh) rotate(720deg); } }
+
+  /* Controls */
+  .levels, .chips, .recent { display: flex; gap: 8px; }
+  .levels button { flex: 1; height: 38px; border-radius: 19px; border: 0; background: rgba(255,255,255,.08); color: var(--muted); font-weight: 800; }
+  .levels button[aria-pressed="true"] { background: var(--cash); color: #2a1000; }
+  .chips { align-items: center; }
+  .chips span { color: var(--muted); margin-right: 2px; }
+  .chips button { flex: 1; height: 40px; border-radius: 20px; border: 1px solid var(--hair); background: rgba(255,255,255,.06); font-weight: 800; color: var(--text); }
+  .chips button[aria-pressed="true"] { background: radial-gradient(circle at 40% 30%, #fff0b0, #ffc228); color: #3a2000; border-color: #ffe6a0; }
+  .levels button:disabled, .chips button:disabled { opacity: .45; }
+  .act { display: flex; gap: 10px; }
+  .act button { flex: 1; height: 72px; border: 0; border-radius: 22px; display: grid; place-content: center; gap: 2px; font-weight: 900; box-shadow: 0 4px 0 rgba(0,0,0,.35); }
+  .act button:active:not(:disabled) { transform: translateY(2px); box-shadow: 0 2px 0 rgba(0,0,0,.35); }
+  .act big { font-size: 24px; letter-spacing: .04em; }
+  .act small { font-size: 14px; opacity: .9; }
+  #go { background: var(--go); color: #fff; }
+  #go.again { background: var(--pink); }
+  #cash { background: var(--cash); color: #2a1000; }
+  .act button:disabled { filter: grayscale(.6) brightness(.7); }
+  .recent { align-items: center; overflow: hidden; height: 28px; }
+  .recent span { color: var(--muted); font-size: 12px; }
+  .recent i { font-style: normal; font-size: 12.5px; font-weight: 800; padding: 3px 9px; border-radius: 12px; background: rgba(52,199,89,.18); color: #6ee38c; }
+  .recent i.x { background: rgba(214,51,108,.2); color: #ff7aa6; }
+
+  .panel { position: fixed; inset: 0; z-index: 8; display: flex; flex-direction: column; gap: 10px; padding: 14px 16px; background: linear-gradient(180deg, #3a1d4f, var(--bg) 45%); transform: translateY(100%); transition: transform .28s cubic-bezier(.2,.8,.2,1); }
+  .panel.show { transform: none; }
+  .panel-head { display: flex; align-items: center; gap: 10px; }
+  .panel-head h2 { flex: 1; margin: 0; font-size: 16px; font-weight: 800; }
+  .panel .scroll { overflow-y: auto; display: grid; gap: 10px; font-weight: 500; }
+  .panel table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  .panel td, .panel th { padding: 6px 4px; border-bottom: 1px solid var(--hair); text-align: left; }
+  .toast { position: fixed; z-index: 9; left: 50%; bottom: 120px; transform: translate(-50%, 6px); background: #3a1d4f; border: 1px solid var(--hair-2); padding: 9px 14px; border-radius: 12px; opacity: 0; transition: opacity .2s, transform .2s; pointer-events: none; max-width: calc(100% - 32px); text-align: center; }
+  .toast.show { opacity: 1; transform: translate(-50%, 0); }
+</style>
+</head>
+<body>
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <symbol id="i-coin" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5v9M9.5 10c0-1.2 1.1-2 2.5-2s2.5.7 2.5 1.8c0 2.6-5 1.6-5 4.3 0 1.1 1.1 1.9 2.5 1.9s2.5-.8 2.5-2"/></symbol>
+    <symbol id="i-help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M9.6 9.6a2.5 2.5 0 1 1 3.4 2.3c-.6.3-1 .8-1 1.5v.6"/><path d="M12 16.8v.2"/></symbol>
+    <symbol id="i-sound" viewBox="0 0 24 24"><path d="M4 9.5h3l4.5-4v13l-4.5-4H4z"/><path d="M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11"/></symbol>
+    <symbol id="i-mute" viewBox="0 0 24 24"><path d="M4 9.5h3l4.5-4v13l-4.5-4H4z"/><path d="M16 9.5l5 5M21 9.5l-5 5"/></symbol>
+    <symbol id="i-min" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></symbol>
+    <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+  </svg>
+
+  <header class="pad-x">
+    <h1>Goat Dash</h1>
+    <span class="spacer"></span>
+    <div class="balance" aria-label="Your coins"><svg class="i"><use href="#i-coin"/></svg><span id="balance">–</span></div>
+    <button class="ghost" id="openHelp" aria-label="How to play"><svg class="i"><use href="#i-help"/></svg></button>
+    <button class="ghost" id="soundBtn"><svg class="i"><use id="soundIcon" href="#i-sound"/></svg></button>
+    <button class="ghost" id="minimizeGame" aria-label="Minimize game" hidden><svg class="i"><use href="#i-min"/></svg></button>
+    <button class="ghost" id="closeGame" aria-label="Close game" hidden><svg class="i"><use href="#i-close"/></svg></button>
+  </header>
+
+  <div class="street" id="street" aria-label="The street">
+    <div class="track" id="track"></div>
+    <div class="banner" id="banner" role="status" aria-live="polite"><h2 id="bannerTitle"></h2><p id="bannerSub"></p></div>
+  </div>
+
+  <div class="levels pad-x" id="levels" role="group" aria-label="Difficulty"></div>
+  <div class="chips pad-x" id="chips" role="group" aria-label="Bet"><span>Bet</span></div>
+  <div class="act pad-x">
+    <button id="go" disabled><big>GO</big><small id="goSub">&nbsp;</small></button>
+    <button id="cash" disabled><big>CASH OUT</big><small id="cashSub">&nbsp;</small></button>
+  </div>
+  <div class="recent pad-x" id="recent" aria-label="Your recent runs"></div>
+
+  <div class="panel" id="helpPanel" role="dialog" aria-label="How to play">
+    <div class="panel-head"><h2>How to play</h2><button class="ghost" id="closeHelp" aria-label="Close"><svg class="i"><use href="#i-close"/></svg></button></div>
+    <div class="scroll" id="help"></div>
+  </div>
+  <div class="toast" id="toast" role="status"></div>
+
+<script src="/games/socket.io.min.js"></script>
+<script src="/games/winners.js"></script>
+<script>
+'use strict';
+const $ = (id) => document.getElementById(id);
+const num = (n) => Number(n).toLocaleString('en-IN');
+const x100 = (m) => (m / 100).toFixed(2) + 'x';
+const short = (c) => (c >= 1000 ? c / 1000 + 'K' : String(c));
+const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const wait = (ms) => new Promise((r) => setTimeout(r, reduce ? 0 : ms));
+function toast(msg) { const t = $('toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove('show'), 2400); }
+['goat_idle', 'goat_hop1', 'goat_hop2', 'goat_hop3', 'goat_puff', 'goat_win', 'auto', 'scooter', 'bus', 'cow', 'sign'].forEach((n) => { new Image().src = `img/${n}.webp`; });
+
+const NAMES = { EASY: 'Easy', MEDIUM: 'Medium', HARD: 'Hard', EXTREME: 'Extreme' };
+const VEHICLES = ['auto', 'scooter', 'bus'];
+let game = null;          // from goat:join: levels, chips, balance, run, recent
+let level = 'EASY', amount = 1000;
+let run = null;           // the open run { runId, level, amount, lane, status, payout, mult }
+let busy = false, ended = false;
+
+// ---------- street ----------
+let laneW = 112, goatEl, startW = 0;
+function buildStreet() {
+  const lv = game.levels[level], track = $('track'), h = $('street').clientHeight;
+  laneW = Math.round(Math.max(84, Math.min(132, h * 0.2)));
+  document.documentElement.style.setProperty('--lane', laneW + 'px');
+  track.innerHTML = '';
+  const start = new Image(); start.src = 'img/start.webp'; start.alt = ''; start.className = 'edge'; track.append(start);
+  lv.ladder.forEach((m, i) => {
+    const d = document.createElement('div'); d.className = 'lane'; d.dataset.i = i + 1;
+    d.innerHTML = `<div class="sign"><img src="img/sign.webp" alt=""><b>${x100(m)}</b></div>`;
+    track.append(d);
+  });
+  const fin = new Image(); fin.src = 'img/finish.webp'; fin.alt = ''; fin.className = 'edge'; track.append(fin);
+  goatEl = new Image(); goatEl.className = 'actor goat'; goatEl.alt = 'The goat'; goatEl.src = 'img/goat_idle.webp';
+  track.append(goatEl);
+  const cow = new Image(); cow.className = 'actor cow'; cow.src = 'img/cow.webp'; cow.alt = '';
+  track.append(cow);
+  const place = () => {
+    startW = start.getBoundingClientRect().width || h * 0.14;
+    cow.style.left = Math.max(0, startW * 0.05) + 'px'; cow.style.width = Math.min(startW * 0.9, laneW * .9) + 'px';
+    placeGoat(run && run.level === level ? run.lane : 0, false);
+  };
+  start.complete ? place() : (start.onload = place);
+  place();
+}
+const laneX = (lane) => (lane === 0 ? startW * 0.5 : startW + (lane - 0.5) * laneW); // centre of a lane (0 = footpath)
+function placeGoat(lane, animate = true, passed = lane) { // passed: lanes to light up (one fewer when hit)
+  if (!goatEl) return;
+  goatEl.style.transition = animate ? '' : 'none';
+  goatEl.style.left = laneX(lane) - goatEl.getBoundingClientRect().width / 2 + 'px';
+  // keep the goat about a third of the way across the screen
+  const vw = $('street').clientWidth, total = $('track').scrollWidth;
+  const shift = Math.max(0, Math.min(total - vw, laneX(lane) - vw * 0.35));
+  $('track').style.transition = animate ? '' : 'none';
+  $('track').style.transform = `translateX(${-shift}px)`;
+  document.querySelectorAll('.lane').forEach((d) => {
+    const i = +d.dataset.i, s = d.firstElementChild;
+    s.classList.toggle('passed', i <= passed && !!run);
+    s.classList.toggle('next', i === lane + 1 && !ended);
+  });
+}
+function laneEl(i) { return document.querySelector(`.lane[data-i="${i}"]`); }
+function car(lane, kind) {
+  const l = laneEl(lane); if (!l) return null;
+  const c = new Image(); c.src = `img/${kind}.webp`; c.alt = ''; c.className = `actor car ${kind === 'bus' ? 'bus' : ''}`;
+  c.style.left = '50%'; c.style.transform = 'translateX(-50%)'; l.append(c);
+  return c;
+}
+// Traffic in the lanes ahead, for the feel of a busy street (never in the goat's lane or behind it).
+setInterval(() => {
+  if (!game || document.hidden) return;
+  const from = (run && !ended ? run.lane : 0) + 2, lanes = game.levels[level].ladder.length;
+  if (from > lanes) return;
+  const lane = from + Math.floor(Math.random() * Math.min(4, lanes - from + 1));
+  const c = car(lane, VEHICLES[Math.floor(Math.random() * 3)]); if (!c) return;
+  c.style.setProperty('--t', (1.2 + Math.random() * 1.2).toFixed(2) + 's'); c.classList.add('drive');
+  c.addEventListener('animationend', () => c.remove());
+}, 1400);
+
+async function hopTo(lane) {
+  sound.hop();
+  goatEl.src = 'img/goat_hop1.webp'; await wait(90);
+  goatEl.src = 'img/goat_hop2.webp'; placeGoat(lane); await wait(330);
+  goatEl.src = 'img/goat_hop3.webp'; await wait(120);
+  goatEl.src = 'img/goat_idle.webp';
+}
+async function bumped(lane) {
+  sound.horn();
+  const c = car(lane, VEHICLES[Math.floor(Math.random() * 3)]);
+  goatEl.src = 'img/goat_hop1.webp'; await wait(90);
+  goatEl.src = 'img/goat_hop2.webp'; placeGoat(lane, true, lane - 1); c?.classList.add('hit'); await wait(450);
+  sound.puff();
+  goatEl.src = 'img/goat_puff.webp';
+  await wait(250); c?.classList.replace('hit', 'leave');
+}
+async function celebrate(bigWin) {
+  goatEl.src = 'img/goat_win.webp'; goatEl.classList.add('big'); sound.coins();
+  for (let i = 0; i < (bigWin ? 40 : 16); i++) {
+    const c = document.createElement('div'); c.className = 'coin';
+    c.style.left = Math.random() * 100 + 'vw'; c.style.animationDuration = 1.4 + Math.random() * 1.4 + 's'; c.style.animationDelay = Math.random() * .6 + 's';
+    document.body.append(c); setTimeout(() => c.remove(), 3500);
+  }
+}
+function banner(kind, title, sub) {
+  $('bannerTitle').textContent = title; $('bannerSub').textContent = sub;
+  $('banner').className = `banner ${kind} show`;
+}
+const hideBanner = () => ($('banner').className = 'banner');
+
+// ---------- controls ----------
+function render() {
+  const open = run && run.status === 'OPEN';
+  $('levels').querySelectorAll('button').forEach((b) => { b.setAttribute('aria-pressed', b.dataset.v === level); b.disabled = !!open || busy; });
+  $('chips').querySelectorAll('button').forEach((b) => { b.setAttribute('aria-pressed', +b.dataset.v === amount); b.disabled = !!open || busy; });
+  const lad = game.levels[level].ladder;
+  $('go').disabled = busy || !game;
+  $('go').classList.toggle('again', ended);
+  $('go').firstElementChild.textContent = ended ? 'PLAY AGAIN' : 'GO';
+  $('goSub').textContent = open ? `next ${x100(lad[run.lane] ?? 0)}` : `${num(amount)} coins`;
+  $('go').setAttribute('aria-label', open ? `Go to lane ${run.lane + 1}, ${x100(lad[run.lane])}` : `Start for ${num(amount)} coins`);
+  $('cash').disabled = busy || !open;
+  const now = open ? Math.floor((run.amount * run.mult) / 100) : 0;
+  $('cashSub').textContent = open ? `${num(now)} coins` : ' ';
+  $('cash').setAttribute('aria-label', open ? `Cash out ${num(now)} coins` : 'Cash out');
+  $('recent').innerHTML = '<span>Recent</span>' + (game.recent || []).slice(0, 6).map((m) => (m ? `<i>×${(m / 100).toFixed(2)}</i>` : '<i class="x">✕</i>')).join('');
+}
+function setup() {
+  $('levels').innerHTML = Object.keys(game.levels).map((k) => `<button data-v="${k}">${NAMES[k]}</button>`).join('');
+  $('levels').querySelectorAll('button').forEach((b) => (b.onclick = () => { level = b.dataset.v; ended = false; hideBanner(); buildStreet(); render(); }));
+  $('chips').innerHTML = '<span>Bet</span>' + game.chips.map((c) => `<button data-v="${c}" aria-label="Bet ${num(c)}">${short(c)}</button>`).join('');
+  $('chips').querySelectorAll('button').forEach((b) => (b.onclick = () => { amount = +b.dataset.v; render(); }));
+  try { amount = +localStorage.getItem('goat.amount') || amount; level = localStorage.getItem('goat.level') || level; } catch {}
+  if (!game.levels[level]) level = 'EASY';
+  if (!game.chips.includes(amount)) amount = game.chips[1];
+}
+
+async function settle(r) {
+  run = r; $('balance').textContent = num(r.balance);
+  if (r.status === 'LOST') {
+    await bumped(r.lane + 1);
+    ended = true;
+    banner('lost', `Bumped by traffic!`, `Lane ${r.lane + 1} · lost ${num(r.amount)}`);
+    game.recent.unshift(0);
+  } else {
+    await hopTo(r.lane);
+    if (r.status === 'CASHED') { // made it to the last lane: paid automatically
+      ended = true; await celebrate(true);
+      banner('won', 'Reached the chai stall!', `${x100(r.mult)} · won ${num(r.payout)} coins`);
+      game.recent.unshift(r.mult);
+    }
+  }
+}
+async function call(ev, body) {
+  const r = await socket.timeout(10000).emitWithAck(ev, body).catch(() => null);
+  if (!r) { toast('Connection problem. Your run is saved: try again.'); return null; }
+  if (!r.ok) { toast(r.error?.code === 'INSUFFICIENT_COINS' ? 'Not enough coins' : r.error?.message ?? 'Something went wrong'); return null; }
+  return r.data;
+}
+$('go').onclick = async () => {
+  if (busy || !game) return;
+  busy = true; render(); sound.start();
+  try {
+    if (!run || run.status !== 'OPEN') {
+      if (ended) { ended = false; hideBanner(); buildStreet(); }
+      try { localStorage.setItem('goat.amount', amount); localStorage.setItem('goat.level', level); } catch {}
+      run = null; placeGoat(0, false);
+      const r = await call('goat:start', { level, amount });
+      if (r) await settle(r);
+    } else {
+      const r = await call('goat:step', { runId: run.runId, lane: run.lane });
+      if (r) await settle(r);
+    }
+  } finally { busy = false; render(); }
+};
+$('cash').onclick = async () => {
+  if (busy || !run || run.status !== 'OPEN') return;
+  busy = true; render();
+  try {
+    const r = await call('goat:cash', { runId: run.runId });
+    if (r) {
+      run = r; ended = true; $('balance').textContent = num(r.balance);
+      await celebrate(r.mult >= 1000);
+      banner('won', 'Cashed out!', `${x100(r.mult)} · won ${num(r.payout)} coins`);
+      game.recent.unshift(r.mult);
+    }
+  } finally { busy = false; render(); }
+};
+
+function fillHelp() {
+  const rows = Object.entries(game.levels).map(([k, v]) => `<tr><td>${NAMES[k]}</td><td>${v.ladder.length}</td><td>${Math.round(v.hit * 100)}%</td><td>${x100(v.ladder.at(-1))}</td></tr>`).join('');
+  $('help').innerHTML = `<p>Pick a level and a bet, then tap <b>GO</b>: the goat hops into the next lane. Every lane it crosses raises the multiplier on its sign. Tap <b>CASH OUT</b> any time to take your bet × that multiplier. If a vehicle bumps the goat, the bet is lost. Reach the chai stall and you're paid automatically.</p>
+    <table><tr><th>Level</th><th>Lanes</th><th>Hit chance per lane</th><th>Top</th></tr>${rows}</table>
+    <p><b>Fair play.</b> Each lane is decided by the server at random when the goat steps into it, never from how much is bet. The first lane always pays 1.02x; over many runs the game pays back about <b>${Math.round(game.rtp * 100)}%</b> of what is bet, at every lane and level. Wins are paid in whole coins (rounded down). If you leave mid-run, it waits for you.</p>`;
+}
+$('openHelp').onclick = () => $('helpPanel').classList.add('show');
+$('closeHelp').onclick = () => $('helpPanel').classList.remove('show');
+
+// ---------- sound: short Web Audio effects ----------
+const sound = (() => {
+  let ctx = null, on = true;
+  try { on = localStorage.getItem('goat.sound') !== 'off'; } catch {}
+  const ensure = () => { if (!ctx) { try { ctx = new AudioContext(); } catch {} } return ctx; };
+  const tone = (f, at, dur, vol, type = 'triangle', to) => {
+    if (!on || !ensure()) return;
+    const o = ctx.createOscillator(), g = ctx.createGain(), t = ctx.currentTime + at;
+    o.type = type; o.frequency.setValueAtTime(f, t); if (to) o.frequency.exponentialRampToValueAtTime(to, t + dur);
+    g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(vol, t + .01); g.gain.exponentialRampToValueAtTime(.0001, t + dur);
+    o.connect(g).connect(ctx.destination); o.start(t); o.stop(t + dur + .02);
+  };
+  return {
+    get on() { return on; },
+    set(v) { on = v; try { localStorage.setItem('goat.sound', v ? 'on' : 'off'); } catch {} },
+    start() { ensure()?.resume?.(); }, suspend() { ctx?.suspend(); }, resume() { ctx?.resume(); },
+    hop() { tone(420, 0, .12, .07, 'sine', 820); tone(1600, .1, .05, .03, 'triangle'); }, // boing + bell
+    horn() { tone(370, 0, .35, .07, 'square'); tone(466, 0, .35, .05, 'square'); },
+    puff() { tone(160, 0, .3, .08, 'sawtooth', 60); },
+    coins() { [988, 1319, 1568, 1976, 2637].forEach((f, i) => tone(f, i * .07, .25, .07)); },
+  };
+})();
+function renderSound() {
+  $('soundIcon').setAttribute('href', sound.on ? '#i-sound' : '#i-mute');
+  $('soundBtn').setAttribute('aria-label', sound.on ? 'Sound on. Turn off' : 'Sound off. Turn on');
+}
+$('soundBtn').onclick = () => { sound.set(!sound.on); renderSound(); };
+renderSound();
+document.addEventListener('pointerdown', () => sound.start(), { once: true });
+let hostHidden = false;
+document.addEventListener('visibilitychange', () => (document.hidden ? sound.suspend() : !hostHidden && sound.resume()));
+window.voyaVisibility = (visible) => { hostHidden = !visible; visible ? sound.resume() : sound.suspend(); };
+
+// ---------- host app ----------
+const pendingToken = [];
+window.voyaToken = (t) => pendingToken.splice(0).forEach((r) => r(t));
+function getToken() {
+  if (!window.ReactNativeWebView) return Promise.resolve(new URLSearchParams(location.hash.slice(1)).get('token') || '');
+  return new Promise((r) => { pendingToken.push(r); window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'token' })); });
+}
+if (window.ReactNativeWebView) {
+  $('closeGame').hidden = false; $('closeGame').onclick = () => window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'close' }));
+  $('minimizeGame').hidden = false; $('minimizeGame').onclick = () => window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'minimize' }));
+}
+
+// ---------- socket ----------
+const socket = io({ path: '/socket.io/', transports: ['websocket'], auth: (cb) => getToken().then((token) => cb({ token })) });
+voyaWinners(socket, 'GOAT');
+socket.on('connect', async () => {
+  const r = await socket.timeout(8000).emitWithAck('goat:join', {}).catch(() => null);
+  if (!r?.ok) return toast(r?.error?.message ?? 'Could not open Goat Dash');
+  const first = !game;
+  game = r.data;
+  $('balance').textContent = num(game.balance);
+  if (first) { setup(); fillHelp(); }
+  if (busy) return; // reconnected mid-move: that call settles it
+  run = game.run;
+  if (run) { level = run.level; ended = false; hideBanner(); }
+  buildStreet(); render();
+});
+socket.on('connect_error', () => { if (!game) toast("Can't reach the game. Retrying…"); });
+addEventListener('resize', () => game && (buildStreet(), render()));
+</script>
+</body>
+</html>

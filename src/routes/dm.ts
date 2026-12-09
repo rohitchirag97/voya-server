@@ -8,6 +8,7 @@ import { io, userChannel } from "../io";
 import { AppError } from "../lib/errors";
 import { rateLimit } from "../lib/rateLimit";
 import { assertCanParticipate } from "../services/auth";
+import { assertMayEmote, drawEmote, emoteSchema } from "../services/chat";
 import { awardDm, cardsFor, relationshipsOf } from "../services/cp";
 import { ackDms, pushDm } from "../services/dmPush";
 import { store, storeAudio } from "./posts";
@@ -205,6 +206,19 @@ dm.post("/dm/:userId", async (c) => {
   const b = await json(c, z.object({ body: z.string().trim().min(1).max(1000), clientMessageId: z.string().min(1).max(64) }));
   await assertCanMessage(user, them);
   return deliver(c, { senderId: user.id, recipientId: them, body: b.body, clientMessageId: b.clientMessageId });
+});
+
+// An animated emote, the same ones (and level/SVIP rules) as room chat; dice, roller and coin are drawn here.
+dm.post("/dm/:userId/emote", async (c) => {
+  const user = c.get("user");
+  const them = other(c, user.id);
+  const b = await json(c, emoteSchema);
+  await assertCanMessage(user, them);
+  await assertMayEmote(user, b.emote);
+  const prior = await priorMessage(user.id, b.clientMessageId);
+  if (prior) return c.json(prior, 200); // retry: keep the first roll
+  const { body, result } = drawEmote(b.emote);
+  return deliver(c, { senderId: user.id, recipientId: them, body, payload: { emote: b.emote, result }, clientMessageId: b.clientMessageId });
 });
 
 // A photo (multipart: "file" JPEG/PNG, "clientMessageId"). Same rules as text; stored like post photos.

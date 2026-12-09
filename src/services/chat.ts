@@ -126,7 +126,7 @@ export async function setEmoteRule(by: User, emote: (typeof EMOTES)[number], min
 export async function emoteRulesFor(user: User) {
   return { rules: await emoteRuleList(), level: levelOf(user.xp), svip: await svipOf(user.id) };
 }
-async function assertMayEmote(user: User, emote: string) {
+export async function assertMayEmote(user: User, emote: string) {
   const [rule] = await db.select().from(emoteRules).where(eq(emoteRules.emote, emote));
   if (!rule) return;
   if (rule.minLevel && levelOf(user.xp) < rule.minLevel) throw new AppError("EMOTE_LEVEL", 403, `Reach Level ${rule.minLevel} to use this emote`);

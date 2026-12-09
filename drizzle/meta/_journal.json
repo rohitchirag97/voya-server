@@ -869,6 +869,20 @@
       "when": 1796812268971,
       "tag": "0123_gift_bag",
       "breakpoints": true
+    },
+    {
+      "idx": 124,
+      "version": "7",
+      "when": 1796813670363,
+      "tag": "0124_dm_emotes",
+      "breakpoints": true
+    },
+    {
+      "idx": 125,
+      "version": "7",
+      "when": 1796815704043,
+      "tag": "0125_goat_dash",
+      "breakpoints": true
     }
   ]
 }

@@ -352,6 +352,7 @@ export const directMessages = pgTable(
     familyId: uuid("family_id").references(() => families.id, { onDelete: "set null" }), // a family invite: shows a View family button
     agencyId: uuid("agency_id").references(() => agencies.id), // an agency invite: shows a View invite button
     notice: jsonb("notice").$type<CoinNotice>(), // a coin receipt from the Recharge Notification account: shows as a card
+    payload: jsonb("payload").$type<{ emote: string; result?: string }>(), // an animated emote (body is its text, for previews and older apps)
     createdAt: createdAt(),
   },
   (t) => [
@@ -1163,7 +1164,7 @@ export type RewardItem =
   | { type: "GIFT"; id: string; count: number }; // gifts into the Bag (gift_bag)
 export type EventReward = { items: RewardItem[] };
 export type EventMetric = "GIFTS_SENT" | "GIFTS_RECEIVED" | "ROOM_GIFTS" | "RECHARGE" | "GAME_WINS" | "CP_POINTS";
-export type EventGame = "ALL" | "GREEDY_JUNGLE" | "GREEDY_GALAXY" | "ROCKET" | "SLOT" | "ROULETTE" | "MAHJONG";
+export type EventGame = "ALL" | "GREEDY_JUNGLE" | "GREEDY_GALAXY" | "ROCKET" | "SLOT" | "ROULETTE" | "MAHJONG" | "GOAT";
 // Optional limits on what counts: which gifts, and who can take part.
 export type EventFilter =
   | { type: "EVENT_GIFTS" } // only the event's own gift category
@@ -1421,3 +1422,24 @@ export const songs = pgTable("songs", {
   uploadedBy: uuid("uploaded_by").references(() => users.id, { onDelete: "set null" }), // who added it (null: older songs, or the account is gone)
   createdAt: createdAt(),
 });
+
+// Goat Dash runs (services/goatDash.ts): the bet is taken when the run starts (GOAT_BET), the win paid on cash-out or
+// at the last lane (GOAT_WIN), both referencing the run id. One open run per player; it waits for them if they leave.
+export const goatRuns = pgTable(
+  "goat_runs",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: uuid("user_id").notNull().references(() => users.id),
+    level: text("level").$type<"EASY" | "MEDIUM" | "HARD" | "EXTREME">().notNull(),
+    amount: bigint("amount", { mode: "number" }).notNull(),
+    lane: integer("lane").notNull().default(0), // lanes crossed safely
+    status: text("status").$type<"OPEN" | "LOST" | "CASHED">().notNull().default("OPEN"),
+    payout: bigint("payout", { mode: "number" }).notNull().default(0),
+    createdAt: createdAt(),
+    endedAt: ts("ended_at"),
+  },
+  (t) => [
+    uniqueIndex("goat_runs_one_open").on(t.userId).where(sql`${t.status} = 'OPEN'`),
+    index("goat_runs_user").on(t.userId, t.createdAt),
+  ],
+);

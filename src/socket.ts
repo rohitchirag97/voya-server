@@ -25,6 +25,7 @@ import { assertCanPlay } from "./services/flags";
 import * as roulette from "./services/roulette";
 import * as slots from "./services/slots";
 import * as mahjong from "./services/mahjong";
+import * as goat from "./services/goatDash";
 import * as rooms from "./services/rooms";
 import { hiddenIdentities } from "./services/svip";
 import { maskIdentity } from "./lib/mystery";
@@ -263,6 +264,11 @@ io.on("connection", (socket: Socket) => {
   handle("slot:spin", async (user, p) => (await assertCanPlay(user), slots.spin(user, slots.spinSchema.parse(p))));
   handle("mahjong:join", async (user) => (await assertCanPlay(user), mahjong.getState(user.id)));
   handle("mahjong:spin", async (user, p) => (await assertCanPlay(user), mahjong.spin(user, mahjong.spinSchema.parse(p))));
+  // Goat Dash: start (bet + first hop), step, cash out. An open run can always be finished, even if games get switched off.
+  handle("goat:join", async (user) => (await assertCanPlay(user), goat.getState(user.id)));
+  handle("goat:start", async (user, p) => (await assertCanPlay(user), goat.start(user, goat.startSchema.parse(p))));
+  handle("goat:step", (user, p) => goat.step(user, goat.stepSchema.parse(p)));
+  handle("goat:cash", (user, p) => goat.cashOut(user, goat.cashSchema.parse(p)));
   // Roulette: same, one spin at a time.
   handle("roulette:join", async (user) => (await assertCanPlay(user), roulette.getState(user.id)));
   handle("roulette:spin", async (user, p) => (await assertCanPlay(user), roulette.spin(user, roulette.spinSchema.parse(p))));

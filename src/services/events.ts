@@ -113,11 +113,11 @@ async function totals(e: Event, c: EventCounting, opts: { limit?: number; userId
       // Each round or spin counts its profit (wins minus what was bet on it), so backing every side scores nothing.
       const types = (g: string) => sql.raw(`'${g}_BET', '${g}_WIN'`);
       const games =
-        c.game === "ROCKET" || c.game === "SLOT" || c.game === "ROULETTE" || c.game === "MAHJONG"
+        c.game === "ROCKET" || c.game === "SLOT" || c.game === "ROULETTE" || c.game === "MAHJONG" || c.game === "GOAT"
           ? sql`l.entry_type in (${types(c.game)})`
           : c.game === "GREEDY_JUNGLE" || c.game === "GREEDY_GALAXY"
             ? sql`l.entry_type in (${types("GREEDY")}) and l.reference_id in (select id::text from greedy_rounds where game = ${GREEDY_SKIN[c.game]})`
-            : sql`l.entry_type in (${types("GREEDY")}, ${types("ROCKET")}, ${types("SLOT")}, ${types("ROULETTE")}, ${types("MAHJONG")})`;
+            : sql`l.entry_type in (${types("GREEDY")}, ${types("ROCKET")}, ${types("SLOT")}, ${types("ROULETTE")}, ${types("MAHJONG")}, ${types("GOAT")})`;
       q = sql`select key ${day("at")} as day, sum(net)::float8 as value from (
           select l.user_id::text as key, l.reference_id, max(l.created_at) as at, sum(l.amount) as net from wallet_ledger l
           where ${games} and l.created_at >= ${e.startsAt} and l.created_at < ${to}${peopleFilters(c, "l.user_id")}${mine("l.user_id")}

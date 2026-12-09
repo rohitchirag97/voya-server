@@ -704,6 +704,21 @@ describe("direct messages", () => {
     expect((await send(a, b, "still there?", "m3")).body.error.code).toBe("BLOCKED");
   });
 
+  test("friends send animated emotes: dice rolls once per message, unknown emotes refused", async () => {
+    const [a, b, c] = [await signup("dmea"), await signup("dmeb"), await signup("dmec")];
+    await api("POST", `/users/${b.id}/follow`, a.token);
+    await api("POST", `/users/${a.id}/follow`, b.token);
+    const emote = (from: { token: string }, to: { id: string }, e: string, clientMessageId: string) => api("POST", `/dm/${to.id}/emote`, from.token, { emote: e, clientMessageId });
+    const hug = await emote(a, b, "hug", "e1");
+    expect(hug.status).toBe(201);
+    expect(hug.body.payload).toEqual({ emote: "hug" });
+    const dice = await emote(a, b, "dice", "e2");
+    expect(dice.body.body).toBe(`🎲 rolled ${dice.body.payload.result}`);
+    expect((await emote(a, b, "dice", "e2")).body.payload.result).toBe(dice.body.payload.result); // a retry keeps the roll
+    expect((await emote(a, b, "nope", "e3")).status).toBe(400);
+    expect((await emote(c, b, "hug", "e4")).body.error.code).toBe("NOT_FRIENDS");
+  });
+
   test("friends can send voice messages (M4A with its length); strangers and non-audio can't", async () => {
     const [a, b, c] = [await signup("dmva"), await signup("dmvb"), await signup("dmvc")];
     await api("POST", `/users/${b.id}/follow`, a.token);
@@ -4923,6 +4938,48 @@ describe("mahjong tiles", () => {
     expect((await emit(sa, "instant:winners", { game: "SLOT", period: "month" })).data.rows.some((r: any) => r.userId === a.id)).toBe(false);
     await setCoins(a.id, 50);
     expect((await emit(sa, "mahjong:spin", { amount: 100 })).error.code).toBe("INSUFFICIENT_COINS");
+  });
+});
+
+describe("goat dash", () => {
+  test("start takes the bet and hops; steps are idempotent; cash out pays once; a hit pays nothing; one open run", async () => {
+    const { mult100 } = await import("../src/lib/goat");
+    const a = await signup("goata");
+    await db.execute(sql`update users set xp = ${xpToReach(5)} where id = ${a.id}`);
+    const sa = socketFor(a.token);
+    await nextEvent(sa, "connect");
+    expect((await emit(sa, "goat:join", {})).data).toMatchObject({ run: null, maxBet: 100_000 });
+    await setCoins(a.id, 1_000_000);
+    let balance = 1_000_000;
+    let cashed = 0, lost = 0;
+    for (let i = 0; i < 12 && (cashed < 2 || lost < 1); i++) {
+      let r = (await emit(sa, "goat:start", { level: "EXTREME", amount: 1000 })).data;
+      balance -= 1000;
+      if (r.status === "OPEN") {
+        expect((await emit(sa, "goat:start", { level: "EASY", amount: 1000 })).error.code).toBe("RUN_OPEN");
+        const again = (await emit(sa, "goat:step", { runId: r.runId, lane: r.lane - 1 })).data; // a stale retry: no hop
+        expect(again.lane).toBe(r.lane);
+        r = (await emit(sa, "goat:step", { runId: r.runId, lane: r.lane })).data;
+      }
+      if (r.status === "OPEN") {
+        const paid = (await emit(sa, "goat:cash", { runId: r.runId })).data;
+        expect(paid).toMatchObject({ status: "CASHED", payout: Math.floor((1000 * mult100("EXTREME", r.lane)) / 100) });
+        balance += paid.payout;
+        expect(paid.balance).toBe(balance);
+        expect((await emit(sa, "goat:cash", { runId: r.runId })).data.balance).toBe(balance); // pays once
+        cashed++;
+      } else {
+        expect(r).toMatchObject({ status: "LOST", payout: 0, balance });
+        lost++;
+      }
+    }
+    expect(cashed + lost).toBeGreaterThan(0);
+    const ledger = (await db.execute<{ t: string; n: number }>(sql`select entry_type as t, sum(amount)::float8 as n from wallet_ledger where user_id = ${a.id} and entry_type like 'GOAT_%' group by 1`)).rows;
+    const net = ledger.reduce((s, x) => s + x.n, 0);
+    expect(net).toBe(balance - 1_000_000);
+    expect((await emit(sa, "goat:join", {})).data.recent.length).toBe(cashed + lost);
+    await setCoins(a.id, 5);
+    expect((await emit(sa, "goat:start", { level: "EASY", amount: 100 })).error.code).toBe("INSUFFICIENT_COINS");
   });
 });
 
