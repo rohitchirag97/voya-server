@@ -3016,6 +3016,26 @@ describe("live streams", () => {
     expect((await api("GET", `/rooms/${liveId}`, host.token)).body.karaoke).toBeTruthy();
   });
 
+  test("a viewer asks to co-host: the host sees the request, it goes once they're seated or take it back", async () => {
+    const { host } = await liveRoom();
+    const liveId = (await api("POST", "/lives", host.token, { title: "Ask me" })).body.room.roomId as string;
+    const viewer = await signup("lvask");
+    expect((await api("POST", `/rooms/${liveId}/cohost-request`, viewer.token, { on: true })).body.error.code).toBe("NOT_IN_ROOM");
+    await api("POST", `/rooms/${liveId}/join`, viewer.token);
+    expect((await api("POST", `/rooms/${liveId}/cohost-request`, viewer.token, { on: true })).body).toEqual({ requested: true });
+    expect((await api("GET", `/rooms/${liveId}/cohost-requests`, viewer.token)).status).toBe(403); // host and admins only
+    const list = (await api("GET", `/rooms/${liveId}/cohost-requests`, host.token)).body.requests;
+    expect(list.map((r: { userId: string }) => r.userId)).toEqual([viewer.id]);
+    // taking it back empties the list; asking again and being seated does too
+    await api("POST", `/rooms/${liveId}/cohost-request`, viewer.token, { on: false });
+    expect((await api("GET", `/rooms/${liveId}/cohost-requests`, host.token)).body.requests).toEqual([]);
+    await api("POST", `/rooms/${liveId}/cohost-request`, viewer.token, { on: true });
+    expect((await api("POST", `/rooms/${liveId}/seats/1/invite`, host.token, { userId: viewer.id })).status).toBe(200);
+    expect((await api("POST", `/rooms/${liveId}/seats/1/accept-invite`, viewer.token)).status).toBe(200);
+    expect((await api("GET", `/rooms/${liveId}/cohost-requests`, host.token)).body.requests).toEqual([]);
+    expect((await api("POST", `/rooms/${liveId}/cohost-request`, viewer.token, { on: true })).body.error.code).toBe("ALREADY_SEATED");
+  });
+
   test("live PK: invite, accept, scores from each room's gifts, result in both rooms; decline and cancel", async () => {
     const a = await signup("lpka");
     const b = await signup("lpkb");

@@ -877,6 +877,47 @@ export async function declineInvite(user: User, roomId: string) {
   return { declined: true };
 }
 
+// Live: viewers asking the host to bring them on as a co-host. Kept in memory like seat invites; a request lapses after
+// COHOST_REQUEST_TTL_MS, or once its person is seated or has left. The host gets the current list on every change.
+const COHOST_REQUEST_TTL_MS = 10 * 60_000;
+type CoHostRequest = { userId: string; displayName: string | null; avatarUrl: string | null; at: number };
+const coHostRequests = new Map<string, Map<string, CoHostRequest>>(); // roomId -> userId -> request
+
+export async function requestCoHost(user: User, roomId: string, on: boolean) {
+  const room = await getRoom(roomId);
+  if (room.kind !== "LIVE") throw new AppError("NOT_LIVE", 400);
+  if (room.status !== "LIVE") throw new AppError("ROOM_NOT_LIVE", 409);
+  const list = coHostRequests.get(roomId) ?? new Map<string, CoHostRequest>();
+  if (on) {
+    if (!(await getActiveParticipant(roomId, user.id))) throw new AppError("NOT_IN_ROOM", 403);
+    if (await seatOf(roomId, user.id)) throw new AppError("ALREADY_SEATED", 409);
+    await assertCoHostAllowed(room, 1);
+    rateLimit(`cohost-request:${user.id}`, 6, 60_000);
+    list.set(user.id, { userId: user.id, displayName: user.displayName, avatarUrl: user.avatarUrl, at: Date.now() });
+    coHostRequests.set(roomId, list);
+  } else if (!list.delete(user.id)) return { requested: false };
+  if (room.hostUserId) io.to(userChannel(room.hostUserId)).emit("live:cohost:requests", { roomId, requests: await openCoHostRequests(roomId) });
+  return { requested: on };
+}
+
+// The host and admins: who's asking right now, oldest first.
+export async function listCoHostRequests(actor: User, roomId: string) {
+  await assertAdmin(db, await getRoom(roomId), actor.id);
+  return { requests: await openCoHostRequests(roomId) };
+}
+
+async function openCoHostRequests(roomId: string) {
+  const list = coHostRequests.get(roomId);
+  if (!list) return [];
+  const open: CoHostRequest[] = [];
+  for (const r of list.values()) {
+    if (Date.now() - r.at > COHOST_REQUEST_TTL_MS || !(await getActiveParticipant(roomId, r.userId)) || (await seatOf(roomId, r.userId))) list.delete(r.userId);
+    else open.push(r);
+  }
+  if (!list.size) coHostRequests.delete(roomId);
+  return open;
+}
+
 // Anyone, the owner included, can step off stage; the owner keeps running the room as a listener.
 export async function releaseSeat(user: User, roomId: string, seatIndex: number) {
   const roomVersion = await db.transaction(async (tx) => {

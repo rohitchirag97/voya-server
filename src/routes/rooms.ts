@@ -260,6 +260,12 @@ roomRoutes.post("/rooms/:roomId/seats/:seatIndex/invite", async (c) => {
 roomRoutes.post("/rooms/:roomId/seats/:seatIndex/accept-invite", async (c) =>
   c.json(await rooms.claimSeat(c.get("user"), roomId(c), seatIdx(c), { invited: true })),
 );
+// Live: a viewer asks to co-host (or takes it back); the host and admins see who's asking.
+roomRoutes.post("/rooms/:roomId/cohost-request", async (c) => {
+  const { on } = await json(c, z.object({ on: z.boolean() }));
+  return c.json(await rooms.requestCoHost(c.get("user"), roomId(c), on));
+});
+roomRoutes.get("/rooms/:roomId/cohost-requests", async (c) => c.json(await rooms.listCoHostRequests(c.get("user"), roomId(c))));
 roomRoutes.post("/rooms/:roomId/invite/decline", async (c) => c.json(await rooms.declineInvite(c.get("user"), roomId(c))));
 
 const targetId = (c: { req: { param: (k: "userId") => string } }) => schemas.uuid.parse(c.req.param("userId"));
