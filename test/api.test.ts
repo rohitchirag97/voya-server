@@ -3004,6 +3004,18 @@ describe("live streams", () => {
     expect((await api("GET", "/me/live", host.token)).body.room).toBeNull();
   });
 
+  test("a live host can turn karaoke on, so they can sing in the live; viewers can't", async () => {
+    const { host } = await liveRoom();
+    const liveId = (await api("POST", "/lives", host.token, { title: "Sing along" })).body.room.roomId as string;
+    const viewer = await signup("lvsing");
+    await api("POST", `/rooms/${liveId}/join`, viewer.token);
+    expect((await api("POST", `/rooms/${liveId}/karaoke`, viewer.token, { on: true })).status).toBe(403);
+    const on = await api("POST", `/rooms/${liveId}/karaoke`, host.token, { on: true });
+    expect(on.status).toBe(200);
+    expect(on.body).toEqual({ on: true });
+    expect((await api("GET", `/rooms/${liveId}`, host.token)).body.karaoke).toBeTruthy();
+  });
+
   test("live PK: invite, accept, scores from each room's gifts, result in both rooms; decline and cancel", async () => {
     const a = await signup("lpka");
     const b = await signup("lpkb");
