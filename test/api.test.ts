@@ -3379,6 +3379,32 @@ describe("Families", () => {
     expect((await api("GET", "/families", host.token)).status).toBe(200);
   });
 
+  test("with join approval on, people ask and an owner/admin approves; invited people join straight away", async () => {
+    const [owner, asker, nope, friend] = [await signup("fja1"), await signup("fja2"), await signup("fja3"), await signup("fja4")];
+    await setCoins(owner.id, 60_000);
+    const fid = (await api("POST", "/families", owner.token, { name: "Gated" })).body.familyId;
+    expect((await api("PATCH", `/families/${fid}`, asker.token, { joinApproval: true })).body.error.code).toBe("NOT_FAMILY_ADMIN");
+    expect((await api("PATCH", `/families/${fid}`, owner.token, { joinApproval: true })).body).toEqual({ joinApproval: true });
+
+    for (const u of [asker, nope]) expect((await api("POST", `/families/${fid}/join`, u.token)).body).toEqual({ requested: true });
+    expect((await api("GET", `/families/${fid}`, asker.token)).body).toMatchObject({ myRole: null, requested: true, requests: [] });
+    const d = (await api("GET", `/families/${fid}`, owner.token)).body;
+    expect(d.family.joinApproval).toBe(true);
+    expect(d.requests.map((r: any) => r.userId)).toEqual([asker.id, nope.id]);
+
+    expect((await api("POST", `/families/${fid}/requests/${asker.id}`, asker.token, { accept: true })).body.error.code).toBe("NOT_FAMILY_ADMIN");
+    expect((await api("POST", `/families/${fid}/requests/${asker.id}`, owner.token, { accept: true })).status).toBe(200);
+    expect((await api("POST", `/families/${fid}/requests/${nope.id}`, owner.token, { accept: false })).status).toBe(200);
+    expect((await api("POST", `/families/${fid}/requests/${nope.id}`, owner.token, { accept: true })).body.error.code).toBe("REQUEST_NOT_FOUND");
+    expect((await api("GET", "/families/me", asker.token)).body.family).toMatchObject({ familyId: fid, role: "MEMBER" });
+    expect((await api("GET", "/families/me", nope.token)).body.family).toBeNull();
+
+    await api("POST", `/users/${friend.id}/follow`, owner.token);
+    await api("POST", `/families/${fid}/invite`, owner.token, { userId: friend.id });
+    expect((await api("POST", `/families/${fid}/join`, friend.token)).body).toEqual({ joined: true });
+    expect((await api("GET", `/families/${fid}`, owner.token)).body.requests).toEqual([]);
+  });
+
   const fund = (id: string, balance: number) => setCoins(id, balance);
 
   test("create costs 5000, one family each; owner appoints admins, admins remove members only", async () => {

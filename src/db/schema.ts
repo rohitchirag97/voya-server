@@ -911,7 +911,7 @@ export const cpPointsDaily = pgTable(
 );
 
 // ---------- Families ----------
-// Anyone can join a family; the owner (who paid to create it) appoints admins. A user is in at most one family.
+// Anyone can join a family (or, with joinApproval on, ask and wait for an owner/admin to approve); the owner (who paid to create it) appoints admins. A user is in at most one family.
 export const familyRole = pgEnum("family_role", ["OWNER", "ADMIN", "MEMBER"]);
 
 export const families = pgTable("families", {
@@ -920,8 +920,20 @@ export const families = pgTable("families", {
   name: text("name").notNull(),
   imageUrl: text("image_url"), // /v1/uploads/<file>, set by the owner or an admin
   ownerId: uuid("owner_id").notNull().references(() => users.id),
+  joinApproval: boolean("join_approval").notNull().default(false), // on: joining waits for an owner/admin; people they invited skip the wait
   createdAt: createdAt(),
 });
+
+// Waiting join requests (families with joinApproval on). Gone once approved, rejected, cancelled, or the user joins any family.
+export const familyJoinRequests = pgTable(
+  "family_join_requests",
+  {
+    familyId: uuid("family_id").notNull().references(() => families.id, { onDelete: "cascade" }),
+    userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    createdAt: createdAt(),
+  },
+  (t) => [primaryKey({ columns: [t.familyId, t.userId] }), index("family_join_requests_user").on(t.userId)],
+);
 
 export const familyMembers = pgTable(
   "family_members",

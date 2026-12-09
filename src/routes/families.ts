@@ -27,7 +27,17 @@ familyRoutes.post("/families", async (c) => {
 
 familyRoutes.get("/families/:id", async (c) => c.json(await families.detail(c.get("user").id, id(c))));
 familyRoutes.delete("/families/:id", async (c) => (await families.disband(c.get("user"), id(c)), c.json({ disbanded: true })));
-familyRoutes.post("/families/:id/join", async (c) => (await families.join(c.get("user"), id(c)), c.json({ joined: true })));
+familyRoutes.post("/families/:id/join", async (c) => c.json(await families.join(c.get("user"), id(c))));
+familyRoutes.delete("/families/:id/join", async (c) => (await families.cancelRequest(c.get("user"), id(c)), c.json({ cancelled: true })));
+familyRoutes.patch("/families/:id", async (c) => {
+  const b = await json(c, z.object({ joinApproval: z.boolean() }));
+  return c.json(await families.setJoinApproval(c.get("user"), id(c), b.joinApproval));
+});
+familyRoutes.post("/families/:id/requests/:userId", async (c) => {
+  const b = await json(c, z.object({ accept: z.boolean() }));
+  await families.answerRequest(c.get("user"), id(c), member(c), b.accept);
+  return c.json({ accepted: b.accept });
+});
 familyRoutes.post("/families/:id/leave", async (c) => (await families.leave(c.get("user"), id(c)), c.json({ left: true })));
 
 // Family image: JPEG/PNG (multipart "file"), owner or admin. Checked before storing, so refused uploads leave no file.

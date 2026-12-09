@@ -1,6 +1,6 @@
 import { and, asc, desc, eq, gte, ilike, ne, or, sql } from "drizzle-orm";
-import { db, isUniqueViolation } from "../db";
-import { blocks, directMessages, families, familyMembers, follows, giftTransactions, users, walletAccounts, walletLedger, type User } from "../db/schema";
+import { db, isUniqueViolation, type Tx } from "../db";
+import { blocks, directMessages, families, familyJoinRequests, familyMembers, follows, giftTransactions, users, walletAccounts, walletLedger, type User } from "../db/schema";
 import { AppError } from "../lib/errors";
 import { rateLimit } from "../lib/rateLimit";
 import { assertCanParticipate } from "./auth";
@@ -80,26 +80,86 @@ export async function detail(viewerId: string, familyId: string) {
     .where(eq(familyMembers.familyId, familyId))
     .groupBy(familyMembers.userId, users.id)
     .orderBy(desc(contribution), asc(familyMembers.joinedAt));
+  const myRole = members.find((m) => m.userId === viewerId)?.role ?? null;
+  const waiting = db
+    .select({ ...userSummary, publicId: users.publicId, requestedAt: familyJoinRequests.createdAt })
+    .from(familyJoinRequests)
+    .innerJoin(users, eq(users.id, familyJoinRequests.userId))
+    .where(eq(familyJoinRequests.familyId, familyId))
+    .orderBy(asc(familyJoinRequests.createdAt));
   return {
-    family: { familyId: f.id, name: f.name, imageUrl: f.imageUrl, ownerId: f.ownerId, createdAt: f.createdAt, monthTotal: members.reduce((s, m) => s + m.contribution, 0) },
+    family: { familyId: f.id, name: f.name, imageUrl: f.imageUrl, ownerId: f.ownerId, createdAt: f.createdAt, joinApproval: f.joinApproval, monthTotal: members.reduce((s, m) => s + m.contribution, 0) },
     members,
-    myRole: members.find((m) => m.userId === viewerId)?.role ?? null,
+    myRole,
+    // Managers see who is waiting; everyone else only whether they themselves asked.
+    requests: myRole === "OWNER" || myRole === "ADMIN" ? await waiting : [],
+    requested: !myRole && !!(await db.select({ u: familyJoinRequests.userId }).from(familyJoinRequests).where(and(eq(familyJoinRequests.familyId, familyId), eq(familyJoinRequests.userId, viewerId)))).length,
   };
 }
 
-export async function join(user: User, familyId: string) {
+// The family row is locked while counting, so two people joining at once can't pass the limit.
+async function addMember(tx: Tx, familyId: string, userId: string) {
+  const [f] = await tx.select({ id: families.id }).from(families).where(eq(families.id, familyId)).for("update");
+  if (!f) throw new AppError("FAMILY_NOT_FOUND", 404);
+  const [c] = await tx.select({ n: sql<number>`count(*)::int` }).from(familyMembers).where(eq(familyMembers.familyId, familyId));
+  if ((c?.n ?? 0) >= FAMILY_MAX_MEMBERS) throw new AppError("FAMILY_FULL", 409, `This family is full (${FAMILY_MAX_MEMBERS} members)`);
+  await tx.insert(familyMembers).values({ userId, familyId });
+  await tx.delete(familyJoinRequests).where(eq(familyJoinRequests.userId, userId)); // in a family now: other requests are moot
+}
+
+// Joins straight away, or (approval on, and not invited) leaves a request for the owner/admins.
+export async function join(user: User, familyId: string): Promise<{ joined: true } | { requested: true }> {
   assertCanParticipate(user);
+  const [f] = await db.select({ joinApproval: families.joinApproval }).from(families).where(eq(families.id, familyId));
+  if (!f) throw new AppError("FAMILY_NOT_FOUND", 404);
+  if (f.joinApproval) {
+    const [invited] = await db
+      .select({ id: directMessages.id })
+      .from(directMessages)
+      .where(and(eq(directMessages.recipientId, user.id), eq(directMessages.familyId, familyId)))
+      .limit(1);
+    if (!invited) {
+      const [theirs] = await db.select({ familyId: familyMembers.familyId }).from(familyMembers).where(eq(familyMembers.userId, user.id));
+      if (theirs) throw inFamily();
+      rateLimit(`familyRequest:${user.id}`, 20, 60_000);
+      await db.insert(familyJoinRequests).values({ familyId, userId: user.id }).onConflictDoNothing();
+      return { requested: true };
+    }
+  }
   try {
-    // The family row is locked while counting, so two people joining at once can't pass the limit.
-    await db.transaction(async (tx) => {
-      const [f] = await tx.select({ id: families.id }).from(families).where(eq(families.id, familyId)).for("update");
-      if (!f) throw new AppError("FAMILY_NOT_FOUND", 404);
-      const [c] = await tx.select({ n: sql<number>`count(*)::int` }).from(familyMembers).where(eq(familyMembers.familyId, familyId));
-      if ((c?.n ?? 0) >= FAMILY_MAX_MEMBERS) throw new AppError("FAMILY_FULL", 409, `This family is full (${FAMILY_MAX_MEMBERS} members)`);
-      await tx.insert(familyMembers).values({ userId: user.id, familyId });
-    });
+    await db.transaction((tx) => addMember(tx, familyId, user.id));
   } catch (e) {
     throw isUniqueViolation(e) ? inFamily() : e;
+  }
+  return { joined: true };
+}
+
+export async function cancelRequest(user: User, familyId: string) {
+  await db.delete(familyJoinRequests).where(and(eq(familyJoinRequests.familyId, familyId), eq(familyJoinRequests.userId, user.id)));
+}
+
+// Owner or admin.
+export async function setJoinApproval(user: User, familyId: string, on: boolean) {
+  await assertManager(user, familyId);
+  await db.update(families).set({ joinApproval: on }).where(eq(families.id, familyId));
+  return { joinApproval: on };
+}
+
+// Owner or admin accepts or turns down a waiting request.
+export async function answerRequest(user: User, familyId: string, userId: string, accept: boolean) {
+  await assertManager(user, familyId);
+  const mine = and(eq(familyJoinRequests.familyId, familyId), eq(familyJoinRequests.userId, userId));
+  if (!accept) return void (await db.delete(familyJoinRequests).where(mine));
+  try {
+    await db.transaction(async (tx) => {
+      const [req] = await tx.delete(familyJoinRequests).where(mine).returning();
+      if (!req) throw new AppError("REQUEST_NOT_FOUND", 404, "That request is gone");
+      await addMember(tx, familyId, userId);
+    });
+  } catch (e) {
+    if (!isUniqueViolation(e)) throw e;
+    await db.delete(familyJoinRequests).where(mine); // they joined another family meanwhile
+    throw new AppError("ALREADY_IN_FAMILY", 409, "They already joined a family");
   }
 }
 
