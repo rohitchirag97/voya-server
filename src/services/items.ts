@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, lte, or, sql } from "drizzle-orm";
 import { config } from "../config";
 import { db, isUniqueViolation } from "../db";
-import { adminGrants, badges, cosmetics, notices, specialIdVouchers, svipGrants, userCosmetics, users, walletAccounts, walletLedger, type RewardItem, type User } from "../db/schema";
+import { adminGrants, badges, cosmetics, giftBag, giftCatalog, notices, specialIdVouchers, svipGrants, userCosmetics, users, walletAccounts, walletLedger, type RewardItem, type User } from "../db/schema";
 import { AppError } from "../lib/errors";
 import { grantBadge, revokeBadge } from "./badges";
 import { checkEffect } from "./giftAdmin";
@@ -173,6 +173,16 @@ export async function listItems() {
   ];
 }
 
+// Gifts that can go into someone's Bag as a prize or grant (every enabled gift), shaped like items for the panel's
+// prize pickers (kind GIFT; svg is the gift's picture).
+export const giftOptions = () =>
+  db
+    .select({ id: giftCatalog.id, name: giftCatalog.name, svg: sql<string>`coalesce(${giftCatalog.svg}, '')`, svga: sql<string | null>`null`, coinPrice: giftCatalog.coinPrice })
+    .from(giftCatalog)
+    .where(eq(giftCatalog.enabled, true))
+    .orderBy(asc(giftCatalog.coinPrice))
+    .then((rows) => rows.map((g) => ({ ...g, kind: "GIFT" as const, enabled: true, forPrize: true, name: `${g.name} (${g.coinPrice.toLocaleString("en-IN")} coins)` })));
+
 // Internal-only items can't also be prizes or Mall items.
 const placement = (i: Pick<ItemInput, "forPrize" | "forMall" | "internal">) =>
   i.internal ? { internal: true, forPrize: false, forMall: false } : { internal: false, forPrize: !!i.forPrize, forMall: !!i.forMall };
@@ -290,6 +300,15 @@ export async function grantItem(userId: string, item: RewardItem, source: string
     case "SVIP":
       await db.insert(svipGrants).values({ userId, tier: item.tier, expiresAt: until(item.days)!, source });
       return;
+    case "GIFT": {
+      const [g] = await db.select({ id: giftCatalog.id }).from(giftCatalog).where(eq(giftCatalog.id, item.id));
+      if (!g) throw new AppError("GIFT_NOT_FOUND", 404);
+      await db
+        .insert(giftBag)
+        .values({ userId, giftId: item.id, count: item.count })
+        .onConflictDoUpdate({ target: [giftBag.userId, giftBag.giftId], set: { count: sql`${giftBag.count} + ${item.count}`, updatedAt: now() } });
+      return;
+    }
     case "SPECIAL_ID":
       await db.insert(specialIdVouchers).values({ userId, days: item.days, claimBy: until(30)!, source });
       return;
@@ -427,6 +446,8 @@ const KIND_NAME: Record<string, string> = { AVATAR_FRAME: "frame", CARD_DECOR: "
 // "5,000 coins + Gold ring frame (30 days) + Special ID of your choice".
 export async function itemsText(items: RewardItem[]) {
   const L = await itemLabels({ badges: items.flatMap((i) => (i.type === "BADGE" ? [i.id] : [])), items: items.flatMap((i) => (i.type === "ITEM" ? [i.id] : [])) });
+  const giftIds = items.flatMap((i) => (i.type === "GIFT" ? [i.id] : []));
+  const gifts = new Map(giftIds.length ? (await db.select({ id: giftCatalog.id, name: giftCatalog.name }).from(giftCatalog).where(inArray(giftCatalog.id, giftIds))).map((g) => [g.id, g.name]) : []);
   const d = (n: number | null) => (n ? ` (${n} days)` : "");
   return items
     .map((i) =>
@@ -438,7 +459,9 @@ export async function itemsText(items: RewardItem[]) {
             ? `${L.items[i.id]?.name ?? "An"} ${KIND_NAME[L.items[i.id]?.kind ?? ""] ?? "item"}${d(i.days)}`
             : i.type === "SPECIAL_ID"
               ? `a Special ID of your choice${d(i.days)}`
-              : `SVIP${i.tier} for ${i.days} days`,
+              : i.type === "GIFT"
+                ? `${i.count}× ${gifts.get(i.id) ?? "gift"} in your Bag`
+                : `SVIP${i.tier} for ${i.days} days`,
     )
     .join(" + ");
 }
@@ -462,7 +485,7 @@ export async function giveToUser(actor: User, userId: string, items: RewardItem[
   const now = new Date();
   await db.insert(notices).values({
     title: "A gift from VoyaLive",
-    body: `You received ${await itemsText(items)}.\n\n${reason}\n\nCoins are in your wallet; frames, bubbles and effects are in My items.`,
+    body: `You received ${await itemsText(items)}.\n\n${reason}\n\nCoins are in your wallet; frames, bubbles and effects are in My items; gifts are in the gift box's Bag.`,
     startsAt: now,
     endsAt: new Date(now.getTime() + 365 * 86_400_000),
     published: true,
@@ -503,6 +526,8 @@ export async function revokeGrant(actor: User, grantId: number) {
   for (const item of g.items) {
     if (item.type === "BADGE") await revokeBadge(g.userId, item.id);
     else if (item.type === "ITEM") await db.delete(userCosmetics).where(and(eq(userCosmetics.userId, g.userId), eq(userCosmetics.cosmeticId, item.id)));
+    else if (item.type === "GIFT") // what's still unsent of them; sent ones stay sent
+      await db.update(giftBag).set({ count: sql`greatest(${giftBag.count} - ${item.count}, 0)`, updatedAt: now() }).where(and(eq(giftBag.userId, g.userId), eq(giftBag.giftId, item.id)));
     else if (item.type === "SVIP") await db.delete(svipGrants).where(and(eq(svipGrants.userId, g.userId), eq(svipGrants.source, source)));
     else if (item.type === "SPECIAL_ID") {
       const vouchers = await db.delete(specialIdVouchers).where(and(eq(specialIdVouchers.userId, g.userId), eq(specialIdVouchers.source, source))).returning();

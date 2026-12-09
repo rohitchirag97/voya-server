@@ -6,7 +6,7 @@ import { users } from "../db/schema";
 import { json, requireAuth, type Env } from "../http";
 import { AppError } from "../lib/errors";
 import { can, requirePerm } from "../services/roles";
-import { createItem, giveToUser, listItems, recentGrants, revokeGrant, updateItem, type ItemKind } from "../services/items";
+import { createItem, giftOptions, giveToUser, listItems, recentGrants, revokeGrant, updateItem, type ItemKind } from "../services/items";
 import { normalizeSpecialId } from "../services/specialIds";
 import { rewardItem } from "./events";
 
@@ -80,7 +80,7 @@ itemRoutes.patch("/admin/items/:kind{BADGE|AVATAR_FRAME|CARD_DECOR|CHAT_BUBBLE|E
 itemRoutes.use("/admin/grants", requireAuth, requirePerm("grants.give"));
 itemRoutes.use("/admin/grants/*", requireAuth, requirePerm("grants.give"));
 // Recent grants, and every item that can be given (so this works without the Items switch).
-itemRoutes.get("/admin/grants", async (c) => c.json({ grants: await recentGrants(), items: await listItems() }));
+itemRoutes.get("/admin/grants", async (c) => c.json({ grants: await recentGrants(), items: [...(await listItems()), ...(await giftOptions())] }));
 itemRoutes.post("/admin/grants", async (c) => {
   const b = await json(c, z.object({ user: z.string().trim().min(3).max(20), reason: z.string().trim().min(3, "Write a reason").max(300), items: z.array(rewardItem).min(1, "Add something to give").max(10) }));
   // The person by their 9-digit ID or their Special ID.

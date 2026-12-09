@@ -300,6 +300,7 @@ roomRoutes.post("/rooms/:roomId/gifts", async (c) =>
 );
 
 roomRoutes.get("/gifts", async (c) => c.json(await gifts.listGifts()));
+roomRoutes.get("/gifts/bag", async (c) => c.json({ gifts: await gifts.listBag(c.get("user").id) }));
 roomRoutes.get("/emotes/rules", async (c) => c.json(await chat.emoteRulesFor(c.get("user"))));
 roomRoutes.get("/gift-categories", async (c) => c.json(await gifts.listCategories()));
 roomRoutes.get("/wallet", async (c) => {

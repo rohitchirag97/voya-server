@@ -862,6 +862,13 @@
       "when": 1796811769176,
       "tag": "0122_level_xp_bigint",
       "breakpoints": true
+    },
+    {
+      "idx": 123,
+      "version": "7",
+      "when": 1796812268971,
+      "tag": "0123_gift_bag",
+      "breakpoints": true
     }
   ]
 }

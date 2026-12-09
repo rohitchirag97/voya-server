@@ -1,8 +1,11 @@
-import { eq, sql } from "drizzle-orm";
+import { sql } from "drizzle-orm";
 import { db } from "../db";
-import { giftTransactions, roomRewards, rooms, walletAccounts, walletLedger } from "../db/schema";
+import { giftTransactions, roomRewards, rooms } from "../db/schema";
+import { creditDiamonds, DIAMONDS_PER_COIN } from "./diamonds";
 
-// Room owners get 15% of the gift coins sent in their room each India week (Monday to Sunday), as coins, on Monday.
+// Room owners get 15% of the gift coins sent in their room each India week (Monday to Sunday), on Monday, as diamonds
+// at the coin rate (1 coin = 2 diamonds): an agency host's go to their salary pool and count toward the salary; anyone
+// can convert diamonds to coins. Bag gifts count at their value. (Until Dec 2026 it was paid as coins.)
 export const ROOM_REWARD_SHARE = 0.15;
 const IST = sql.raw(`'Asia/Kolkata'`);
 
@@ -29,8 +32,7 @@ export async function payRoomRewards() {
         .onConflictDoNothing()
         .returning();
       if (!row) return; // another run paid it
-      await tx.update(walletAccounts).set({ balance: sql`${walletAccounts.balance} + ${reward}`, version: sql`${walletAccounts.version} + 1` }).where(eq(walletAccounts.userId, r.owner_id));
-      await tx.insert(walletLedger).values({ userId: r.owner_id, entryType: "ROOM_REWARD", amount: reward, referenceType: "ROOM", referenceId: r.room_id });
+      await creditDiamonds(tx, r.owner_id, reward * DIAMONDS_PER_COIN, "ROOM_REWARD", "ROOM", `${r.room_id}:${r.week}`);
       paid++;
     });
   }

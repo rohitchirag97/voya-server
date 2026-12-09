@@ -485,7 +485,8 @@ export const giftTransactions = pgTable(
     roomId: uuid("room_id").notNull().references(() => rooms.id),
     recipientSeatIndex: integer("recipient_seat_index").notNull(),
     quantity: integer("quantity").notNull(),
-    coinsDebited: integer("coins_debited").notNull(),
+    coinsDebited: integer("coins_debited").notNull(), // the gifts' coin value (for Bag gifts too, though no coins moved)
+    fromBag: boolean("from_bag").notNull().default(false), // sent free from the sender's Bag (gift_bag), not paid for
     status: text("status").notNull().default("SETTLED"),
     idempotencyKey: text("idempotency_key").notNull(),
     createdAt: createdAt(),
@@ -497,6 +498,19 @@ export const giftTransactions = pgTable(
     index("gift_tx_recipient_time").on(t.recipientId, t.createdAt), // weekly charisma on profiles
     index("gift_tx_sender_time").on(t.senderId, t.createdAt), // monthly family contribution
   ],
+);
+
+// Gifts in someone's Bag (event prizes, event tasks, staff grants): sent free from the gift box, each counting at its
+// full value for the receiver, rankings, events, PK and the room owner's reward.
+export const giftBag = pgTable(
+  "gift_bag",
+  {
+    userId: uuid("user_id").notNull().references(() => users.id),
+    giftId: text("gift_id").notNull().references(() => giftCatalog.id),
+    count: integer("count").notNull(),
+    updatedAt: ts("updated_at").notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.userId, t.giftId] }), check("gift_bag_count", sql`${t.count} >= 0`)],
 );
 
 export const follows = pgTable(
@@ -1145,7 +1159,8 @@ export type RewardItem =
   | { type: "BADGE"; id: string; days: number | null }
   | { type: "ITEM"; id: string; days: number | null } // a frame, chat bubble or entry effect (cosmetics)
   | { type: "SPECIAL_ID"; days: number | null } // a voucher: the winner picks their own Special ID
-  | { type: "SVIP"; tier: number; days: number };
+  | { type: "SVIP"; tier: number; days: number }
+  | { type: "GIFT"; id: string; count: number }; // gifts into the Bag (gift_bag)
 export type EventReward = { items: RewardItem[] };
 export type EventMetric = "GIFTS_SENT" | "GIFTS_RECEIVED" | "ROOM_GIFTS" | "RECHARGE" | "GAME_WINS" | "CP_POINTS";
 export type EventGame = "ALL" | "GREEDY_JUNGLE" | "GREEDY_GALAXY" | "ROCKET" | "SLOT" | "ROULETTE" | "MAHJONG";

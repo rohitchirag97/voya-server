@@ -40,7 +40,7 @@ export async function analytics() {
         (select coalesce(sum(price_paise), 0) / 100.0 from recharges where provider = 'GOOGLE' and created_at >= ${start(29)})::float8 as "google30d",
         ${minted(start(29))} as "seller30d",
         (select count(distinct user_id) from recharges where provider in ('GOOGLE', 'SELLER') and created_at >= ${start(29)})::int as "payers30d",
-        (select coalesce(sum(coins_debited), 0) from gift_transactions where created_at >= ${start(29)})::float8 as "giftCoins30d"`),
+        (select coalesce(sum(coins_debited), 0) from gift_transactions where created_at >= ${start(29)} and not from_bag)::float8 as "giftCoins30d"`),
     db.execute<AnalyticsDay>(sql`
       with days as (select ((now() at time zone ${tz})::date - n) as d from generate_series(0, ${last}) n),
       w as (select d, d::timestamp at time zone ${tz} as lo, (d + 1)::timestamp at time zone ${tz} as hi from days)

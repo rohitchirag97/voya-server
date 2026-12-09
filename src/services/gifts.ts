@@ -1,6 +1,6 @@
 import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, lt, sql } from "drizzle-orm";
 import { db, isUniqueViolation, type Tx } from "../db";
-import { giftCatalog, giftCategories, giftLightups, giftTransactions, roomParticipants, rooms, roomSeats, users, walletAccounts, walletLedger, type User } from "../db/schema";
+import { giftBag, giftCatalog, giftCategories, giftLightups, giftTransactions, roomParticipants, rooms, roomSeats, users, walletAccounts, walletLedger, type User } from "../db/schema";
 import { emitToRoom } from "../io";
 import { AppError } from "../lib/errors";
 import { levelOf } from "../lib/levels";
@@ -11,7 +11,7 @@ import { refreshLivePk } from "./live";
 import { awardGift } from "./cp";
 import { creditGifts } from "./diamonds";
 
-export type GiftInput = { recipientUserId: string; giftId: string; quantity: number };
+export type GiftInput = { recipientUserId: string; giftId: string; quantity: number; fromBag?: boolean }; // fromBag: free, out of the sender's Bag
 type GiftTx = typeof giftTransactions.$inferSelect;
 
 // A category tied to events shows only while one of them is live (event gifts).
@@ -36,6 +36,39 @@ export const listCategories = () =>
     .innerJoin(giftCatalog, and(eq(giftCatalog.categoryId, giftCategories.id), eq(giftCatalog.enabled, true)))
     .where(and(eq(giftCategories.enabled, true), outsideEvents))
     .orderBy(asc(giftCategories.sortOrder), asc(giftCategories.id));
+
+// My Bag: gifts I was given (event prizes and tasks, staff grants), with how many of each. Listed with their details,
+// as a gift's category may be hidden now (an event that ended).
+export const listBag = (userId: string) =>
+  db
+    .select({ gift: giftCatalog, count: giftBag.count })
+    .from(giftBag)
+    .innerJoin(giftCatalog, eq(giftCatalog.id, giftBag.giftId))
+    .where(and(eq(giftBag.userId, userId), sql`${giftBag.count} > 0`, eq(giftCatalog.enabled, true)))
+    .orderBy(desc(giftBag.updatedAt))
+    .then((rows) => rows.map((r) => ({ ...r.gift, count: r.count })));
+
+// Pays for gifts inside the send transaction: `coins` out of the wallet, or `pieces` of the gift out of the sender's Bag
+// (free: no coins move, no ledger row). Returns the coin balance afterwards.
+async function payFor(tx: Tx, senderId: string, giftId: string, coins: number, pieces: number, fromBag: boolean | undefined) {
+  if (fromBag) {
+    const [b] = await tx
+      .update(giftBag)
+      .set({ count: sql`${giftBag.count} - ${pieces}`, updatedAt: new Date() })
+      .where(and(eq(giftBag.userId, senderId), eq(giftBag.giftId, giftId), gte(giftBag.count, pieces)))
+      .returning();
+    if (!b) throw new AppError("BAG_EMPTY", 409, "You don't have that many of this gift in your Bag");
+    return getBalanceTx(tx, senderId);
+  }
+  const [wallet] = await tx
+    .update(walletAccounts)
+    .set({ balance: sql`${walletAccounts.balance} - ${coins}`, version: sql`${walletAccounts.version} + 1` })
+    .where(and(eq(walletAccounts.userId, senderId), gte(walletAccounts.balance, coins)))
+    .returning();
+  if (!wallet) throw new AppError("INSUFFICIENT_COINS", 402);
+  return wallet.balance;
+}
+const getBalanceTx = async (tx: Tx, userId: string) => (await tx.select({ balance: walletAccounts.balance }).from(walletAccounts).where(eq(walletAccounts.userId, userId)))[0]?.balance ?? 0;
 
 export async function getBalance(userId: string) {
   const [w] = await db.select({ balance: walletAccounts.balance }).from(walletAccounts).where(eq(walletAccounts.userId, userId));
@@ -65,7 +98,7 @@ async function replay(prior: GiftTx, roomId: string, input: GiftInput) {
 const active = (roomId: string, userId: string) =>
   and(eq(roomParticipants.roomId, roomId), eq(roomParticipants.userId, userId), isNull(roomParticipants.leftAt));
 
-export type GiftAllInput = { giftId: string; quantity: number };
+export type GiftAllInput = { giftId: string; quantity: number; fromBag?: boolean };
 
 // Batch rows share the client key: "<key>#<recipientId>", so a retry finds the whole batch.
 const findBatch = (senderId: string, key: string) =>
@@ -143,17 +176,12 @@ export async function sendGiftToAllSeated(sender: User, roomId: string, input: G
 
       const [gift] = await tx.select().from(giftCatalog).where(eq(giftCatalog.id, input.giftId));
       if (!gift?.enabled) throw new AppError("GIFT_DISABLED", 400);
-      if (gift.minLevel && levelOf(sender.xp) < gift.minLevel) throw new AppError("GIFT_LEVEL", 403, `Reach Level ${gift.minLevel} to send this gift`);
+      // A Bag gift was won: no level needed to send it.
+      if (!input.fromBag && gift.minLevel && levelOf(sender.xp) < gift.minLevel) throw new AppError("GIFT_LEVEL", 403, `Reach Level ${gift.minLevel} to send this gift`);
       if (!Number.isInteger(input.quantity) || input.quantity < 1 || input.quantity > gift.maxQuantity) throw new AppError("INVALID_QUANTITY", 400);
       const each = gift.coinPrice * input.quantity;
       const total = each * seated.length;
-
-      const [wallet] = await tx
-        .update(walletAccounts)
-        .set({ balance: sql`${walletAccounts.balance} - ${total}`, version: sql`${walletAccounts.version} + 1` })
-        .where(and(eq(walletAccounts.userId, sender.id), gte(walletAccounts.balance, total)))
-        .returning();
-      if (!wallet) throw new AppError("INSUFFICIENT_COINS", 402);
+      const balance = await payFor(tx, sender.id, gift.id, total, input.quantity * seated.length, input.fromBag);
 
       const txs = await tx
         .insert(giftTransactions)
@@ -166,21 +194,23 @@ export async function sendGiftToAllSeated(sender: User, roomId: string, input: G
             recipientSeatIndex: r.seatIndex,
             quantity: input.quantity,
             coinsDebited: each,
+            fromBag: !!input.fromBag,
             idempotencyKey: `${idempotencyKey}#${r.userId}`,
           })),
         )
         .returning();
-      // One ledger row per transaction so the ledger still sums to the balance.
-      await tx
-        .insert(walletLedger)
-        .values(txs.map((t) => ({ userId: sender.id, entryType: "GIFT_DEBIT", amount: -each, referenceType: "GIFT", referenceId: t.id })));
+      // One ledger row per transaction so the ledger still sums to the balance (Bag gifts move no coins).
+      if (!input.fromBag)
+        await tx
+          .insert(walletLedger)
+          .values(txs.map((t) => ({ userId: sender.id, entryType: "GIFT_DEBIT", amount: -each, referenceType: "GIFT", referenceId: t.id })));
       await creditGifts(tx, txs);
       const lit = [];
       for (const t of gift.lightup ? txs : []) {
         const l = await lightUp(tx, sender.id, t.recipientId, gift.id);
         if (l) lit.push(l);
       }
-      return { transactions: txs, balance: wallet.balance, gift, lit };
+      return { transactions: txs, balance, gift, lit };
     });
   } catch (e) {
     if (isUniqueViolation(e)) {
@@ -242,16 +272,10 @@ export async function sendGift(sender: User, roomId: string, input: GiftInput, i
 
       const [gift] = await tx.select().from(giftCatalog).where(eq(giftCatalog.id, input.giftId));
       if (!gift?.enabled) throw new AppError("GIFT_DISABLED", 400);
-      if (gift.minLevel && levelOf(sender.xp) < gift.minLevel) throw new AppError("GIFT_LEVEL", 403, `Reach Level ${gift.minLevel} to send this gift`);
+      if (!input.fromBag && gift.minLevel && levelOf(sender.xp) < gift.minLevel) throw new AppError("GIFT_LEVEL", 403, `Reach Level ${gift.minLevel} to send this gift`);
       if (!Number.isInteger(input.quantity) || input.quantity < 1 || input.quantity > gift.maxQuantity) throw new AppError("INVALID_QUANTITY", 400);
       const cost = gift.coinPrice * input.quantity;
-
-      const [wallet] = await tx
-        .update(walletAccounts)
-        .set({ balance: sql`${walletAccounts.balance} - ${cost}`, version: sql`${walletAccounts.version} + 1` })
-        .where(and(eq(walletAccounts.userId, sender.id), gte(walletAccounts.balance, cost)))
-        .returning();
-      if (!wallet) throw new AppError("INSUFFICIENT_COINS", 402);
+      const balance = await payFor(tx, sender.id, gift.id, cost, input.quantity, input.fromBag);
 
       const [g] = await tx
         .insert(giftTransactions)
@@ -263,13 +287,14 @@ export async function sendGift(sender: User, roomId: string, input: GiftInput, i
           recipientSeatIndex: seat.seatIndex,
           quantity: input.quantity,
           coinsDebited: cost,
+          fromBag: !!input.fromBag,
           idempotencyKey,
         })
         .returning();
-      await tx.insert(walletLedger).values({ userId: sender.id, entryType: "GIFT_DEBIT", amount: -cost, referenceType: "GIFT", referenceId: g!.id });
+      if (!input.fromBag) await tx.insert(walletLedger).values({ userId: sender.id, entryType: "GIFT_DEBIT", amount: -cost, referenceType: "GIFT", referenceId: g!.id });
       await creditGifts(tx, [g!]); // the recipient's diamonds
       const lit = gift.lightup ? await lightUp(tx, sender.id, input.recipientUserId, gift.id) : null; // only light-up gifts
-      return { transaction: g!, balance: wallet.balance, gift, lit };
+      return { transaction: g!, balance, gift, lit };
     });
   } catch (e) {
     // Two concurrent requests with one key: the loser rolls back and returns the winner's result.

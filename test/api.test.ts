@@ -3726,7 +3726,7 @@ describe("Salaries and withdrawals", () => {
     expect((await api("GET", "/wallet/diamonds", h.token)).body.pool).toBe(0);
   });
 
-  test("room owners get 15% of last week's room gift coins on Monday, once", async () => {
+  test("room owners get 15% of last week's room gift coins on Monday as diamonds, once", async () => {
     const { payRoomRewards } = await import("../src/services/roomRewards");
     const { host, roomId } = await liveRoom();
     const fan = await signup("rrfan");
@@ -3736,10 +3736,13 @@ describe("Salaries and withdrawals", () => {
       await db.execute(sql`insert into gift_transactions (sender_id, recipient_id, gift_id, room_id, recipient_seat_index, quantity, coins_debited, idempotency_key, created_at)
         values (${fan.id}, ${host.id}, ${gift!.id}, ${roomId}, 0, 1, ${coins}, ${crypto.randomUUID()}, ${at(when)})`);
     const before = (await api("GET", "/wallet", host.token)).body.balance;
+    const diamonds = async () => (await api("GET", "/wallet/diamonds", host.token)).body.balance;
+    const d0 = await diamonds();
     await payRoomRewards();
-    expect((await api("GET", "/wallet", host.token)).body.balance).toBe(before + 450); // floor(3,001 × 15%)
+    expect(await diamonds()).toBe(d0 + 900); // floor(3,001 × 15%) = 450 coins' worth, as diamonds (1 coin = 2)
+    expect((await api("GET", "/wallet", host.token)).body.balance).toBe(before); // no longer coins
     await payRoomRewards(); // hourly runs: no second payment
-    expect((await api("GET", "/wallet", host.token)).body.balance).toBe(before + 450);
+    expect(await diamonds()).toBe(d0 + 900);
   });
 
   test("withdrawals: bank details first, ₹500 minimum, one at a time; staff pay or reject (money returns)", async () => {
@@ -5010,5 +5013,35 @@ describe("mall", () => {
     expect((await api("GET", `/rooms/${roomId}`, host.token)).body.seatSkin).toBeNull();
     await db.execute(sql`delete from user_cosmetics where cosmetic_id in (${id}, ${hidden})`);
     await db.execute(sql`delete from cosmetics where id in (${id}, ${hidden})`);
+  });
+});
+
+describe("gift bag", () => {
+  test("gifts given into the Bag are sent free, count at full value for the receiver, and can't be overspent", async () => {
+    const { grantItem } = await import("../src/services/items");
+    const { host, roomId } = await liveRoom();
+    const fan = await joined(roomId, "bagfan");
+    const [gift] = (await db.execute<{ id: string; coin_price: number }>(sql`select id, coin_price from gift_catalog where enabled and coin_price > 0 order by coin_price limit 1`)).rows;
+    await grantItem(fan.id, { type: "GIFT", id: gift!.id, count: 3 }, "test");
+    await grantItem(fan.id, { type: "GIFT", id: gift!.id, count: 2 }, "test"); // adds up
+    const bag = await api("GET", "/gifts/bag", fan.token);
+    expect(bag.body.gifts).toEqual([expect.objectContaining({ id: gift!.id, count: 5 })]);
+
+    await setCoins(fan.id, 0); // no coins needed
+    const send = (quantity: number) => api("POST", `/rooms/${roomId}/gifts`, fan.token, { recipientUserId: host.id, giftId: gift!.id, quantity, fromBag: true }, { "Idempotency-Key": crypto.randomUUID() });
+    const d0 = (await api("GET", "/wallet/diamonds", host.token)).body.balance;
+    const r = await send(4);
+    expect(r.status).toBe(200);
+    expect(r.body.balance).toBe(0);
+    const value = Number(gift!.coin_price) * 4;
+    expect((await api("GET", "/wallet/diamonds", host.token)).body.balance).toBe(d0 + Math.floor(value * 0.7)); // like a bought gift
+    const { rows } = await db.execute<{ coins: number; bag: boolean }>(sql`select coins_debited as coins, from_bag as bag from gift_transactions where sender_id = ${fan.id}`);
+    expect(rows).toEqual([{ coins: value, bag: true }]); // counts at its value everywhere (charisma, rankings, room reward)
+    const ledger = await db.execute<{ n: number }>(sql`select count(*)::int as n from wallet_ledger where user_id = ${fan.id} and entry_type = 'GIFT_DEBIT'`);
+    expect(ledger.rows[0]!.n).toBe(0); // no coins moved
+    expect((await send(2)).body.error.code).toBe("BAG_EMPTY"); // only 1 left
+    expect((await api("GET", "/gifts/bag", fan.token)).body.gifts[0].count).toBe(1);
+    expect((await send(1)).status).toBe(200);
+    expect((await api("GET", "/gifts/bag", fan.token)).body.gifts).toEqual([]); // empty ones aren't listed
   });
 });

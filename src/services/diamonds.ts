@@ -31,24 +31,29 @@ export async function diamondBalance(userId: string) {
 export async function creditGifts(tx: Tx, gifts: { id: string; recipientId: string; coinsDebited: number }[]) {
   for (const g of [...gifts].sort((a, b) => (a.recipientId < b.recipientId ? -1 : a.recipientId > b.recipientId ? 1 : 0))) {
     const amount = diamondsFor(g.coinsDebited);
-    if (amount <= 0) continue;
-    const [host] = await tx
-      .select({ agencyId: agencyHosts.agencyId })
-      .from(agencyHosts)
-      .where(and(eq(agencyHosts.userId, g.recipientId), sql`${agencyHosts.status} in ('ACTIVE', 'LEAVING')`));
-    if (host) {
-      await tx
-        .insert(hostMonths)
-        .values({ userId: g.recipientId, agencyId: host.agencyId, month: sql`${currentMonth}`, earned: amount })
-        .onConflictDoUpdate({ target: [hostMonths.userId, hostMonths.agencyId, hostMonths.month], set: { earned: sql`${hostMonths.earned} + ${amount}` } });
-    } else {
-      await tx
-        .insert(diamondAccounts)
-        .values({ userId: g.recipientId, balance: amount })
-        .onConflictDoUpdate({ target: diamondAccounts.userId, set: { balance: sql`${diamondAccounts.balance} + ${amount}` } });
-    }
-    await tx.insert(diamondLedger).values({ userId: g.recipientId, entryType: host ? "HOST_GIFT_RECEIVED" : "GIFT_RECEIVED", amount, referenceType: "GIFT", referenceId: g.id });
+    if (amount > 0) await creditDiamonds(tx, g.recipientId, amount, "GIFT_RECEIVED", "GIFT", g.id);
   }
+}
+
+// Diamonds to someone: an agency host's go to this month's salary pool (so they count toward the salary), anyone
+// else's to their account. The ledger row says which (HOST_<entryType> for a pool).
+export async function creditDiamonds(tx: Tx, userId: string, amount: number, entryType: string, referenceType: string, referenceId: string) {
+  const [host] = await tx
+    .select({ agencyId: agencyHosts.agencyId })
+    .from(agencyHosts)
+    .where(and(eq(agencyHosts.userId, userId), sql`${agencyHosts.status} in ('ACTIVE', 'LEAVING')`));
+  if (host) {
+    await tx
+      .insert(hostMonths)
+      .values({ userId, agencyId: host.agencyId, month: sql`${currentMonth}`, earned: amount })
+      .onConflictDoUpdate({ target: [hostMonths.userId, hostMonths.agencyId, hostMonths.month], set: { earned: sql`${hostMonths.earned} + ${amount}` } });
+  } else {
+    await tx
+      .insert(diamondAccounts)
+      .values({ userId, balance: amount })
+      .onConflictDoUpdate({ target: diamondAccounts.userId, set: { balance: sql`${diamondAccounts.balance} + ${amount}` } });
+  }
+  await tx.insert(diamondLedger).values({ userId, entryType: host ? `HOST_${entryType}` : entryType, amount, referenceType, referenceId });
 }
 
 // Diamonds -> coins in the main wallet. Only whole coins: an odd diamond stays. Salary pools are used first (oldest

@@ -7,7 +7,7 @@ import { eq } from "drizzle-orm";
 import { AppError } from "../lib/errors";
 import * as ev from "../services/events";
 import { requirePerm } from "../services/roles";
-import { listItems } from "../services/items";
+import { giftOptions, listItems } from "../services/items";
 import { TOP_TIER } from "../services/svip";
 
 // Events: the app reads live ones (banners) and an event's page; the admin panel (owner/admin) makes and runs them.
@@ -30,6 +30,7 @@ export const rewardItem = z.discriminatedUnion("type", [
   z.object({ type: z.literal("ITEM"), id: z.string().min(1).max(64), days }),
   z.object({ type: z.literal("SPECIAL_ID"), days }),
   z.object({ type: z.literal("SVIP"), tier: z.number().int().min(1).max(TOP_TIER), days: z.number().int().min(1).max(365) }),
+  z.object({ type: z.literal("GIFT"), id: z.string().min(1).max(64), count: z.number().int().min(1).max(9999) }),
 ]);
 const reward = z.object({ items: z.array(rewardItem).max(10) });
 const filter = z.discriminatedUnion("type", [
@@ -130,9 +131,10 @@ eventRoutes.post("/admin/events/:id/payouts/approve", requirePerm("events.payout
 
 // What the panel's event form can pick from: items marked as event prizes (admin panel > Items) and gift categories.
 eventRoutes.get("/admin/event-options", async (c) => {
-  const [items, categories] = await Promise.all([
+  const [items, gifts, categories] = await Promise.all([
     listItems(),
+    giftOptions(),
     db.select({ id: giftCategories.id, name: giftCategories.name }).from(giftCategories).orderBy(giftCategories.sortOrder),
   ]);
-  return c.json({ items: items.filter((i) => i.enabled && i.forPrize), categories });
+  return c.json({ items: [...items.filter((i) => i.enabled && i.forPrize), ...gifts], categories });
 });
