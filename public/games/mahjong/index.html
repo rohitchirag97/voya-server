@@ -247,10 +247,10 @@ function render(g, fresh) {
 render(grid, []);
 
 function ladder(on) { [...$('ladder').children].forEach((s, i) => s.classList.toggle('on', i === on)); }
-// The ladder pills: the normal one, or the free spins' bigger one.
+// The ladder pills (the same in free spins, only coloured red-gold there).
 function setLadder(free) {
   $('ladder').classList.toggle('free', free);
-  $('ladder').innerHTML = (free ? game.freeLadder : game.ladder).map((m) => `<span>×${m}</span>`).join('');
+  $('ladder').innerHTML = game.ladder.map((m) => `<span>×${m}</span>`).join('');
 }
 
 // Plays one spin's steps back: drop, burst the winners, climb the ladder, tumble, repeat. `before`: units already won
@@ -288,17 +288,16 @@ async function fsCard(title, line, ms) {
   $('grid').append(b); await wait(ms); b.remove();
 }
 
-// The free spins a spin won: all decided by the server already, played back one by one on the bigger ladder.
+// The free spins a spin won: all decided by the server already, played back one by one.
 async function playFree(d, units) {
   const base = units;
-  let total = units, of = d.freeSpins;
-  await fsCard(`${d.freeSpins} FREE SPINS`, `Ladder ${game.freeLadder.map((m) => '×' + m).join(' ')}`, 2000);
+  let total = units;
+  await fsCard(`${d.freeSpins} FREE SPINS`, 'Same bet, on the house', 2000);
   setLadder(true);
   for (let i = 0; i < d.free.length; i++) {
-    $('fsCount').hidden = false; $('fsCount').textContent = `FREE SPIN ${i + 1} / ${of}`;
+    $('fsCount').hidden = false; $('fsCount').textContent = `FREE SPIN ${i + 1} / ${d.freeSpins}`;
     ladder(-1);
-    total = await playSteps(d.free[i].steps, game.freeLadder, total);
-    if (d.free[i].added) { of += d.free[i].added; await fsCard(`+${d.free[i].added} FREE SPINS`, 'More scatters!', 1500); }
+    total = await playSteps(d.free[i].steps, game.ladder, total);
     await wait(350);
   }
   $('fsCount').hidden = true; setLadder(false);
@@ -389,11 +388,11 @@ function fillHelp() {
   const x = (u) => `×${+(u / game.unitsPerBet).toFixed(2)}`;
   $('rules').innerHTML = `<b>Ways to win.</b> A tile pays when it shows in columns 1, 2 and 3 (and on) side by side, in any row. Two of it in a column count twice, so wins multiply. The gold <b>胡 Wild</b> (columns 2–4 only) stands in for any tile.<br><br>`
     + `<b>Tumbles.</b> Winning tiles burst and new ones fall in. Each win in the same spin pays more: <b>${game.ladder.map((m) => '×' + m).join(' → ')}</b> (the last step repeats).<br><br>`
-    + `<b>Free spins.</b> The gold <b>福 Scatter</b> can land anywhere. 3, 4 or 5+ of them when a spin starts give <b>${game.freeSpins.join(', ')}</b> free spins, played with the same bet on a bigger ladder: <b>${game.freeLadder.map((m) => '×' + m).join(' → ')}</b>. 3 more in a free spin add <b>${game.retrigger}</b> more.<br><br>`
+    + `<b>Free spins.</b> The gold <b>福 Scatter</b> can land anywhere. 3, 4 or 5+ of them when a spin starts give <b>${game.freeSpins.join(', ')}</b> free spins, played with the same bet and the same ladder. Free spins don't win more free spins, and they come less often on bigger bets.<br><br>`
     + `<b>Pays</b> (× your bet, for each way):`;
   $('pays').innerHTML = Object.entries(game.pays).reverse().map(([t, p]) =>
     `<li>${tileImg(t)}<div class="x">${p.map((u, i) => `<span>${x(u)}<i>${i + 3} in a row</i></span>`).join('')}</div></li>`).join('');
-  $('fair').innerHTML = `<b>Fair play.</b> Every tile is drawn by the server at random, the same for everyone, whatever you bet. Over many spins the game pays back about <b>${Math.round(game.rtp * 100)}%</b> of what is bet. One spin, with any free spins it wins, pays at most <b>${num(game.maxWin)}×</b> your bet. The full ${num(game.maxWin)}× can be won once a day across the app; after it has been won, spins pay at most <b>${num(game.laterMaxWin)}×</b> until midnight (India time). Wins are paid in whole coins (rounded down).`;
+  $('fair').innerHTML = `<b>Fair play.</b> Every tile is drawn by the server at random, the same for everyone. Over many spins the game pays back about <b>${Math.round(game.rtp * 100)}%</b> of what is bet on small bets, down to about <b>${Math.round(game.rtpTop * 100)}%</b> on the biggest, where free spins are rarer. One spin, with any free spins it wins, pays at most <b>${num(game.maxWin)}×</b> your bet. The full ${num(game.maxWin)}× can be won once a day across the app; after it has been won, spins pay at most <b>${num(game.laterMaxWin)}×</b> until midnight (India time). Wins are paid in whole coins (rounded down).`;
 }
 $('openHelp').onclick = () => $('helpPanel').classList.add('show');
 $('closeHelp').onclick = () => $('helpPanel').classList.remove('show');

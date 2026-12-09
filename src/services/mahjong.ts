@@ -3,7 +3,7 @@ import { z } from "zod";
 import { sql } from "drizzle-orm";
 import { db } from "../db";
 import { type User } from "../db/schema";
-import { capTo, FREE_LADDER, FREE_SPINS, LADDER, LATER_MAX_WIN, MAX_WIN, PAYS, RETRIGGER, play, payoutOf, RTP_TARGET, UNITS_PER_BET } from "../lib/mahjong";
+import { capTo, FREE_SPINS, LADDER, LATER_MAX_WIN, MAX_WIN, PAYS, play, payoutOf, RTP_TARGET, RTP_TOP, UNITS_PER_BET } from "../lib/mahjong";
 import { rateLimit } from "../lib/rateLimit";
 import { assertCanParticipate } from "./auth";
 import { announceWin } from "./gameWins";
@@ -16,14 +16,14 @@ export const MAX_BET = 10_000_000; // × the 2,000x cap = 20 billion: wallet col
 export const spinSchema = z.object({ amount: z.number().int().min(20).max(MAX_BET) }); // 20 = one coin per unit
 
 export async function getState(userId: string) {
-  return { chips: CHIPS, maxBet: MAX_BET, minBet: 20, pays: PAYS, ladder: LADDER, freeLadder: FREE_LADDER, freeSpins: FREE_SPINS, retrigger: RETRIGGER, unitsPerBet: UNITS_PER_BET, maxWin: MAX_WIN, laterMaxWin: LATER_MAX_WIN, rtp: RTP_TARGET, balance: await balanceOf(userId) };
+  return { chips: CHIPS, maxBet: MAX_BET, minBet: 20, pays: PAYS, ladder: LADDER, freeSpins: FREE_SPINS, unitsPerBet: UNITS_PER_BET, maxWin: MAX_WIN, laterMaxWin: LATER_MAX_WIN, rtp: RTP_TARGET, rtpTop: RTP_TOP, balance: await balanceOf(userId) };
 }
 
 export async function spin(user: User, input: z.infer<typeof spinSchema>) {
   assertCanParticipate(user);
   rateLimit(`mahjong:${user.id}`, 20, 10_000);
   // shortcut: no idempotency key, so the client must never auto-retry a spin.
-  let result = play(randomInt);
+  let result = play(randomInt, input.amount);
   if (result.units > LATER_MAX_WIN * UNITS_PER_BET && (await topWinToday())) result = capTo(result, LATER_MAX_WIN);
   const { steps, freeSpins, free, units, capped } = result;
   const payout = payoutOf(input.amount, units);
