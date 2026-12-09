@@ -113,6 +113,7 @@ export const users = pgTable(
     // Style choices: hide my Special ID from others (it still finds me in search), and my SVIP seat medal on or off.
     hideSpecialId: boolean("hide_special_id").notNull().default(false),
     showSeatMedal: boolean("show_seat_medal").notNull().default(true),
+    showEntrance: boolean("show_entrance").notNull().default(true), // off: no entry effect or SVIP entrance plays when they join a room
     // Privacy (Settings > Privacy): let others open my followers/following/friends lists; let others see my online and
     // last-seen status.
     showFollows: boolean("show_follows").notNull().default(true),

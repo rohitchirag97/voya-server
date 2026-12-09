@@ -326,7 +326,7 @@ account.patch("/me/cosmetics", async (c) => {
 account.patch("/me/style", async (c) => {
   const b = await json(
     c,
-    z.object({ hideSpecialId: z.boolean().optional(), showSeatMedal: z.boolean().optional(), showFollows: z.boolean().optional(), showLastSeen: z.boolean().optional(), hideRank: z.boolean().optional(), hideIdentity: z.boolean().optional() }),
+    z.object({ hideSpecialId: z.boolean().optional(), showSeatMedal: z.boolean().optional(), showEntrance: z.boolean().optional(), showFollows: z.boolean().optional(), showLastSeen: z.boolean().optional(), hideRank: z.boolean().optional(), hideIdentity: z.boolean().optional() }),
   );
   // Hiding lists or last seen is an SVIP perk; showing them again is always allowed.
   if ((b.showFollows === false || b.showLastSeen === false) && (await svipOf(c.get("user").id)) < SVIP_PERKS.privacy)
@@ -335,7 +335,7 @@ account.patch("/me/style", async (c) => {
     if (b[key] && (await svipOf(c.get("user").id)) < SVIP_PERKS[key]) throw new AppError("SVIP_REQUIRED", 403, `${what} is an SVIP${SVIP_PERKS[key]} perk`);
   const [u] = await db.update(users).set({ ...b, updatedAt: new Date() }).where(eq(users.id, c.get("user").id)).returning();
   if (b.hideIdentity !== undefined) await refreshHiddenIdentities(); // takes effect everywhere at once
-  return c.json({ hideSpecialId: u!.hideSpecialId, showSeatMedal: u!.showSeatMedal, showFollows: u!.showFollows, showLastSeen: u!.showLastSeen, hideRank: u!.hideRank, hideIdentity: u!.hideIdentity });
+  return c.json({ hideSpecialId: u!.hideSpecialId, showSeatMedal: u!.showSeatMedal, showEntrance: u!.showEntrance, showFollows: u!.showFollows, showLastSeen: u!.showLastSeen, hideRank: u!.hideRank, hideIdentity: u!.hideIdentity });
 });
 
 // My items: frames, profile cards, bubbles and entry effects I own (won, given, or bought) (with when each ends), what I'm wearing, and Special ID
@@ -430,7 +430,7 @@ async function profileOf(u: typeof users.$inferSelect, me: string) {
     ...publicUser(u),
     system: u.phone === SYSTEM_PHONE, // the Recharge Notification account: not visitable, shown verified
     specialId: u.hideSpecialId && id !== me ? null : u.specialId, // hidden from others if they chose so
-    ...(id === me && { hideSpecialId: u.hideSpecialId, showSeatMedal: u.showSeatMedal, showFollows: u.showFollows, showLastSeen: u.showLastSeen, hideRank: u.hideRank, hideIdentity: u.hideIdentity }),
+    ...(id === me && { hideSpecialId: u.hideSpecialId, showSeatMedal: u.showSeatMedal, showEntrance: u.showEntrance, showFollows: u.showFollows, showLastSeen: u.showLastSeen, hideRank: u.hideRank, hideIdentity: u.hideIdentity }),
     followsHidden: id !== me && !u.showFollows && svip >= SVIP_PERKS.privacy, // their lists are private (counts still show)
     avatarUrl: visibleAvatar(u.avatarUrl, svip), // a GIF only while they have the SVIP perk
     followers: followers!.n,

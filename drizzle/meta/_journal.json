@@ -834,6 +834,13 @@
       "when": 1796792710323,
       "tag": "0118_hide_identity",
       "breakpoints": true
+    },
+    {
+      "idx": 119,
+      "version": "7",
+      "when": 1796793450112,
+      "tag": "0119_show_entrance",
+      "breakpoints": true
     }
   ]
 }

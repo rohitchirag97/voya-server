@@ -706,19 +706,20 @@ export async function joinRoom(user: User, roomId: string, password?: string) {
     return { isNew: !existing, roomVersion: await bumpVersion(tx, roomId) };
   });
 
-  const entryFx = await entryEffectOf(user);
+  // Entrance switched off (Style > Entry effects > Off): nothing plays for anyone; noEntry tells the app.
+  const entryFx = user.showEntrance ? await entryEffectOf(user) : null;
   if (isNew) {
     const svip = await svipOf(user.id);
     emitToRoom(roomId, "room:participant:joined", {
       roomId,
       roomVersion,
-      user: { userId: user.id, displayName: user.displayName, avatarUrl: user.avatarUrl, svip, entryFx },
+      user: { userId: user.id, displayName: user.displayName, avatarUrl: user.avatarUrl, svip, entryFx, ...(!user.showEntrance && { noEntry: true }) },
       role: "AUDIENCE",
       at: new Date(),
     });
     await announceEntry(roomId, user, svip);
   }
-  return { room: await getSnapshot(roomId), zego: await zegoCredentials(roomId, user.id), entryFx };
+  return { room: await getSnapshot(roomId), zego: await zegoCredentials(roomId, user.id), entryFx, ...(!user.showEntrance && { noEntry: true }) };
 }
 
 // The animation of the entry effect someone has on (a prize item; services/items.ts takes it off when it expires).

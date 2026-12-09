@@ -406,6 +406,15 @@ describe("svip privacy perks", () => {
     expect((await api("GET", `/users/${shy.id}`, host.token)).body.displayName).toBe(shy.handle);
   });
 
+  test("entrance off: no entry effect for anyone, and the app is told not to play the SVIP one", async () => {
+    const { roomId } = await liveRoom();
+    const vip = await signup("pquiet");
+    await coins(vip.id, 5_00_000); // SVIP1: has an entrance
+    expect((await api("PATCH", "/me/style", vip.token, { showEntrance: false })).body.showEntrance).toBe(false);
+    expect((await api("POST", `/rooms/${roomId}/join`, vip.token)).body.entryFx).toBeNull();
+    expect((await api("GET", `/users/${vip.id}`, vip.token)).body.showEntrance).toBe(false);
+  });
+
   test("hidden rank (SVIP4): others see the place but not who; they still see themselves", async () => {
     const shy = await signup("pshy");
     const other = await signup("pother");

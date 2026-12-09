@@ -1,0 +1,1 @@
+ALTER TABLE "users" ADD COLUMN "show_entrance" boolean DEFAULT true NOT NULL;
