@@ -13,8 +13,8 @@ import { pushDm } from "./dmPush";
 export type CpType = (typeof cpProposals.$inferSelect)["type"];
 export const CP_TYPES = {
   LOVE: { max: 1, price: 52_000, gift: "Ring" },
-  BESTIE: { max: 4, price: 19_900, gift: "Bracelet" },
-  SIBLING: { max: 7, price: 9900, gift: "Charm" },
+  BESTIE: { max: 10, price: 19_900, gift: "Bracelet" },
+  SIBLING: { max: 10, price: 9900, gift: "Charm" },
 } as const satisfies Record<CpType, { max: number; price: number; gift: string }>;
 export const SIBLING_LABELS = ["BROTHER", "SISTER"] as const;
 export const PROPOSAL_TTL_MS = 48 * 3600_000;

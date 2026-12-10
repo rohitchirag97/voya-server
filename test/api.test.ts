@@ -3399,30 +3399,32 @@ describe("CP relationships", () => {
     expect(ledger.filter((t: string) => t === "CP_REFUND")).toHaveLength(3);
   });
 
-  test("slot limits: 4 best friends, 7 Brother/Sister (label required), and not enough coins", async () => {
+  test("slot limits: 10 best friends, 10 Brother/Sister (label required), and not enough coins", async () => {
     const a = await signup("cpf");
-    await fund(a.id, 100000);
-    const friends = await Promise.all([1, 2, 3, 4, 5].map((i) => signup(`cpbf${i}`)));
-    for (const f of friends.slice(0, 4)) {
+    await fund(a.id, 400000);
+    const friends = await Promise.all([...Array(11).keys()].map((i) => signup(`cpbf${i}`)));
+    resetRateLimits(); // 10 requests a minute per sender
+    for (const f of friends.slice(0, 10)) {
       const p = (await propose(a, f, "BESTIE")).body.proposal;
       expect((await api("POST", `/cp/proposals/${p.id}/accept`, f.token)).status).toBe(200);
     }
-    expect((await propose(a, friends[4]!, "BESTIE")).body.error.code).toBe("CP_LIMIT");
-    expect((await propose(a, friends[4]!, "SIBLING")).status).toBe(400); // Brother or Sister must be chosen
-    expect((await propose(a, friends[4]!, "BESTIE", "BROTHER")).status).toBe(400);
+    resetRateLimits();
+    expect((await propose(a, friends[10]!, "BESTIE")).body.error.code).toBe("CP_LIMIT");
+    expect((await propose(a, friends[10]!, "SIBLING")).status).toBe(400); // Brother or Sister must be chosen
+    expect((await propose(a, friends[10]!, "BESTIE", "BROTHER")).status).toBe(400);
 
-    const sibs = await Promise.all([1, 2, 3, 4, 5, 6, 7, 8].map((i) => signup(`cpsib${i}`)));
-    resetRateLimits(); // 10 requests a minute per sender
-    for (const [i, s] of sibs.slice(0, 7).entries()) {
+    const sibs = await Promise.all([...Array(11).keys()].map((i) => signup(`cpsib${i}`)));
+    resetRateLimits();
+    for (const [i, s] of sibs.slice(0, 10).entries()) {
       const p = (await propose(a, s, "SIBLING", i % 2 ? "BROTHER" : "SISTER")).body.proposal;
       expect((await api("POST", `/cp/proposals/${p.id}/accept`, s.token)).status).toBe(200);
     }
-    expect((await propose(sibs[7]!, a, "SIBLING", "BROTHER")).body.error.code).toBe("CP_LIMIT");
-    expect((await rels(a, a)).map((r) => r.type)).toEqual([...Array(4).fill("BESTIE"), ...Array(7).fill("SIBLING")]);
+    expect((await propose(sibs[10]!, a, "SIBLING", "BROTHER")).body.error.code).toBe("CP_LIMIT");
+    expect((await rels(a, a)).map((r) => r.type)).toEqual([...Array(10).fill("BESTIE"), ...Array(10).fill("SIBLING")]);
 
     const poor = await signup("cppoor");
     await fund(poor.id, 980);
-    expect((await propose(poor, friends[4]!, "SIBLING", "BROTHER")).status).toBe(402);
+    expect((await propose(poor, friends[10]!, "SIBLING", "BROTHER")).status).toBe(402);
     expect(await coins(poor.token)).toBe(980);
   });
 
