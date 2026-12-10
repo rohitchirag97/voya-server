@@ -18,7 +18,7 @@
   #timer { flex: none; width: 34px; height: 34px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-weight: 900; font-size: 12px;
     background: conic-gradient(#ffd25e calc(var(--p, 0) * 1turn), rgba(255,255,255,.18) 0); }
   #timer span { width: 28px; height: 28px; border-radius: 50%; background: rgba(0,0,0,.55); display: flex; align-items: center; justify-content: center; }
-  #timer[hidden], #leave[hidden], #skip[hidden] { display: none; }
+  #timer[hidden], #leave[hidden], #skip[hidden], #hurry[hidden] { display: none; }
   #leave { border: 0; background: none; color: inherit; opacity: .8; font-size: 10px; font-weight: 800; text-decoration: underline; padding: 0; }
   #me { flex: none; margin: 4px 10px; padding: 7px 10px; border-radius: 12px; background: rgba(0,0,0,.35); font-size: 12px; font-weight: 700; display: flex; align-items: center; gap: 8px; }
   #me b { font-size: 13px; }
@@ -36,7 +36,7 @@
   .votes { position: absolute; top: 2px; right: 4px; min-width: 18px; height: 18px; border-radius: 9px; background: #e0362b; font-size: 10px; font-weight: 900; display: flex; align-items: center; justify-content: center; padding: 0 4px; }
   .av { flex: none; width: 36px; height: 36px; border-radius: 50%; background: #3b4670 center/cover no-repeat; display: flex; align-items: center; justify-content: center; font-size: 14px; font-weight: 900; font-style: normal; }
   .dead .av { filter: grayscale(1); }
-  #foot { flex: none; display: flex; justify-content: center; padding: 6px 10px 8px; }
+  #foot { flex: none; display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; padding: 6px 10px 8px; }
   .btn { border: 0; border-radius: 99px; padding: 9px 18px; font-size: 13px; font-weight: 800; background: linear-gradient(#e85d5d, #b52a2a); color: #fff; }
   .btn.ghost { background: rgba(255,255,255,.14); }
   .btn.on { box-shadow: 0 0 0 2px #ffd25e; }
@@ -63,7 +63,7 @@
   <div id="me"></div>
   <div id="news" aria-live="polite"></div>
   <div id="grid"></div>
-  <div id="foot"><button class="btn ghost" id="skip" hidden>Skip vote</button></div>
+  <div id="foot"><button class="btn ghost" id="skip" hidden>Skip vote</button><button class="btn ghost" id="hurry" hidden>Finish discussion</button></div>
   <div id="panel"><div class="card" id="card"><h2>🕵️ Mafia</h2><p>Connecting…</p></div></div>
   <div id="toast" role="status"></div>
 </div>
@@ -97,7 +97,7 @@ function render() {
   $('timer').hidden = !live;
   $('leave').hidden = !(live && self?.alive);
   $('me').innerHTML = live && secret
-    ? `<b>${ROLE[secret.role]}</b><span>${!self?.alive ? outText() : s.phase === 'night' ? NIGHT_TODO[secret.role] : 'Tap someone to vote them out'}</span>`
+    ? `<b>${ROLE[secret.role]}</b><span>${!self?.alive ? outText() : s.phase === 'night' ? NIGHT_TODO[secret.role] + teamText() : 'Tap someone to vote them out'}</span>`
     : live ? '<span>You are watching this game</span>' : '';
   $('news').textContent = live ? newsText(s.last) : '';
 
@@ -107,8 +107,8 @@ function render() {
   const pick = s?.phase === 'day' ? myVote : myPick();
   const teamPicks = secret?.role === 'MAFIA' && s?.phase === 'night' ? secret.picks || {} : {};
   $('grid').innerHTML = live ? s.players.map((p) => {
-    const role = s.roles[p.userId] ?? secret?.roles?.[p.userId]; // once out, you see every role
-    const team = secret?.role === 'MAFIA' && secret.team.includes(p.userId) && p.userId !== me.userId;
+    const role = s.roles[p.userId];
+    const team = secret?.role === 'MAFIA' && secret.team?.includes(p.userId) && p.userId !== me.userId;
     const check = secret?.role === 'DETECTIVE' && secret.checks?.slice().reverse().find((c) => c.target === p.userId);
     const mafiaOn = Object.entries(teamPicks).filter(([, t]) => t === p.userId).length;
     const tag = role ? `<span class="tag ${role}">${ROLE[role]}</span>` : team ? '<span class="tag MAFIA">Teammate</span>' : check ? `<span class="tag ${check.mafia ? 'bad' : 'ok'}">${check.mafia ? 'Mafia!' : 'Innocent'}</span>` : '';
@@ -121,7 +121,13 @@ function render() {
   skip.hidden = !(s?.phase === 'day' && self?.alive);
   skip.classList.toggle('on', myVote === 'skip');
   // Skipping needs more than half of the living; otherwise the most-voted is out.
-  if (s?.phase === 'day') skip.textContent = `Skip vote · ${votes.skip || 0}/${Math.floor(s.players.filter((p) => p.alive).length / 2) + 1}`;
+  const need = s ? Math.floor(s.players.filter((p) => p.alive).length / 2) + 1 : 0;
+  if (s?.phase === 'day') skip.textContent = `Skip vote · ${votes.skip || 0}/${need}`;
+  // Finish discussion: once more than half ask, the day has 15 seconds left for the last votes.
+  const hurry = $('hurry'), asked = s?.hurry || [];
+  hurry.hidden = skip.hidden;
+  hurry.classList.toggle('on', asked.includes(me?.userId));
+  if (s?.phase === 'day') hurry.textContent = asked.length >= need ? 'Voting ends soon' : `Finish discussion · ${asked.length}/${need}`;
   panel();
 }
 
@@ -135,11 +141,14 @@ function canTap(p) {
 }
 const tap = (id) => act(state.phase === 'day' ? 'mafia:vote' : 'mafia:act', { target: id });
 $('skip').onclick = () => act('mafia:vote', { target: 'skip' });
+$('hurry').onclick = () => act('mafia:hurry');
 
-// Out of the game: muted on your seat, but you see every role, so who the Mafia (your killers) are.
-function outText() {
-  const mafia = state.players.filter((p) => secret.roles?.[p.userId] === 'MAFIA').map(nameOf).join(', ');
-  return `You're out and muted. The Mafia: ${mafia}`;
+const outText = () => "You're out and muted until the game ends.";
+// Mafia at night: the whole team and who each of them picked, e.g. "Team: You → Riya · Aman → (not yet)".
+function teamText() {
+  if (secret.role !== 'MAFIA') return '';
+  const team = (secret.team || []).map((id) => `${nameOf(byId(id))} → ${secret.picks?.[id] ? nameOf(byId(secret.picks[id])) : '…'}`);
+  return `<br><small>Team: ${team.join(' · ')}</small>`;
 }
 
 function newsText(o) {

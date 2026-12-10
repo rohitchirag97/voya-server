@@ -4,7 +4,7 @@ import { db } from "../db";
 import { rooms, users, type User } from "../db/schema";
 import { emitToRoom, io } from "../io";
 import { AppError, toSafeError } from "../lib/errors";
-import { DAY_MS, lobbyState, MAX_PLAYERS, MIN_PLAYERS, NIGHT_MS, nightAct, privateView, publicView, removePlayer, RuleError, startGame, timeout, vote as castVote, type MafiaState, type Outcome } from "../lib/mafia";
+import { DAY_MS, hurry as askHurry, lobbyState, MAX_PLAYERS, MIN_PLAYERS, NIGHT_MS, nightAct, privateView, publicView, removePlayer, RuleError, startGame, timeout, vote as castVote, type MafiaState, type Outcome } from "../lib/mafia";
 import { assertCanModerateIn, assertMember, assertRoomAdmin, getRoom, getSeats, setGameMuted, systemMessage, userSummary } from "./rooms";
 
 // Mafia mode for a room, run like Draw & Guess mode: owner/admins switch it on, seated people join, the owner/admins
@@ -194,6 +194,13 @@ export const vote = (user: User, roomId: string, target: string) =>
   serial(roomId, async () => {
     const s = await need(roomId);
     await save(roomId, rule(() => castVote(s, user.id, target, Date.now())));
+    return null;
+  });
+
+export const hurry = (user: User, roomId: string) =>
+  serial(roomId, async () => {
+    const s = await need(roomId);
+    await save(roomId, rule(() => askHurry(s, user.id, Date.now())));
     return null;
   });
 

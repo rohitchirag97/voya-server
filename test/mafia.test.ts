@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { dealRoles, DAY_MS, lobbyState, nightAct, privateView, publicView, removePlayer, RuleError, SKIP, startGame, timeout, vote, type MafiaState, type Role } from "../src/lib/mafia";
+import { dealRoles, DAY_MS, HURRY_MS, hurry, lobbyState, nightAct, privateView, publicView, removePlayer, RuleError, SKIP, startGame, timeout, vote, type MafiaState, type Role } from "../src/lib/mafia";
 
 // Pure rules: no server, no database.
 const T0 = 1_000_000;
@@ -38,7 +38,7 @@ describe("mafia", () => {
     expect(s.last).toEqual({ kind: "night", killed: "v1", saved: false });
     expect(publicView(s)!.roles).toEqual({}); // roles stay secret, even the dead's
     expect(privateView(s, "x")).toMatchObject({ checks: [{ target: "m", mafia: true }] });
-    expect(privateView(s, "v1")).toEqual({ role: "VILLAGER", roles: ROLES }); // out: sees every role
+    expect(privateView(s, "v1")).toEqual({ role: "VILLAGER" }); // out: still only their own role
     expect(privateView(s, "v2")).toEqual({ role: "VILLAGER" });
   });
 
@@ -73,6 +73,18 @@ describe("mafia", () => {
     expect(fewSkips.last).toEqual({ kind: "vote", out: "v2" });
     const skipped = dayVotes(day, { m: "v2", d: "v2", x: SKIP, v1: SKIP, v2: SKIP, v3: SKIP });
     expect(skipped.players.every((p) => p.alive)).toBe(true);
+  });
+
+  test("finish discussion: a majority cuts the day to its last seconds; tapping again takes it back", () => {
+    const day = night(game(), "v1", "v1", "v2"); // 6 alive: 4 needed
+    const end = Date.parse(day.deadline!);
+    let s = ["m", "d", "x"].reduce((st, who) => hurry(st, who, T0), day);
+    expect(Date.parse(s.deadline!)).toBe(end);
+    expect(hurry(s, "x", T0).hurry).toEqual(["m", "d"]); // taken back
+    s = hurry(s, "v1", T0);
+    expect(s.deadline).toBe(new Date(T0 + HURRY_MS).toISOString());
+    expect(() => hurry(game(), "m", T0)).toThrow(RuleError); // night
+    expect(timeout(s, T0 + HURRY_MS).hurry).toEqual([]); // the next day starts fresh
   });
 
   test("mafia win once they are half of the living", () => {

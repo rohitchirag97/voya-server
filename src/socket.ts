@@ -232,6 +232,7 @@ io.on("connection", (socket: Socket) => {
   handle("mafia:start", (user, p) => mafia.start(user, id(p)));
   handle("mafia:act", (user, p) => mafia.act(user, id(p), mafia.targetSchema.parse(p).target));
   handle("mafia:vote", (user, p) => mafia.vote(user, id(p), mafia.targetSchema.parse(p).target));
+  handle("mafia:hurry", (user, p) => mafia.hurry(user, id(p)));
 
   // Karaoke (rooms in Karaoke mode): the state goes to the whole room channel, so there's nothing to watch.
   handle("karaoke:queue", (user, p) => karaoke.queueSong(user, id(p), schemas.uuid.parse(p.songId), p.duet === true));

@@ -5,8 +5,8 @@
 // rest Villagers. Night: each Mafia picks a victim (most picks wins, ties go to the earliest pick), the Doctor saves
 // one person (themselves too), the Detective learns whether one person is Mafia. Morning: the victim dies unless
 // saved. Day: everyone alive votes someone out or skips. Skipping needs a majority of the living; otherwise the
-// most-voted is out (a tie for most: nobody). Roles stay secret until the game ends, except to the dead, who see every
-// role and stay muted until the game ends; at night every seat is muted (services/mafia.ts). Town wins when no Mafia are left; Mafia win once they
+// most-voted is out (a tie for most: nobody). Roles stay secret from everyone, the dead too, until the game ends. The
+// dead stay muted until it ends, and at night every seat is muted (services/mafia.ts). Town wins when no Mafia are left; Mafia win once they
 // are at least half of the living.
 
 export type Person = { userId: string; displayName: string | null; avatarUrl: string | null };
@@ -26,6 +26,7 @@ export type MafiaState = {
   night: { kills: Record<string, string>; save: string | null; check: string | null }; // secret: this night's picks
   checks: { target: string; mafia: boolean }[]; // secret: the Detective's results so far
   votes: Record<string, string>; // the day's votes (open, as at a real table): voter -> target userId or "skip"
+  hurry?: string[]; // the living who asked to finish the day's talk (missing in games saved before it existed)
   last: Outcome | null; // what just happened, for the morning / evening news
   winner: "MAFIA" | "TOWN" | null;
 };
@@ -35,6 +36,7 @@ export const MAX_PLAYERS = 12;
 export const NIGHT_MS = Number(process.env.MAFIA_NIGHT_MS ?? 30_000);
 export const DAY_MS = Number(process.env.MAFIA_DAY_MS ?? 120_000);
 export const SKIP = "skip";
+export const HURRY_MS = 15_000; // what's left of the day once a majority finish the discussion
 
 const iso = (ms: number) => new Date(ms).toISOString();
 const emptyNight = () => ({ kills: {}, save: null, check: null });
@@ -85,11 +87,23 @@ export function resolveNight(s: MafiaState, now: number): MafiaState {
   const killed = saved ? null : target;
   const checks = s.night.check && aliveWith(s, "DETECTIVE").length ? [...s.checks, { target: s.night.check, mafia: s.roles[s.night.check] === "MAFIA" }] : s.checks;
   const n = { ...s, v: s.v + 1, players: kill(s, killed), checks, night: emptyNight(), last: { kind: "night" as const, killed, saved } };
-  return settle(n, () => ({ ...n, phase: "day", votes: {}, deadline: iso(now + DAY_MS) }));
+  return settle(n, () => ({ ...n, phase: "day", votes: {}, hurry: [], deadline: iso(now + DAY_MS) }));
 }
 
 // Votes needed to skip the day: more than half of the living.
 export const skipsNeeded = (s: MafiaState) => Math.floor(alive(s).length / 2) + 1;
+
+// Finish discussion (tap again to take it back): once more than half of the living ask, the day has HURRY_MS left
+// for the last votes.
+export function hurry(s: MafiaState, userId: string, now: number): MafiaState {
+  if (s.phase !== "day") throw new RuleError("Only in the day");
+  if (!isAlive(s, userId)) throw new RuleError("You're out of this game");
+  const had = s.hurry ?? [];
+  const list = had.includes(userId) ? had.filter((id) => id !== userId) : [...had, userId];
+  const soon = iso(now + HURRY_MS);
+  const deadline = list.length >= skipsNeeded(s) && s.deadline! > soon ? soon : s.deadline;
+  return { ...s, v: s.v + 1, hurry: list, deadline };
+}
 
 // The day is over: a majority of skips saves everyone; otherwise the most-voted is out unless someone ties them.
 export function resolveDay(s: MafiaState, now: number): MafiaState {
@@ -101,7 +115,7 @@ export function resolveDay(s: MafiaState, now: number): MafiaState {
   const top = Math.max(0, ...tally.values());
   const leaders = [...tally].filter(([, n]) => n === top).map(([t]) => t);
   const out = skips < skipsNeeded(s) && top > 0 && leaders.length === 1 ? leaders[0]! : null;
-  const n = { ...s, v: s.v + 1, players: kill(s, out), votes: {}, last: { kind: "vote" as const, out } };
+  const n = { ...s, v: s.v + 1, players: kill(s, out), votes: {}, hurry: [], last: { kind: "vote" as const, out } };
   return settle(n, () => ({ ...n, phase: "night", day: s.day + 1, night: emptyNight(), deadline: iso(now + NIGHT_MS) }));
 }
 
@@ -148,7 +162,7 @@ export function removePlayer(s: MafiaState, userId: string, now: number): MafiaS
   const strip = (x: string | null) => (x === userId ? null : x);
   const night = { kills: Object.fromEntries(Object.entries(kills).filter(([, t]) => t !== userId)), save: strip(s.night.save), check: strip(s.night.check) };
   const votes = Object.fromEntries(Object.entries(s.votes).filter(([v, t]) => v !== userId && t !== userId));
-  const n = { ...s, v: s.v + 1, players: kill(s, userId), night, votes, last: { kind: "left" as const, out: userId } };
+  const n = { ...s, v: s.v + 1, players: kill(s, userId), night, votes, hurry: (s.hurry ?? []).filter((id) => id !== userId), last: { kind: "left" as const, out: userId } };
   return settle(n, () => (n.phase === "night" ? (nightDone(n) ? resolveNight(n, now) : n) : dayDone(n) ? resolveDay(n, now) : n));
 }
 
@@ -162,11 +176,11 @@ export function publicView(s: MafiaState | null) {
 }
 
 // What one player may know: their role; a Mafia also sees the team and its picks; the Doctor and Detective their own
-// pick, and the Detective their results. Once out, every role (they can't talk, so they can't tell).
+// pick, and the Detective their results. Once out, only their own role.
 export function privateView(s: MafiaState | null, userId: string) {
   const role = s?.roles[userId];
   if (!s || !role) return null;
-  if (s.players.some((p) => p.userId === userId && !p.alive)) return { role, roles: s.roles };
+  if (s.players.some((p) => p.userId === userId && !p.alive)) return { role };
   if (role === "MAFIA") return { role, team: Object.keys(s.roles).filter((id) => s.roles[id] === "MAFIA"), picks: s.night.kills };
   if (role === "DOCTOR") return { role, pick: s.night.save };
   if (role === "DETECTIVE") return { role, pick: s.night.check, checks: s.checks };

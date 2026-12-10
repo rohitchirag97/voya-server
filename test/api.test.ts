@@ -5266,6 +5266,29 @@ describe("gift bag", () => {
 });
 
 describe("mafia mode ", () => {
+  test("the Mafia see each other and each other's kill picks", async () => {
+    const { host, roomId } = await liveRoom(10);
+    await api("POST", `/rooms/${roomId}/seats/0/claim`, host.token);
+    const ps = [host];
+    for (let i = 1; i < 8; i++) {
+      const u = await joined(roomId, `mt${i}`);
+      await api("POST", `/rooms/${roomId}/seats/${i}/claim`, u.token);
+      ps.push(u);
+    }
+    await api("POST", `/rooms/${roomId}/mafia`, host.token, { on: true });
+    const socks = ps.map((p) => socketFor(p.token));
+    for (const s of socks) expect((await emit(s, "mafia:join", { roomId })).ok).toBe(true);
+    expect((await emit(socks[0]!, "mafia:start", { roomId })).ok).toBe(true);
+    const secrets = await Promise.all(socks.map(async (s) => (await emit(s, "mafia:me", { roomId })).data.secret));
+    const mafia = secrets.flatMap((x, i) => (x.role === "MAFIA" ? [i] : []));
+    expect(mafia).toHaveLength(2);
+    const [a, b] = mafia as [number, number];
+    expect(secrets[a].team.toSorted()).toEqual([ps[a]!.id, ps[b]!.id].toSorted());
+    const victim = secrets.findIndex((x) => x.role === "VILLAGER");
+    expect((await emit(socks[a]!, "mafia:act", { roomId, target: ps[victim]!.id })).ok).toBe(true);
+    expect((await emit(socks[b]!, "mafia:me", { roomId })).data.secret.picks).toEqual({ [ps[a]!.id]: ps[victim]!.id });
+  });
+
   test("the dead are muted on their seat until the game ends, and see every role", async () => {
     const { host, roomId } = await liveRoom(8);
     await api("POST", `/rooms/${roomId}/seats/0/claim`, host.token);
@@ -5287,14 +5310,13 @@ describe("mafia mode ", () => {
     // Night: every seat is muted.
     for (let i = 0; i < 5; i++) expect((await seatOf(i)).modMuted).toBe(true);
 
-    // The Mafia kill a Villager, nobody saves them. Day: the living talk again, the dead stays muted and sees every
-    // role, which nobody else sees.
+    // The Mafia kill a Villager, nobody saves them. Day: the living talk again, the dead stays muted. No roles shown.
     await emit(socks[m]!, "mafia:act", { roomId, target: ps[v]!.id });
     await emit(socks[d]!, "mafia:act", { roomId, target: ps[d]!.id });
     await emit(socks[x]!, "mafia:act", { roomId, target: ps[m]!.id });
     expect((await seatOf(v)).modMuted).toBe(true);
     expect((await seatOf(m)).modMuted).toBe(false);
-    expect(Object.keys((await emit(socks[v]!, "mafia:me", { roomId })).data.secret.roles)).toHaveLength(5);
+    expect((await emit(socks[v]!, "mafia:me", { roomId })).data.secret).toEqual({ role: "VILLAGER" });
     expect((await emit(socks[m]!, "mafia:watch", { roomId })).data.state.roles).toEqual({});
     const say = (i: number) => emit(socks[i]!, "room:chat:send", { roomId, body: "hi", mentions: [], clientMessageId: crypto.randomUUID() });
     expect((await say(v)).error.code).toBe("MAFIA_OUT");
