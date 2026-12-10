@@ -2241,15 +2241,20 @@ describe("greedy game", () => {
   test("history pages back through every settled round, newest first", async () => {
     const { openRound, settleRound, history } = await import("../src/services/greedy");
     const ids: number[] = [];
+    const [a, b, c] = [await signup("hwa"), await signup("hwb"), await signup("hwc")];
     for (const outcome of [1, 8, 6]) {
       const r = await openRound();
+      // Outcome 8 pays items 0-3: a (two winning bets) and b win, c loses: 2 winners.
+      if (outcome === 8)
+        await db.execute(sql`insert into greedy_bets (round_id, user_id, item, amount) values
+          (${r.id}, ${a.id}, 0, 10), (${r.id}, ${a.id}, 1, 10), (${r.id}, ${b.id}, 2, 10), (${r.id}, ${c.id}, 5, 10)`);
       await settleRound(r.id, outcome);
       ids.push(r.id);
     }
     const open = await openRound(); // still betting: not in history
 
     const first = await history(undefined, 2);
-    expect(first.rounds.map((r) => [r.roundId, r.item])).toEqual([[ids[2]!, 6], [ids[1]!, 8]]);
+    expect(first.rounds.map((r) => [r.roundId, r.item, r.winners])).toEqual([[ids[2]!, 6, 0], [ids[1]!, 8, 2]]);
     expect(first.more).toBe(true);
     const next = await history(first.rounds.at(-1)!.roundId, 2);
     expect(next.rounds[0]).toMatchObject({ roundId: ids[0], item: 1 });

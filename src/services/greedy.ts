@@ -113,7 +113,12 @@ const balanceOf = async (userId: string) =>
 
 export const historySchema = z.object({ before: z.number().int().positive().optional(), game: gameSchema });
 
+// "Bet b won in round r" for every outcome of the game. Built from constants only, so safe to inline.
+const betWonSql = (game: Game) =>
+  sql.raw(GAMES[game].outcomes.map((o) => `(r.result_item = ${o.id} and b.item in (${o.wins.join(",")}))`).join(" or "));
+
 // Past results of one game, newest first, a page at a time: pass the last roundId you have as `before` for the next page.
+// `winners`: how many players won something in that round.
 export async function history(before?: number, limit = 50, game: Game = "jungle") {
   const rows = await db
     .select({ roundId: greedyRounds.id, number: greedyRounds.number, item: greedyRounds.resultItem, at: greedyRounds.settledAt })
@@ -121,7 +126,17 @@ export async function history(before?: number, limit = 50, game: Game = "jungle"
     .where(and(eq(greedyRounds.game, game), isNotNull(greedyRounds.settledAt), before ? lt(greedyRounds.id, before) : undefined))
     .orderBy(desc(greedyRounds.id))
     .limit(limit + 1);
-  return { rounds: rows.slice(0, limit), more: rows.length > limit };
+  const rounds = rows.slice(0, limit);
+  const counts = new Map<number, number>();
+  if (rounds.length) {
+    const { rows: won } = await db.execute<{ roundId: string; n: number }>(sql`
+      select b.round_id as "roundId", count(distinct b.user_id)::int as n
+      from ${greedyBets} b join ${greedyRounds} r on r.id = b.round_id
+      where b.round_id in (${sql.join(rounds.map((x) => sql`${x.roundId}`), sql`, `)}) and (${betWonSql(game)})
+      group by b.round_id`);
+    for (const w of won) counts.set(Number(w.roundId), w.n);
+  }
+  return { rounds: rounds.map((x) => ({ ...x, winners: counts.get(x.roundId) ?? 0 })), more: rows.length > limit };
 }
 
 // Everything the game screen needs on open or reconnect, named for the given game.
@@ -171,7 +186,7 @@ export async function todayLeaderboard(userId: string, game: Game = "jungle", pe
   const next = period === "month" ? sql`interval '1 month'` : sql`interval '1 day'`;
   // Built from constants only, so safe to inline: each animal's multiplier, and "this bet won" for every outcome.
   const mults = sql.raw(`(array[${GAMES[game].items.map((i) => i.mult).join(",")}])`);
-  const betWon = sql.raw(GAMES[game].outcomes.map((o) => `(r.result_item = ${o.id} and b.item in (${o.wins.join(",")}))`).join(" or "));
+  const betWon = betWonSql(game);
   const { rows } = await db.execute<{ userId: string; displayName: string | null; avatarUrl: string | null; won: number; bet: number; rank: number }>(sql`
     with totals as (
       select b.user_id,

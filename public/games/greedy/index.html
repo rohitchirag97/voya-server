@@ -932,9 +932,7 @@ function historyRow(h) {
   const what = document.createElement('span'); what.className = 'name'; what.textContent = outcomeTitle(o);
   const sub = document.createElement('span'); sub.className = 'sub2'; sub.textContent = o.special ? `Round ${h.number} · ${outcomeSub(o)}` : `Round ${h.number}`; what.append(sub);
   const when = document.createElement('span'); when.className = 'when';
-  const d = new Date(h.at);
-  const time = d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
-  when.textContent = d.toDateString() === new Date().toDateString() ? time : `${d.toLocaleDateString([], { day: 'numeric', month: 'short' })}, ${time}`;
+  when.textContent = h.winners == null ? '' : `${num(h.winners)} ${h.winners === 1 ? 'winner' : 'winners'}`;
   row.append(e, what, when);
   return row;
 }
