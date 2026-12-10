@@ -81,8 +81,9 @@
   .amt { display: grid; grid-template-columns: 34px 1fr 34px; gap: 4px; height: 32px; }
   .amt button { border: 0; border-radius: 9px; background: rgba(255,255,255,.08); color: var(--muted); font-weight: 900; }
   .amt #amount { min-width: 0; border: 0; border-radius: 9px; background: rgba(0,0,0,.25); color: var(--text); font-size: 15px; font-weight: 800; }
-  .quick { display: grid; grid-template-columns: repeat(4, 1fr) 1.3fr; gap: 4px; }
-  .quick button { height: 24px; border: 0; border-radius: 7px; background: rgba(255,255,255,.06); color: var(--muted); font-size: 11.5px; font-weight: 700; }
+  /* Wraps on narrow phones (360px): Custom drops to its own full-width line instead of being cut off. */
+  .quick { display: flex; flex-wrap: wrap; gap: 4px; }
+  .quick button { flex: 1 0 auto; padding: 0 6px; height: 24px; border: 0; border-radius: 7px; background: rgba(255,255,255,.06); color: var(--muted); font-size: 11.5px; font-weight: 700; }
   .quick button[aria-pressed="true"] { background: rgba(8,201,217,.32); color: var(--text); }
   /* Round gold spin button: a coin with a jade centre and a turning arrow */
   .spin { width: 80px; height: 80px; border-radius: 50%; border: 0; padding: 0; display: grid; place-items: center;
