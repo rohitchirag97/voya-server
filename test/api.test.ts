@@ -18,6 +18,7 @@ import { maskHidden, tierFor } from "../src/services/svip";
 import * as ludo from "../src/services/ludo";
 import * as chat from "../src/services/chat";
 import { announceDoneTasks } from "../src/services/tasks";
+import { runPresenceSweep } from "../src/socket";
 
 let base = "";
 let server: ReturnType<typeof serve>;
@@ -1240,6 +1241,25 @@ describe("gifts", () => {
     const r = await api("POST", `/rooms/${roomId}/gifts`, sender.token, { recipientUserId: seated.id, giftId: "rose", quantity: 1 }, { "Idempotency-Key": "x" });
     expect(r.status).toBe(200);
     expect(r.body.transaction.recipientSeatIndex).toBe(-1);
+  });
+});
+
+describe("presence sweep", () => {
+  test("someone still listed with no connection to the room (e.g. dropped across a restart) is taken off; connected people stay", async () => {
+    const { host, roomId } = await liveRoom();
+    const ghost = await joined(roomId, "ghost"); // joined over REST, never connected: like a timer lost in a restart
+    const s = socketFor(host.token);
+    await emit(s, "room:join", { roomId });
+    const listed = async () => (await db.execute<{ user_id: string }>(sql`select user_id from room_participants where room_id = ${roomId} and left_at is null`)).rows.map((r) => r.user_id);
+    expect(await listed()).toContain(ghost.id);
+    const timer = runPresenceSweep(100);
+    try {
+      await Bun.sleep(900); // missing for a full grace period (300 ms in tests), seen by more than one sweep
+    } finally {
+      clearInterval(timer);
+    }
+    expect(await listed()).toEqual([host.id]);
+    s.disconnect();
   });
 });
 

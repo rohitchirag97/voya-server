@@ -3,9 +3,9 @@ import { config } from "./config";
 import type { User } from "./db/schema";
 import { schemas } from "./http";
 import { io, isOnline, roomChannel, userChannel } from "./io";
-import { eq } from "drizzle-orm";
+import { and, eq, isNull } from "drizzle-orm";
 import { db } from "./db";
-import { users } from "./db/schema";
+import { roomParticipants, rooms as roomsTable, users } from "./db/schema";
 import { toSafeError } from "./lib/errors";
 import { authenticate, loadUser } from "./services/auth";
 import * as chat from "./services/chat";
@@ -30,7 +30,7 @@ import * as rooms from "./services/rooms";
 import { hiddenIdentities } from "./services/svip";
 import { maskIdentity } from "./lib/mystery";
 
-// shortcut: grace timers live in memory, so a restart forgets them; add a stale-session reconciler job before scaling out.
+// Grace timers live in memory; runPresenceSweep below catches whatever a restart made them forget. shortcut: one server process only (fetchSockets sees this process), add a socket.io adapter before scaling out.
 const graceTimers = new Map<string, Timer>();
 const graceKey = (roomId: string, userId: string) => `${roomId}:${userId}`;
 
@@ -64,6 +64,37 @@ async function onDropped(roomId: string, userId: string, socketId: string, reaso
       }
     }, closedOnPurpose(reason) ? Math.min(config.seatQuickGraceMs, config.seatGraceMs) : config.seatGraceMs),
   );
+}
+
+// Safety net for the in-memory grace timers: a restart (every deploy) forgets them, so anyone who dropped around then
+// stayed listed in the room for good. Every minute, whoever is still listed but has had no connection to that room
+// for a full grace period (two sweeps in a row) leaves, exactly as the timer would have done.
+const missingSince = new Map<string, number>();
+export function runPresenceSweep(ms = 60_000) {
+  const sweep = async () => {
+    const listed = await db
+      .select({ roomId: roomParticipants.roomId, userId: roomParticipants.userId })
+      .from(roomParticipants)
+      .innerJoin(roomsTable, eq(roomsTable.id, roomParticipants.roomId))
+      .where(and(isNull(roomParticipants.leftAt), eq(roomsTable.status, "LIVE")));
+    const here = new Set<string>();
+    for (const roomId of new Set(listed.map((r) => r.roomId)))
+      for (const s of await io.in(roomChannel(roomId)).fetchSockets()) here.add(graceKey(roomId, s.data.userId));
+    const now = Date.now();
+    const stillMissing = new Set<string>();
+    for (const { roomId, userId } of listed) {
+      const k = graceKey(roomId, userId);
+      if (here.has(k) || graceTimers.has(k)) continue; // connected, or a grace timer will handle it
+      stillMissing.add(k);
+      const since = missingSince.get(k) ?? now;
+      missingSince.set(k, since);
+      if (now - since < Math.max(config.seatGraceMs, ms)) continue;
+      missingSince.delete(k);
+      await rooms.leaveRoom(await loadUser(userId), roomId).catch(toSafeError);
+    }
+    for (const k of missingSince.keys()) if (!stillMissing.has(k)) missingSince.delete(k);
+  };
+  return setInterval(() => sweep().catch(toSafeError), ms);
 }
 
 io.use(async (socket, next) => {
