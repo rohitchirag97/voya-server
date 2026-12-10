@@ -1094,15 +1094,22 @@ describe("gifts", () => {
     expect(await people(host.id, "received")).toEqual([]);
   });
 
-  test("only seated recipients, idempotent, no overspend", async () => {
+  test("anyone can be gifted (not yourself off a seat), idempotent, no overspend", async () => {
     const { host, roomId } = await liveRoom();
     const sender = await joined(roomId, "giver");
     const listener = await joined(roomId, "listener");
     const send = (to: string, key: string, giftId = "chai", quantity = 1, token = sender.token) =>
       api("POST", `/rooms/${roomId}/gifts`, token, { recipientUserId: to, giftId, quantity }, { "Idempotency-Key": key });
 
-    expect((await send(listener.id, "k0")).body.error.code).toBe("RECIPIENT_NOT_SEATED");
-    expect((await send(sender.id, "k1")).body.error.code).toBe("RECIPIENT_NOT_SEATED");
+    // Off-seat and out-of-room people can be gifted too (a second sender, so the balances below stay simple).
+    const other = await joined(roomId, "giver2");
+    const away = await signup("away"); // not in the room at all
+    await setCoins(other.id, 5000);
+    expect((await send(listener.id, "k0", "chai", 1, other.token)).status).toBe(200);
+    expect((await send(away.id, "k0b", "chai", 1, other.token)).body.transaction).toMatchObject({ recipientId: away.id, recipientSeatIndex: -1 });
+    expect((await send(other.id, "k1", "chai", 1, other.token)).body.error.code).toBe("RECIPIENT_NOT_SEATED"); // yourself: only from a seat
+    await api("POST", `/users/${other.id}/block`, away.token);
+    expect((await send(away.id, "k0c", "chai", 1, other.token)).body.error.code).toBe("BLOCKED");
     expect((await api("POST", `/rooms/${roomId}/gifts`, sender.token, { recipientUserId: host.id, giftId: "chai", quantity: 1 })).status).toBe(400);
 
     // Same key, sent twice in parallel and once more after: exactly one debit.
@@ -1224,14 +1231,15 @@ describe("gifts", () => {
     expect(evt.quantity).toBe(2);
   });
 
-  test("recipient leaving seat makes gift fail", async () => {
+  test("a gift to someone who left their seat still goes through, off-seat", async () => {
     const { roomId } = await liveRoom();
     const sender = await joined(roomId, "g2");
     const seated = await joined(roomId, "s2");
     await api("POST", `/rooms/${roomId}/seats/2/claim`, seated.token);
     await api("POST", `/rooms/${roomId}/seats/2/release`, seated.token);
     const r = await api("POST", `/rooms/${roomId}/gifts`, sender.token, { recipientUserId: seated.id, giftId: "rose", quantity: 1 }, { "Idempotency-Key": "x" });
-    expect(r.body.error.code).toBe("RECIPIENT_NOT_SEATED");
+    expect(r.status).toBe(200);
+    expect(r.body.transaction.recipientSeatIndex).toBe(-1);
   });
 });
 
@@ -3894,7 +3902,7 @@ describe("CP levels", () => {
 
     // Strangers earn nothing: a gift to someone you're not paired with leaves your CP alone.
     const other = await joined(roomId, "cplvother");
-    await setCoins(other.id, 1000);
+    await setCoins(other.id, 5000);
     expect((await api("POST", `/rooms/${roomId}/gifts`, other.token, { recipientUserId: host.id, giftId: "star", quantity: 1 }, { "Idempotency-Key": crypto.randomUUID() })).status).toBe(200);
     expect((await level()).points).toBe(82);
   });

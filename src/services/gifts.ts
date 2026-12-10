@@ -1,6 +1,6 @@
-import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, lt, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, lt, or, sql } from "drizzle-orm";
 import { db, isUniqueViolation, type Tx } from "../db";
-import { giftBag, giftCatalog, giftCategories, giftLightups, giftTransactions, roomParticipants, rooms, roomSeats, users, walletAccounts, walletLedger, type User } from "../db/schema";
+import { blocks, giftBag, giftCatalog, giftCategories, giftLightups, giftTransactions, roomParticipants, rooms, roomSeats, users, walletAccounts, walletLedger, type User } from "../db/schema";
 import { emitToRoom } from "../io";
 import { AppError } from "../lib/errors";
 import { levelOf } from "../lib/levels";
@@ -262,13 +262,22 @@ export async function sendGift(sender: User, roomId: string, input: GiftInput, i
       if (room?.status !== "LIVE") throw new AppError("ROOM_NOT_LIVE", 409);
       const [s] = await tx.select({ id: roomParticipants.id }).from(roomParticipants).where(active(roomId, sender.id));
       if (!s) throw new AppError("SENDER_NOT_IN_ROOM", 403);
-      const [r] = await tx.select({ id: roomParticipants.id }).from(roomParticipants).where(active(roomId, input.recipientUserId));
-      if (!r) throw new AppError("RECIPIENT_NOT_IN_ROOM", 409);
+      // Anyone can be gifted from the room, even offline or elsewhere (tagged in chat, or from the invite list).
+      // Seated: the gift counts for their seat (charisma, PK); otherwise recipientSeatIndex is -1.
       const [seat] = await tx
         .select({ seatIndex: roomSeats.seatIndex })
         .from(roomSeats)
         .where(and(eq(roomSeats.roomId, roomId), eq(roomSeats.occupantUserId, input.recipientUserId)));
-      if (!seat) throw new AppError("RECIPIENT_NOT_SEATED", 409);
+      if (!seat && input.recipientUserId === sender.id) throw new AppError("RECIPIENT_NOT_SEATED", 409, "Take a seat to gift yourself");
+      if (!seat) {
+        const [to] = await tx.select({ status: users.status }).from(users).where(eq(users.id, input.recipientUserId));
+        if (to?.status !== "ACTIVE") throw new AppError("USER_NOT_FOUND", 404, "You can't send gifts to this person");
+        const [blocked] = await tx
+          .select({ a: blocks.blockerId })
+          .from(blocks)
+          .where(or(and(eq(blocks.blockerId, sender.id), eq(blocks.blockedId, input.recipientUserId)), and(eq(blocks.blockerId, input.recipientUserId), eq(blocks.blockedId, sender.id))));
+        if (blocked) throw new AppError("BLOCKED", 403, "You can't send gifts to this person");
+      }
 
       const [gift] = await tx.select().from(giftCatalog).where(eq(giftCatalog.id, input.giftId));
       if (!gift?.enabled) throw new AppError("GIFT_DISABLED", 400);
@@ -284,7 +293,7 @@ export async function sendGift(sender: User, roomId: string, input: GiftInput, i
           recipientId: input.recipientUserId,
           giftId: gift.id,
           roomId,
-          recipientSeatIndex: seat.seatIndex,
+          recipientSeatIndex: seat?.seatIndex ?? -1,
           quantity: input.quantity,
           coinsDebited: cost,
           fromBag: !!input.fromBag,
@@ -312,7 +321,7 @@ export async function sendGift(sender: User, roomId: string, input: GiftInput, i
     roomId,
     sender: { userId: sender.id, displayName: sender.displayName, avatarUrl: sender.avatarUrl },
     recipient: { userId: t.recipientId, displayName: recipient?.displayName },
-    seatIndex: t.recipientSeatIndex,
+    seatIndex: t.recipientSeatIndex < 0 ? null : t.recipientSeatIndex, // null: not on a seat
     gift: { id: result.gift.id, name: result.gift.name, assetUrl: result.gift.assetUrl, svg: result.gift.svg, animation: result.gift.animation, effect: result.gift.effect },
     quantity: t.quantity,
     at: t.createdAt,
