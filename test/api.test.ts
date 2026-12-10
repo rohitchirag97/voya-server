@@ -5284,14 +5284,18 @@ describe("mafia mode ", () => {
     const who = (r: string) => roles.indexOf(r);
     const [m, d, x, v] = [who("MAFIA"), who("DOCTOR"), who("DETECTIVE"), who("VILLAGER")];
     const seatOf = async (i: number) => (await api("GET", `/rooms/${roomId}`, host.token)).body.seats.find((s: any) => s.occupant?.userId === ps[i]!.id);
+    // Night: every seat is muted.
+    for (let i = 0; i < 5; i++) expect((await seatOf(i)).modMuted).toBe(true);
 
-    // Night: the Mafia kill a Villager, nobody saves them: muted, and they now see every role.
+    // The Mafia kill a Villager, nobody saves them. Day: the living talk again, the dead stays muted and sees every
+    // role, which nobody else sees.
     await emit(socks[m]!, "mafia:act", { roomId, target: ps[v]!.id });
     await emit(socks[d]!, "mafia:act", { roomId, target: ps[d]!.id });
     await emit(socks[x]!, "mafia:act", { roomId, target: ps[m]!.id });
     expect((await seatOf(v)).modMuted).toBe(true);
     expect((await seatOf(m)).modMuted).toBe(false);
     expect(Object.keys((await emit(socks[v]!, "mafia:me", { roomId })).data.secret.roles)).toHaveLength(5);
+    expect((await emit(socks[m]!, "mafia:watch", { roomId })).data.state.roles).toEqual({});
     const say = (i: number) => emit(socks[i]!, "room:chat:send", { roomId, body: "hi", mentions: [], clientMessageId: crypto.randomUUID() });
     expect((await say(v)).error.code).toBe("MAFIA_OUT");
     expect((await say(m)).ok).toBe(true);

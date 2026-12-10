@@ -5,8 +5,8 @@
 // rest Villagers. Night: each Mafia picks a victim (most picks wins, ties go to the earliest pick), the Doctor saves
 // one person (themselves too), the Detective learns whether one person is Mafia. Morning: the victim dies unless
 // saved. Day: everyone alive votes someone out or skips. Skipping needs a majority of the living; otherwise the
-// most-voted is out (a tie for most: nobody). The dead show their role to everyone, see every role themselves, and are
-// muted on their seat until the game ends (services/mafia.ts). Town wins when no Mafia are left; Mafia win once they
+// most-voted is out (a tie for most: nobody). Roles stay secret until the game ends, except to the dead, who see every
+// role and stay muted until the game ends; at night every seat is muted (services/mafia.ts). Town wins when no Mafia are left; Mafia win once they
 // are at least half of the living.
 
 export type Person = { userId: string; displayName: string | null; avatarUrl: string | null };
@@ -155,11 +155,10 @@ export function removePlayer(s: MafiaState, userId: string, now: number): MafiaS
 // Time's up for the current phase.
 export const timeout = (s: MafiaState, now: number) => (s.phase === "night" ? resolveNight(s, now) : s.phase === "day" ? resolveDay(s, now) : s);
 
-// What everyone sees: roles of the dead (all of them once the game is over), never the night's picks or checks.
+// What everyone sees: no roles until the game is over (then all of them), never the night's picks or checks.
 export function publicView(s: MafiaState | null) {
   if (!s) return null;
-  const shown = s.phase === "finished" ? s.roles : Object.fromEntries(s.players.filter((p) => !p.alive).map((p) => [p.userId, s.roles[p.userId]!]));
-  return { ...s, roles: shown, night: undefined, checks: undefined };
+  return { ...s, roles: s.phase === "finished" ? s.roles : {}, night: undefined, checks: undefined };
 }
 
 // What one player may know: their role; a Mafia also sees the team and its picks; the Doctor and Detective their own

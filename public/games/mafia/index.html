@@ -93,7 +93,7 @@ function render() {
   const s = state;
   $('app').classList.toggle('day', s?.phase === 'day');
   const live = playing(), self = mine();
-  $('phase').innerHTML = live ? `${s.phase === 'night' ? '🌙 Night' : '☀️ Day'} ${s.day}<small>${s.phase === 'night' ? 'Special roles act in secret' : 'Talk it out, then vote someone out'}</small>` : '';
+  $('phase').innerHTML = live ? `${s.phase === 'night' ? '🌙 Night' : '☀️ Day'} ${s.day}<small>${s.phase === 'night' ? 'Everyone is muted. Special roles act in secret' : 'Talk it out, then vote someone out'}</small>` : '';
   $('timer').hidden = !live;
   $('leave').hidden = !(live && self?.alive);
   $('me').innerHTML = live && secret

@@ -33,6 +33,9 @@ export function assertNotOutOfMafia(roomId: string, userId: string) {
   if (deadIds(games.get(roomId)).includes(userId)) throw new AppError("MAFIA_OUT", 403, "You're out of the Mafia game. You can chat again when it ends.");
 }
 
+// Who the game keeps muted: everyone seated at night, the dead in the day.
+const mutedBy = (s: MafiaState | null | undefined, seated: string[]) => (s?.phase === "night" ? seated : deadIds(s));
+
 const view = (roomId: string, s: MafiaState | null) => ({ roomId, state: publicView(s), serverNow: new Date() });
 
 async function load(roomId: string) {
@@ -48,9 +51,10 @@ async function save(roomId: string, s: MafiaState | null) {
   if (s) games.set(roomId, s);
   else games.delete(roomId);
   io.to(channel(roomId)).emit("mafia:state", view(roomId, s));
-  // Newly dead: muted. Game over (or Mafia off): the dead get their voice back.
-  // shortcut: lifting the mute also lifts a moderator mute set on a dead player during the game.
-  const [now, was] = [deadIds(s), deadIds(before)];
+  // Night: every seat muted. Day: the living talk again, the dead stay muted. Game over (or Mafia off): all back.
+  // shortcut: lifting the game's mute also lifts a moderator mute set on those seats during the game.
+  const seated = [...(await seatedIds(roomId))];
+  const [now, was] = [mutedBy(s, seated), mutedBy(before, seated)];
   await setGameMuted(roomId, now.filter((id) => !was.includes(id)), true).catch(toSafeError);
   await setGameMuted(roomId, was.filter((id) => !now.includes(id)), false).catch(toSafeError);
   if (s && s.last !== before?.last && s.last) await news(roomId, s, s.last);
@@ -60,14 +64,13 @@ async function save(roomId: string, s: MafiaState | null) {
   return s;
 }
 
-// The morning and evening news in room chat, so listeners can follow too.
+// The morning and evening news in room chat, so listeners can follow too. Roles stay secret until the game ends.
 async function news(roomId: string, s: MafiaState, o: Outcome) {
   const name = (id: string | null) => s.players.find((p) => p.userId === id)?.displayName ?? "Someone";
-  const role = (id: string) => ({ MAFIA: "Mafia", DOCTOR: "the Doctor", DETECTIVE: "the Detective", VILLAGER: "a Villager" })[s.roles[id]!];
   const text =
-    o.kind === "night" ? (o.killed ? `🌅 ${name(o.killed)} was killed in the night. They were ${role(o.killed)}.` : o.saved ? "🌅 The Doctor saved someone last night. Nobody died." : "🌅 A quiet night. Nobody died.")
-    : o.kind === "vote" ? (o.out ? `⚖️ The town voted out ${name(o.out)}. They were ${role(o.out)}.` : "⚖️ The town couldn't agree. Nobody was voted out.")
-    : `🚪 ${name(o.out)} left the game. They were ${role(o.out)}.`;
+    o.kind === "night" ? (o.killed ? `🌅 ${name(o.killed)} was killed in the night.` : o.saved ? "🌅 The Doctor saved someone last night. Nobody died." : "🌅 A quiet night. Nobody died.")
+    : o.kind === "vote" ? (o.out ? `⚖️ The town voted out ${name(o.out)}.` : "⚖️ The town couldn't agree. Nobody was voted out.")
+    : `🚪 ${name(o.out)} left the game.`;
   await systemMessage(roomId, text, { kind: "MAFIA", userId: null });
 }
 
@@ -77,7 +80,7 @@ const need = async (roomId: string) => {
   return s;
 };
 
-const seatedIds = async (roomId: string) => new Set((await getSeats(roomId)).flatMap((x) => (x.occupant ? [x.occupant.userId] : [])));
+const seatedIds = async (roomId: string) => new Set((await getSeats(roomId)).flatMap((x) => (x.occupant?.userId ? [x.occupant.userId] : [])));
 
 async function person(userId: string) {
   const [u] = await db.select({ userId: userSummary.userId, displayName: userSummary.displayName, avatarUrl: userSummary.avatarUrl }).from(users).where(eq(users.id, userId));
@@ -203,8 +206,8 @@ const expire = (roomId: string, now: number, seatCheck: boolean) =>
     if (!s || (s.phase !== "night" && s.phase !== "day")) return;
     if (Date.parse(s.deadline!) <= now) return save(roomId, timeout(s, now));
     if (!seatCheck) return;
-    await setGameMuted(roomId, deadIds(s), true).catch(toSafeError); // a dead player who left and retook a seat, or was unmuted
     const seated = await seatedIds(roomId);
+    await setGameMuted(roomId, mutedBy(s, [...seated]), true).catch(toSafeError); // someone sat down at night, a dead player came back, or a mute was lifted
     const gone = s.players.filter((p) => p.alive && !seated.has(p.userId));
     if (!gone.length) return;
     for (const p of gone) s = removePlayer(s, p.userId, now);

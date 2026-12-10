@@ -36,7 +36,7 @@ describe("mafia", () => {
     expect(s.phase).toBe("day");
     expect(isAlive(s, "v1")).toBe(false);
     expect(s.last).toEqual({ kind: "night", killed: "v1", saved: false });
-    expect(publicView(s)!.roles).toEqual({ v1: "VILLAGER" });
+    expect(publicView(s)!.roles).toEqual({}); // roles stay secret, even the dead's
     expect(privateView(s, "x")).toMatchObject({ checks: [{ target: "m", mafia: true }] });
     expect(privateView(s, "v1")).toEqual({ role: "VILLAGER", roles: ROLES }); // out: sees every role
     expect(privateView(s, "v2")).toEqual({ role: "VILLAGER" });
