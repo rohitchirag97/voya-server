@@ -1,0 +1,1 @@
+ALTER TABLE "dm_unsends" ADD COLUMN "body" text;

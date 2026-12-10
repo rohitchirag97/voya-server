@@ -48,9 +48,10 @@ dm.get("/dm/pending", async (c) => {
     cardsFor(rows.flatMap((m) => (m.cpProposalId ? [m.cpProposalId] : []))),
   ]);
   const byId = new Map(people.map((p) => [p.userId, p]));
-  // "Delete for everyone" notes for this phone; acked like messages (`unsends` in /dm/ack).
-  const unsends = await db
-    .select({ id: dmUnsends.id, messageId: dmUnsends.messageId, from: dmUnsends.peerId })
+  // "Delete for everyone" and edit notes for this phone; both acked as `unsends` in /dm/ack. Edits come in their own
+  // list, so an older app (which knows only deletes) never reads an edit as a delete.
+  const notes = await db
+    .select({ id: dmUnsends.id, messageId: dmUnsends.messageId, from: dmUnsends.peerId, body: dmUnsends.body }) // body set: an edit
     .from(dmUnsends)
     .where(eq(dmUnsends.userId, me))
     .orderBy(dmUnsends.id)
@@ -62,7 +63,8 @@ dm.get("/dm/pending", async (c) => {
       senderName: byId.get(m.senderId)?.displayName ?? null,
       ...(m.cpProposalId ? { cp: cards.get(m.cpProposalId) ?? null } : {}),
     })),
-    unsends,
+    unsends: notes.filter((n) => n.body === null).map(({ body: _, ...n }) => n),
+    edits: notes.filter((n) => n.body !== null),
   });
 });
 
@@ -107,6 +109,21 @@ dm.post("/dm/messages/:id/unsend", async (c) => {
   await db.insert(dmUnsends).values({ userId: to, peerId: me, messageId: id });
   // Live: their phone, and my own other sessions.
   io.to(userChannel(to)).to(userChannel(me)).emit("dm:deleted", { id, from: me, to });
+  return c.json({ ok: true });
+});
+
+// Edit my text message `id` in the chat with `to`: like unsend, the server's copy changes if `to` hasn't picked it up
+// yet, and `to`'s phone is told the new text (now or at its next sync). Phones only apply it to a text message the
+// asker really sent. How long a message stays editable is the phone's rule.
+dm.post("/dm/messages/:id/edit", async (c) => {
+  const me = c.get("user").id;
+  const id = z.coerce.number().int().positive().parse(c.req.param("id"));
+  const { to, body } = await json(c, z.object({ to: schemas.uuid, body: z.string().trim().min(1).max(1000) }));
+  if (to === me) throw new AppError("CANNOT_TARGET_SELF", 400);
+  rateLimit(`dmEdit:${me}`, 30, 60_000);
+  await db.update(directMessages).set({ body }).where(and(eq(directMessages.id, id), eq(directMessages.senderId, me)));
+  await db.insert(dmUnsends).values({ userId: to, peerId: me, messageId: id, body });
+  io.to(userChannel(to)).to(userChannel(me)).emit("dm:edited", { id, from: me, to, body });
   return c.json({ ok: true });
 });
 
@@ -200,12 +217,29 @@ async function assertCanMessage(user: User, them: string) {
   if (pairs.length < 2) throw new AppError("NOT_FRIENDS", 403, "You can only message friends (you follow each other)");
 }
 
+const upload = z.string().regex(/^\/v1\/uploads\/[\w.-]+$/, "Not one of our files");
+
 dm.post("/dm/:userId", async (c) => {
   const user = c.get("user");
   const them = other(c, user.id);
-  const b = await json(c, z.object({ body: z.string().trim().min(1).max(1000), clientMessageId: z.string().min(1).max(64) }));
+  const b = await json(
+    c,
+    z.object({
+      body: z.string().trim().min(1).max(1000),
+      clientMessageId: z.string().min(1).max(64),
+      // Swipe-to-reply: the answered message, as a short snippet (the server doesn't keep chats).
+      replyTo: z.object({ id: z.number().int().positive(), senderId: schemas.uuid, body: z.string().max(200) }).optional(),
+      // Forwarding a photo or voice message: its file, already on our server.
+      forwarded: z.boolean().optional(),
+      imageUrl: upload.optional(),
+      audioUrl: upload.optional(),
+      audioMs: z.number().int().min(300).max(65_000).optional(),
+    }),
+  );
   await assertCanMessage(user, them);
-  return deliver(c, { senderId: user.id, recipientId: them, body: b.body, clientMessageId: b.clientMessageId });
+  const payload = b.replyTo || b.forwarded ? { ...(b.replyTo && { reply: b.replyTo }), ...(b.forwarded && { forwarded: true as const }) } : null;
+  const media = b.imageUrl ? { imageUrl: b.imageUrl } : b.audioUrl ? { audioUrl: b.audioUrl, audioMs: b.audioMs ?? null } : {};
+  return deliver(c, { senderId: user.id, recipientId: them, body: b.body, clientMessageId: b.clientMessageId, payload, ...media });
 });
 
 // An animated emote, the same ones (and level/SVIP rules) as room chat; dice, roller and coin are drawn here.

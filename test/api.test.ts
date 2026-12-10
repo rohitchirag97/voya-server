@@ -1307,7 +1307,7 @@ describe("horn clash", () => {
   test("quick match: the first two waiting are paired; only they can open the match", async () => {
     const [a, b, c] = [await signup("hq1"), await signup("hq2"), await signup("hq3")];
     const [sa, sb, sc] = [socketFor(a.token), socketFor(b.token), socketFor(c.token)];
-    await Promise.all([sa, sb, sc].map((s) => new Promise((r) => s.connected ? r(0) : s.once("connect", r))));
+    await Promise.all([sa, sb, sc].map((s) => new Promise((r) => s.connected ? r(0) : s.once("connect", () => r(0)))));
     expect((await emit(sa, "horn:queue", {})).data).toEqual({ waiting: true });
     const matched = nextEvent(sa, "horn:matched");
     const r = (await emit(sb, "horn:queue", {})).data;
@@ -2965,6 +2965,9 @@ describe("in a room, on the profile", () => {
     expect((await api("POST", `/rooms/${roomId}/join`, visitor.token)).status).toBe(200);
     await api("POST", `/rooms/${roomId}/leave`, guest.token);
     expect((await profile(guest.id)).inRoom).toBeNull();
+    // Their own room shows too, whether they're in it or not.
+    expect((await profile(host.id)).ownRoom).toMatchObject({ roomId, title: "Evening Chai" });
+    expect((await profile(guest.id)).ownRoom).toBeNull();
   });
 });
 
@@ -4150,6 +4153,28 @@ describe("inbox lives on phones", () => {
     await api("POST", `/dm/messages/${third.id}/unsend`, b.token, { to: a.id });
     expect((await db.execute(sql`select count(*)::int as n from direct_messages where id = ${third.id}`)).rows[0]).toEqual({ n: 1 });
     sb.disconnect();
+  });
+
+  test("edit, reply and forward: edits reach the other phone like deletes; replies and forwards ride in the payload", async () => {
+    const [a, b] = [await signup("eda"), await signup("edb")];
+    await api("POST", `/users/${b.id}/follow`, a.token);
+    await api("POST", `/users/${a.id}/follow`, b.token);
+    const sent = (await api("POST", `/dm/${b.id}`, a.token, { body: "helo", clientMessageId: "ed1" })).body;
+    // b hasn't picked it up: the held copy changes, and a note waits too.
+    expect((await api("POST", `/dm/messages/${sent.id}/edit`, a.token, { to: b.id, body: "hello" })).status).toBe(200);
+    const pending = (await api("GET", "/dm/pending", b.token)).body;
+    expect(pending.messages[0].body).toBe("hello");
+    expect(pending.edits).toEqual([expect.objectContaining({ messageId: sent.id, from: a.id, body: "hello" })]);
+    expect(pending.unsends).toEqual([]); // older apps read these as deletes
+    // b can't change a's message on the server.
+    await api("POST", `/dm/messages/${sent.id}/edit`, b.token, { to: a.id, body: "hacked" });
+    expect((await db.execute(sql`select body from direct_messages where id = ${sent.id}`)).rows[0]).toEqual({ body: "hello" });
+
+    const reply = (await api("POST", `/dm/${a.id}`, b.token, { body: "hi!", clientMessageId: "ed2", replyTo: { id: sent.id, senderId: a.id, body: "hello" } })).body;
+    expect(reply.payload).toEqual({ reply: { id: sent.id, senderId: a.id, body: "hello" } });
+    const fwd = (await api("POST", `/dm/${b.id}`, a.token, { body: "📷 Photo", clientMessageId: "ed3", forwarded: true, imageUrl: "/v1/uploads/x.jpg" })).body;
+    expect(fwd).toMatchObject({ imageUrl: "/v1/uploads/x.jpg", payload: { forwarded: true } });
+    expect((await api("POST", `/dm/${b.id}`, a.token, { body: "x", clientMessageId: "ed4", imageUrl: "https://evil.example/x.jpg" })).status).toBe(400);
   });
 
   test("the server holds a message only until the recipient's phone acks it; reports keep the reported messages", async () => {

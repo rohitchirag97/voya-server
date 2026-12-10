@@ -354,7 +354,9 @@ export const directMessages = pgTable(
     familyId: uuid("family_id").references(() => families.id, { onDelete: "set null" }), // a family invite: shows a View family button
     agencyId: uuid("agency_id").references(() => agencies.id), // an agency invite: shows a View invite button
     notice: jsonb("notice").$type<CoinNotice>(), // a coin receipt from the Recharge Notification account: shows as a card
-    payload: jsonb("payload").$type<{ emote: string; result?: string }>(), // an animated emote (body is its text, for previews and older apps)
+    // An animated emote (body is its text, for previews and older apps); `reply`: the message this one answers (a
+    // snippet, since chats live on phones); `forwarded`: passed on from another chat.
+    payload: jsonb("payload").$type<{ emote?: string; result?: string; reply?: { id: number; senderId: string; body: string }; forwarded?: true }>(),
     createdAt: createdAt(),
   },
   (t) => [
@@ -373,6 +375,7 @@ export const dmUnsends = pgTable(
     userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
     peerId: uuid("peer_id").notNull().references(() => users.id, { onDelete: "cascade" }),
     messageId: bigint("message_id", { mode: "number" }).notNull(),
+    body: text("body"), // set: an edit (the message's new text), not a delete
     createdAt: createdAt(),
   },
   (t) => [index("dm_unsends_user").on(t.userId, t.id)],

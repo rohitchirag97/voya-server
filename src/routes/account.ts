@@ -448,6 +448,7 @@ async function profileOf(u: typeof users.$inferSelect, me: string) {
     ...(await badgesWithWall(u)),
     svip,
     inRoom: await currentRoom(u.id), // the live room they're in right now, so visitors can join them
+    ownRoom: await ownRoom(u.id), // their own room, open or not, so visitors can enter it from the profile
     online: (isMe || u.showLastSeen || svip < SVIP_PERKS.privacy) && isOnline(u.id), // app open right now (hidden if they chose so, while SVIP4+)
     lastSeenAt: isMe || u.showLastSeen || svip < SVIP_PERKS.privacy ? u.lastSeenAt : null, // when they were last around (shown when not online)
     week: await weeklyGiftStats(u.id), // gift contribution / charisma since Monday
@@ -727,6 +728,16 @@ async function currentRoom(userId: string) {
     .innerJoin(rooms, eq(rooms.id, roomParticipants.roomId))
     // Private rooms never show on profiles.
     .where(and(eq(roomParticipants.userId, userId), isNull(roomParticipants.leftAt), eq(rooms.status, "LIVE"), ne(rooms.privacy, "PRIVATE")))
+    .limit(1);
+  return r ?? null;
+}
+
+// The person's own (audio) room. Private rooms never show on profiles.
+async function ownRoom(userId: string) {
+  const [r] = await db
+    .select({ roomId: rooms.id, title: rooms.title, coverUrl: rooms.coverUrl, listeners: rooms.listenerCount, privacy: rooms.privacy, kind: rooms.kind })
+    .from(rooms)
+    .where(and(eq(rooms.hostUserId, userId), eq(rooms.status, "LIVE"), eq(rooms.kind, "AUDIO"), ne(rooms.privacy, "PRIVATE")))
     .limit(1);
   return r ?? null;
 }

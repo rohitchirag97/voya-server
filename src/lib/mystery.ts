@@ -25,6 +25,7 @@ const BLANK: Record<string, unknown> = {
   publicId: 0,
   family: null,
   inRoom: null,
+  ownRoom: null,
   followers: 0,
   following: 0,
   friends: 0,
