@@ -1,0 +1,350 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
+<title>Horn Clash</title>
+<style>
+  /* Horn Clash: a free 2-player lane push, rams vs bulls (rules: server/src/lib/horn.ts). The server runs every match
+     10 times a second; this page only draws it and sends "this animal, that lane". Players always see their own herd
+     on the left. ?room=<id>: the room's match (inside the room). No room: quick match (Games tab). */
+  :root { --bg: #1d1430; --panel: #2c2242; --hair: rgba(255,255,255,.12); --text: #fff7ee; --muted: #c9b8d6; --gold: #ffd45a;
+    --go: #2fbf5a; --ram: #e5484d; --bull: #2b6ee8; --dirt: #d8ae70; --dirt-2: #cfa264; }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; user-select: none; }
+  html, body { margin: 0; height: 100%; color: var(--text); font: 600 13px/1.3 Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; font-variant-numeric: tabular-nums; }
+  body { background: transparent; display: flex; flex-direction: column; gap: 6px; padding: 4px 0 6px; overflow: hidden; }
+  body.full { background: var(--bg); padding: 10px 0 14px; gap: 10px; }
+  button { font: inherit; color: inherit; cursor: pointer; border: 0; }
+  [hidden] { display: none !important; }
+  .px { padding-inline: 8px; } body.full .px { padding-inline: 12px; }
+  svg.i { width: 18px; height: 18px; stroke: currentColor; fill: none; stroke-width: 1.8; stroke-linecap: round; }
+
+  .head { display: flex; align-items: center; gap: 8px; }
+  .head b { flex: 1; font-size: 17px; font-weight: 900; }
+  .ghost { width: 34px; height: 34px; border-radius: 50%; background: rgba(255,255,255,.08); display: grid; place-items: center; }
+  .pill { background: rgba(255,255,255,.1); border-radius: 12px; padding: 3px 9px; font-size: 12px; color: var(--muted); }
+
+  /* score */
+  .score { display: flex; align-items: center; gap: 6px; border-radius: 14px; padding: 6px 8px; background: linear-gradient(90deg, rgba(229,72,77,.28), rgba(43,110,232,.28)); }
+  .side { flex: 1; display: flex; align-items: center; gap: 6px; min-width: 0; }
+  .side.r { flex-direction: row-reverse; text-align: right; }
+  .side img { width: 28px; height: 28px; border-radius: 50%; object-fit: cover; border: 2px solid #fff; background: #555; flex: none; }
+  .side .nm { font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .side big { font-size: 22px; font-weight: 900; line-height: 1; }
+  .side .pop { position: absolute; font-weight: 900; color: var(--gold); animation: pop 900ms ease-out forwards; }
+  @keyframes pop { from { transform: translateY(0); opacity: 1; } to { transform: translateY(-22px); opacity: 0; } }
+  .clock { background: rgba(0,0,0,.45); color: var(--gold); border-radius: 10px; padding: 3px 9px; font-weight: 900; font-size: 15px; }
+
+  /* field */
+  body.full .field { height: 100%; max-height: 400px; margin: auto 0; }
+  .field { flex: 1; min-height: 0; position: relative; display: flex; flex-direction: column; border-radius: 16px; overflow: hidden;
+    background: #a87a40; box-shadow: inset 0 0 0 3px #7a5426; }
+  .lane { flex: 1; position: relative; margin: 0 26px; background: repeating-linear-gradient(90deg, var(--dirt) 0 16px, var(--dirt-2) 16px 32px);
+    border-bottom: 2px dashed rgba(255,190,60,.8); }
+  .lane:last-child { border-bottom: 0; }
+  .lane.can { cursor: pointer; } .lane.can:active { filter: brightness(1.12); }
+  body.picking .lane.can { box-shadow: inset 0 0 0 2px rgba(255,255,255,.35); }
+  .gate { position: absolute; top: 0; bottom: 0; width: 26px; display: flex; flex-direction: column; }
+  .gate.l { left: 0; } .gate.r { right: 0; }
+  .gate i { flex: 1; margin: 3px 4px; border-radius: 4px; background: repeating-linear-gradient(0deg, #6a4018 0 5px, #8a5a2a 5px 10px); position: relative; }
+  .gate i::after { content: ''; position: absolute; top: 2px; left: 50%; width: 10px; height: 7px; }
+  .gate.l i::after { background: var(--lc, var(--ram)); } .gate.r i::after { background: var(--rc, var(--bull)); }
+  .an { position: absolute; bottom: 4%; left: 0; transition: transform 100ms linear; will-change: transform; pointer-events: none; }
+  .an img { width: 100%; height: 100%; object-fit: contain; object-position: bottom; display: block; filter: drop-shadow(0 2px 2px rgba(0,0,0,.45)); }
+  .an.flip img { transform: scaleX(-1); }
+  .an .w { position: absolute; top: -2px; left: 50%; transform: translateX(-50%); font-size: 9px; font-weight: 900; padding: 0 4px; border-radius: 6px; color: #fff; }
+  .dust { position: absolute; bottom: 10%; width: 30px; height: 30px; margin-left: -15px; border-radius: 50%; pointer-events: none;
+    background: radial-gradient(rgba(255,255,255,.85), rgba(200,154,92,0) 70%); animation: puff 300ms ease-in-out infinite alternate; }
+  @keyframes puff { to { transform: scale(1.25); opacity: .7; } }
+
+  .over { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; background: rgba(20,10,30,.55); z-index: 5; padding: 10px; }
+  .card { width: 100%; max-width: 320px; border-radius: 20px; padding: 14px; text-align: center; color: #2a1200; background: linear-gradient(160deg, #f6c46a, #d98a2a); }
+  .card h2 { margin: 2px 0; font-size: 22px; font-weight: 900; }
+  .card p { margin: 4px 0; font-size: 12px; }
+  .vs { display: flex; align-items: center; justify-content: center; gap: 10px; margin: 10px 0; }
+  .slot { width: 96px; padding: 8px 4px; border-radius: 14px; background: rgba(255,255,255,.45); font-size: 12px; overflow: hidden; }
+  .slot img { width: 34px; height: 34px; border-radius: 50%; object-fit: cover; display: block; margin: 0 auto 3px; background: #a77; }
+  .slot.empty { border: 2px dashed rgba(42,18,0,.4); background: rgba(255,255,255,.2); color: rgba(42,18,0,.7); }
+  .slot .nm { font-weight: 800; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .vs b { color: #fff; font-size: 20px; font-weight: 900; text-shadow: 0 2px 0 #7a3a00; }
+  .btn { display: block; width: 100%; margin-top: 8px; padding: 11px 0; border-radius: 20px; font-weight: 900; font-size: 15px; }
+  .btn.go { background: var(--go); color: #fff; box-shadow: 0 3px 0 #1b7a38; }
+  .btn.soft { background: rgba(255,255,255,.4); color: #2a1200; }
+  .big { font-size: 64px; font-weight: 900; color: #fff; text-shadow: 0 4px 0 rgba(0,0,0,.4); }
+  .final { display: flex; justify-content: space-around; background: rgba(255,255,255,.4); border-radius: 12px; padding: 6px; margin: 8px 0; }
+  .final big { display: block; font-size: 24px; font-weight: 900; }
+
+  /* hand */
+  .hand { display: flex; align-items: flex-end; gap: 8px; }
+  .slotc { flex: 1; height: 64px; border-radius: 14px; background: var(--panel); border: 2px solid rgba(255,255,255,.12); position: relative;
+    display: flex; flex-direction: column; align-items: center; justify-content: flex-end; padding-bottom: 3px; }
+  .slotc img { height: 60%; }
+  .slotc small { font-size: 10px; font-weight: 900; color: var(--gold); }
+  .slotc[aria-pressed="true"] { border-color: var(--gold); box-shadow: 0 0 0 3px rgba(255,212,90,.35); transform: translateY(-4px); }
+  .slotc.next { flex: .7; height: 50px; opacity: .65; border-style: dashed; }
+  .slotc.next::before { content: 'NEXT'; position: absolute; top: -13px; font-size: 9px; color: var(--muted); }
+  .cool { position: absolute; inset: 0; border-radius: 12px; background: rgba(10,5,20,.55); transform-origin: bottom; pointer-events: none; }
+  .hint { text-align: center; color: var(--muted); font-size: 12px; min-height: 16px; }
+  .toast { position: fixed; left: 50%; bottom: 18%; transform: translateX(-50%); background: rgba(0,0,0,.8); color: #fff; padding: 8px 14px; border-radius: 16px; font-size: 13px; opacity: 0; transition: opacity .2s; pointer-events: none; z-index: 9; white-space: nowrap; }
+  .toast.show { opacity: 1; }
+</style>
+</head>
+<body>
+  <svg width="0" height="0" style="position:absolute"><defs>
+    <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+    <symbol id="i-min" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
+  </defs></svg>
+
+  <div class="head px" id="head" hidden>
+    <b>Horn Clash</b><span class="pill" id="wins"></span>
+    <button class="ghost" id="minimizeGame" aria-label="Minimize game" hidden><svg class="i"><use href="#i-min"/></svg></button>
+    <button class="ghost" id="closeGame" aria-label="Close game" hidden><svg class="i"><use href="#i-close"/></svg></button>
+  </div>
+  <div class="px"><div class="score" id="score" aria-live="polite">
+    <div class="side" id="sideL"><img alt=""><div><div class="nm"></div><big>0</big></div></div>
+    <div class="clock" id="clock">2:00</div>
+    <div class="side r" id="sideR"><img alt=""><div><div class="nm"></div><big>0</big></div></div>
+  </div></div>
+  <div class="px" style="flex:1;min-height:0;display:flex"><div class="field" id="field" aria-label="The field, 5 lanes">
+    <div class="gate l" id="gateL"></div><div class="gate r" id="gateR"></div>
+    <div class="over" id="over"></div>
+  </div></div>
+  <div class="hand px" id="hand" role="group" aria-label="Your animals"></div>
+  <div class="hint px" id="hint"></div>
+  <div class="toast" id="toast" role="status"></div>
+
+<script src="/games/socket.io.min.js"></script>
+<script>
+const $ = (id) => document.getElementById(id);
+const ROOM = new URLSearchParams(location.search).get('room');
+const LEN = 1000, LANES = 5, SIZE = [0, 100, 125, 150]; // as in lib/horn.ts: drawn at their real length, so they touch when they meet
+const NAME = { 0: ['', 'Kid', 'Ram', 'Big Ram'], 1: ['', 'Calf', 'Bull', 'Big Bull'] };
+const art = (side, w) => `art/${side ? 'bull' : 'ram'}${w}.svg`;
+const esc = (t) => String(t ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+// Their picture, or a coloured circle with their initial.
+const pic = (p) => p?.avatarUrl || (p ? `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40"><circle cx="20" cy="20" r="20" fill="#7a5ab8"/><text x="20" y="26" font-size="18" font-family="sans-serif" font-weight="700" fill="#fff" text-anchor="middle">${esc((p.displayName ?? '?').slice(0, 1).toUpperCase())}</text></svg>`)}` : '');
+
+let me = null, key = ROOM, s = null, offset = 0, slot = 0, searching = null;
+if (!ROOM) document.body.classList.add('full'), ($('head').hidden = false);
+
+function toast(msg) { const t = $('toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove('show'), 2200); }
+const now = () => Date.now() + offset;
+const mySide = () => (s && me ? s.players.findIndex((p) => p.userId === me.userId) : -1);
+const flipped = () => mySide() === 1; // players see themselves on the left
+const leftSide = () => (flipped() ? 1 : 0);
+
+// ---------- sound (tiny, made in code) ----------
+const sound = (() => { let ctx; const tone = (f, d, type = 'triangle', v = .12) => { try { ctx ??= new AudioContext(); const o = ctx.createOscillator(), g = ctx.createGain(); o.type = type; o.frequency.value = f; g.gain.setValueAtTime(v, ctx.currentTime); g.gain.exponentialRampToValueAtTime(.001, ctx.currentTime + d); o.connect(g).connect(ctx.destination); o.start(); o.stop(ctx.currentTime + d); } catch {} };
+  return { send: () => tone(180, .12, 'square', .06), score: () => (tone(660, .12), setTimeout(() => tone(880, .15), 90)), tick: () => tone(520, .08) }; })();
+
+// ---------- field ----------
+for (let l = 0; l < LANES; l++) {
+  const lane = document.createElement('div');
+  lane.className = 'lane'; lane.dataset.lane = l; lane.setAttribute('role', 'button');
+  lane.onclick = () => sendTo(l);
+  $('field').insertBefore(lane, $('over'));
+}
+const lanes = [...document.querySelectorAll('.lane')];
+$('gateL').innerHTML = $('gateR').innerHTML = '<i></i>'.repeat(LANES);
+const els = new Map(); // animal id -> element
+
+function place(a) {
+  const [id, side, w, lane, x] = a;
+  const L = lanes[lane]; if (!L) return;
+  let el = els.get(id);
+  const dx = flipped() ? LEN - x : x;
+  const movesRight = (side === 0) !== flipped();
+  if (!el) {
+    el = document.createElement('div');
+    el.className = 'an' + (movesRight ? '' : ' flip');
+    el.innerHTML = `<img src="${art(side, w)}" alt="${NAME[side][w]}"><span class="w" style="background:${side ? 'var(--bull)' : 'var(--ram)'}">${w}</span>`;
+    el.style.transition = 'none';
+    L.appendChild(el); els.set(id, el);
+    requestAnimationFrame(() => (el.style.transition = ''));
+  }
+  const width = L.clientWidth, px = (dx / LEN) * width, size = (SIZE[w] / LEN) * width * 1.1;
+  el.style.width = `${size}px`; el.style.height = `${Math.min(L.clientHeight * .95, size * .8)}px`;
+  el.style.transform = `translateX(${px - size / 2}px)`;
+  el.dataset.x = dx;
+}
+
+function drawAnimals() {
+  const seen = new Set();
+  for (const a of s.animals) { place(a); seen.add(a[0]); }
+  for (const [id, el] of els) if (!seen.has(id)) { el.remove(); els.delete(id); }
+  // A puff of dust where two herds push against each other.
+  document.querySelectorAll('.dust').forEach((d) => d.remove());
+  for (let l = 0; l < LANES; l++) {
+    const inLane = s.animals.filter((a) => a[3] === l);
+    const f0 = inLane.filter((a) => a[1] === 0).sort((p, q) => q[4] - p[4])[0];
+    const f1 = inLane.filter((a) => a[1] === 1).sort((p, q) => p[4] - q[4])[0];
+    if (f0 && f1 && f1[4] - f0[4] - (SIZE[f0[2]] + SIZE[f1[2]]) / 2 <= 2) {
+      const mid = (f0[4] + SIZE[f0[2]] / 2 + f1[4] - SIZE[f1[2]] / 2) / 2;
+      const d = document.createElement('div'); d.className = 'dust';
+      d.style.left = `${((flipped() ? LEN - mid : mid) / LEN) * 100}%`;
+      lanes[l].appendChild(d);
+    }
+  }
+}
+
+// ---------- score, clock, hand ----------
+function drawScore(prev) {
+  const L = leftSide(), R = 1 - L;
+  for (const [el, side] of [[$('sideL'), L], [$('sideR'), R]]) {
+    const p = s.players[side] ?? s.lobby[side];
+    el.querySelector('img').src = pic(p) || pic({ displayName: side ? 'B' : 'R' });
+    el.querySelector('.nm').textContent = p ? (p.userId === me?.userId ? 'You' : p.displayName ?? 'Player') + (side ? ' · Bulls' : ' · Rams') : side ? 'Bulls' : 'Rams';
+    el.querySelector('big').textContent = s.score[side];
+    if (prev && s.score[side] > prev.score[side] && s.phase !== 'lobby') {
+      const pop = document.createElement('span'); pop.className = 'pop'; pop.textContent = `+${s.score[side] - prev.score[side]}`;
+      el.appendChild(pop); setTimeout(() => pop.remove(), 900); sound.score();
+    }
+  }
+  document.documentElement.style.setProperty('--lc', L ? 'var(--bull)' : 'var(--ram)');
+  document.documentElement.style.setProperty('--rc', R ? 'var(--bull)' : 'var(--ram)');
+}
+function drawClock() {
+  if (!s) return;
+  const left = s.phase === 'playing' ? s.endsAt - now() : s.phase === 'countdown' ? s.endsAt - s.startsAt : 120000;
+  const sec = Math.max(0, Math.ceil(left / 1000));
+  $('clock').textContent = `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`;
+}
+function drawHand() {
+  const side = mySide();
+  const playing = s && (s.phase === 'playing' || s.phase === 'countdown') && side >= 0;
+  $('hand').hidden = !playing;
+  document.body.classList.toggle('picking', playing);
+  lanes.forEach((l) => l.classList.toggle('can', playing));
+  if (!playing) { $('hint').textContent = s && s.phase === 'playing' ? 'Watching' : ''; return; }
+  const hand = s.hands[side];
+  $('hand').innerHTML = hand.map((w, i) => `<button class="slotc" data-i="${i}" aria-pressed="${i === slot}" aria-label="${NAME[side][w]}, weight ${w}"><img src="${art(side, w)}" alt=""><small>${NAME[side][w].toUpperCase()} · ${w}</small><div class="cool"></div></button>`).join('')
+    + `<div class="slotc next" aria-label="Next: ${NAME[side][s.next[side]]}"><img src="${art(side, s.next[side])}" alt=""></div>`;
+  $('hand').querySelectorAll('button').forEach((b) => (b.onclick = () => { slot = +b.dataset.i; drawHand(); }));
+  $('hint').textContent = `Tap a lane to send your ${NAME[side][hand[slot]]}`;
+  drawCooldown();
+}
+function drawCooldown() {
+  const side = mySide(); if (side < 0 || !s) return;
+  const left = Math.max(0, s.readyAt[side] - now());
+  $('hand').querySelectorAll('.cool').forEach((c) => (c.style.transform = `scaleY(${Math.min(1, left / 1500)})`));
+}
+setInterval(() => { drawClock(); drawCooldown(); drawCountdown(); }, 100);
+
+async function sendTo(lane) {
+  if (!s || s.phase !== 'playing' || mySide() < 0) return;
+  const r = await call('horn:send', { key, slot, lane });
+  if (r) sound.send();
+}
+
+// ---------- overlays: lobby, countdown, result, quick match ----------
+let lastCount = null;
+function drawCountdown() {
+  if (!s || s.phase !== 'countdown') return;
+  const n = Math.max(1, Math.ceil((s.startsAt - now()) / 1000));
+  if (n !== lastCount) { lastCount = n; $('over').innerHTML = `<div class="big">${n}</div>`; sound.tick(); }
+}
+const slotHtml = (p, empty) => p ? `<div class="slot"><img src="${pic(p)}" alt=""><div class="nm">${esc(p.userId === me?.userId ? 'You' : p.displayName)}</div></div>` : `<div class="slot empty"><div style="font-size:22px">?</div>${empty}</div>`;
+
+function drawOver() {
+  const o = $('over');
+  o.hidden = false;
+  if (!ROOM && !s) {
+    o.innerHTML = searching
+      ? `<div class="card"><h2>Looking for a player…</h2><p id="wait">Up to a minute</p><button class="btn soft" id="cancelQ">Cancel</button></div>`
+      : `<div class="card"><h2>HORN CLASH</h2><p>Rams vs bulls. Send your herd down 5 lanes; heavier groups push lighter ones back. Push animals through the other gate for points: first to 25, or ahead after 2 minutes, wins. Free to play.</p><button class="btn go" id="play">PLAY</button></div>`;
+    $('play') && ($('play').onclick = queue);
+    $('cancelQ') && ($('cancelQ').onclick = cancelQueue);
+    return;
+  }
+  if (!s) { o.innerHTML = '<div class="card"><p>Loading…</p></div>'; return; }
+  if (s.phase === 'lobby') {
+    const mine = s.lobby.some((p) => p.userId === me?.userId);
+    o.innerHTML = `<div class="card"><h2>HORN CLASH</h2><p>Rams vs bulls · first to 25 points wins</p>
+      <div class="vs">${slotHtml(s.lobby[0], 'Open a<br>challenge')}<b>VS</b>${slotHtml(s.lobby[1], s.lobby[0] ? 'Waiting…' : '')}</div>
+      ${mine ? '<button class="btn soft" id="leave">Withdraw</button>' : `<button class="btn go" id="join">${s.lobby.length ? 'ACCEPT CHALLENGE' : 'OPEN A CHALLENGE'}</button>`}
+      <p>${mine ? 'Waiting for someone on a seat to accept' : 'Take a seat to play · everyone else watches'}</p></div>`;
+    $('join') && ($('join').onclick = () => call('horn:join', { roomId: ROOM }));
+    $('leave') && ($('leave').onclick = () => call('horn:leave', { roomId: ROOM }));
+    return;
+  }
+  if (s.phase === 'countdown') { lastCount = null; drawCountdown(); return; }
+  if (s.phase === 'playing') { o.hidden = true; o.innerHTML = ''; return; }
+  // finished
+  const side = mySide(), L = leftSide();
+  const won = s.winner && s.winner === me?.userId, lost = s.winner && side >= 0 && !won;
+  const winner = s.players.find((p) => p.userId === s.winner);
+  const title = !s.winner ? 'DRAW!' : won ? 'YOU WIN!' : lost ? 'YOU LOSE' : `${esc(winner?.displayName ?? 'Someone')} wins!`;
+  const why = s.reason === 'LEFT' ? (won ? 'The other player left' : 'Left the match') : s.reason === 'TIME' ? 'Time is up' : 'First to 25 points';
+  const name = (i) => esc(s.players[i]?.userId === me?.userId ? 'You' : s.players[i]?.displayName ?? 'Player');
+  o.innerHTML = `<div class="card"><div style="font-size:44px">${won ? '🏆' : !s.winner ? '🤝' : '🐏'}</div><h2>${title}</h2><p>${why}</p>
+    <div class="final"><div>${name(L)}<big>${s.score[L]}</big></div><div>${name(1 - L)}<big>${s.score[1 - L]}</big></div></div>
+    ${me?.wins != null && side >= 0 ? `<p>Horn Clash wins: ${me.wins}</p>` : ''}
+    ${ROOM ? '<button class="btn go" id="again">NEW CHALLENGE</button>' : '<button class="btn go" id="again">PLAY AGAIN</button>'}</div>`;
+  $('again').onclick = () => (ROOM ? call('horn:join', { roomId: ROOM }) : (s = null, key = null, els.forEach((e) => e.remove()), els.clear(), queue()));
+}
+
+// ---------- state from the server ----------
+function receive(state) {
+  const prev = s;
+  s = state;
+  if (!s) { drawOver(); return; }
+  if (prev && prev.phase !== 'finished' && s.phase === 'finished' && s.winner === me?.userId) me.wins = (me.wins ?? 0) + 1;
+  if (!prev || prev.phase !== s.phase || (s.phase === 'lobby' && JSON.stringify(prev.lobby) !== JSON.stringify(s.lobby))) drawOver();
+  if (!prev || prev.phase !== s.phase) { els.forEach((e) => e.remove()); els.clear(); }
+  drawScore(prev); drawAnimals(); drawClock();
+  if (!prev || JSON.stringify(prev.hands) !== JSON.stringify(s.hands) || prev.phase !== s.phase || prev.readyAt !== s.readyAt) drawHand();
+  if (!ROOM) $('wins').textContent = `${me?.wins ?? 0} ${me?.wins === 1 ? 'win' : 'wins'}`;
+}
+
+async function call(ev, body) {
+  const r = await socket.timeout(8000).emitWithAck(ev, body).catch(() => null);
+  if (!r) { toast('Connection problem. Try again.'); return null; }
+  if (!r.ok) { toast(r.error?.message ?? 'Something went wrong'); return null; }
+  return r.data;
+}
+async function watch(k) {
+  const r = await call('horn:watch', { key: k });
+  if (!r) return;
+  key = k; me = r.me; offset = r.serverNow - Date.now();
+  receive(r.state);
+}
+
+// Quick match
+let waitTimer;
+async function queue() {
+  searching = Date.now(); drawOver();
+  const r = await call('horn:queue', {});
+  if (!r) { searching = null; drawOver(); return; }
+  if (!r.waiting) return watch(r.key);
+  clearInterval(waitTimer);
+  waitTimer = setInterval(() => { const w = $('wait'); if (w && searching) w.textContent = `Up to ${Math.max(0, 60 - Math.floor((Date.now() - searching) / 1000))}s`; }, 1000);
+}
+async function cancelQueue() { searching = null; clearInterval(waitTimer); drawOver(); await call('horn:cancel', {}); }
+
+// ---------- host app ----------
+const pendingToken = [];
+window.voyaToken = (t) => pendingToken.splice(0).forEach((r) => r(t));
+function getToken() {
+  if (!window.ReactNativeWebView) return Promise.resolve(new URLSearchParams(location.hash.slice(1)).get('token') || '');
+  return new Promise((r) => { pendingToken.push(r); window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'token' })); });
+}
+if (window.ReactNativeWebView && !ROOM) {
+  $('closeGame').hidden = false; $('closeGame').onclick = () => window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'close' }));
+  $('minimizeGame').hidden = false; $('minimizeGame').onclick = () => window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'minimize' }));
+}
+
+const socket = io({ path: '/socket.io/', transports: ['websocket'], auth: (cb) => getToken().then((token) => cb({ token })) });
+socket.on('connect', async () => {
+  if (key) return watch(key); // the room, or a quick match we were in (back within the grace time)
+  if (searching) return queue();
+  drawOver();
+});
+socket.on('connect_error', () => toast("Can't reach the game. Retrying…"));
+socket.on('horn:state', (e) => { if (e.key !== key) return; offset = e.serverNow - Date.now(); receive(e.state); });
+socket.on('horn:matched', (e) => { searching = null; clearInterval(waitTimer); watch(e.key); });
+socket.on('horn:queue:timeout', () => { searching = null; clearInterval(waitTimer); drawOver(); toast('Nobody is free right now. Try again soon.'); });
+addEventListener('resize', () => s && (els.forEach((e) => e.remove()), els.clear(), drawAnimals()));
+drawOver();
+</script>
+</body>
+</html>

@@ -19,6 +19,7 @@ import * as ludo from "../src/services/ludo";
 import * as chat from "../src/services/chat";
 import { announceDoneTasks } from "../src/services/tasks";
 import { runPresenceSweep } from "../src/socket";
+import * as horn from "../src/services/hornClash";
 
 let base = "";
 let server: ReturnType<typeof serve>;
@@ -1260,6 +1261,66 @@ describe("presence sweep", () => {
     }
     expect(await listed()).toEqual([host.id]);
     s.disconnect();
+  });
+});
+
+describe("horn clash", () => {
+  test("room: owner switches it on, a seated person challenges, a second accepts; leaving the seat forfeits", async () => {
+    const { host, roomId } = await liveRoom();
+    const p2 = await joined(roomId, "hornp2");
+    const fan = await joined(roomId, "hornfan");
+    await api("POST", `/rooms/${roomId}/seats/1/claim`, host.token);
+    await api("POST", `/rooms/${roomId}/seats/2/claim`, p2.token);
+    expect((await api("POST", `/rooms/${roomId}/horn`, fan.token, { on: true })).status).toBe(403);
+    expect((await api("POST", `/rooms/${roomId}/horn`, host.token, { on: true })).body).toEqual({ on: true });
+    expect((await api("POST", `/rooms/${roomId}/chess`, host.token, { on: true })).body.error.code).toBe("HORN_ON");
+    expect((await api("GET", `/rooms/${roomId}`, host.token)).body.horn).toBe(true);
+
+    const [sh, s2, sf] = [socketFor(host.token), socketFor(p2.token), socketFor(fan.token)];
+    const watched = await emit(sf, "horn:watch", { key: roomId });
+    expect(watched.data.state.phase).toBe("lobby");
+    for (const s of [sh, s2]) await emit(s, "horn:watch", { key: roomId });
+    expect((await emit(sf, "horn:join", { roomId })).error.code).toBe("HORN_SEAT_REQUIRED");
+    expect((await emit(sh, "horn:join", { roomId })).data.lobby).toHaveLength(1);
+    const started = nextEvent(sf, "horn:state");
+    expect((await emit(s2, "horn:join", { roomId })).data.phase).toBe("countdown");
+    expect((await started).state.players.map((p: any) => p.userId)).toEqual([host.id, p2.id]);
+    expect((await emit(sh, "horn:send", { key: roomId, slot: 0, lane: 0 })).error.code).toBe("HORN_NOT_ALLOWED"); // still counting down
+
+    await Bun.sleep(3100); // the 3 s countdown
+    await horn.tick();
+    expect((await emit(sh, "horn:send", { key: roomId, slot: 0, lane: 2 })).ok).toBe(true);
+    expect((await emit(sf, "horn:send", { key: roomId, slot: 0, lane: 1 })).error.code).toBe("HORN_NOT_ALLOWED"); // watchers can't play
+
+    await api("POST", `/rooms/${roomId}/seats/2/release`, p2.token);
+    await Bun.sleep(2100); // the seat check runs every 2 s: p2 left their seat and forfeits
+    await horn.tick();
+    const end = (await emit(sf, "horn:watch", { key: roomId })).data.state;
+    expect(end).toMatchObject({ phase: "finished", winner: host.id, reason: "LEFT" });
+    await Bun.sleep(100);
+    expect(await horn.winsOf(host.id)).toEqual({ wins: 1, games: 1 });
+    expect(await horn.winsOf(p2.id)).toEqual({ wins: 0, games: 1 });
+    const { rows } = await db.execute<{ body: string }>(sql`select body from chat_messages where room_id = ${roomId} and type = 'SYSTEM' order by id desc limit 1`);
+    expect(rows[0]!.body).toContain("won Horn Clash");
+  }, 15_000);
+
+  test("quick match: the first two waiting are paired; only they can open the match", async () => {
+    const [a, b, c] = [await signup("hq1"), await signup("hq2"), await signup("hq3")];
+    const [sa, sb, sc] = [socketFor(a.token), socketFor(b.token), socketFor(c.token)];
+    await Promise.all([sa, sb, sc].map((s) => new Promise((r) => s.connected ? r(0) : s.once("connect", r))));
+    expect((await emit(sa, "horn:queue", {})).data).toEqual({ waiting: true });
+    const matched = nextEvent(sa, "horn:matched");
+    const r = (await emit(sb, "horn:queue", {})).data;
+    expect(r.waiting).toBe(false);
+    expect((await matched).key).toBe(r.key);
+    const w = (await emit(sa, "horn:watch", { key: r.key })).data;
+    expect(w.state.phase).toBe("countdown");
+    expect(w.state.players.map((p: any) => p.userId).sort()).toEqual([a.id, b.id].sort());
+    expect((await emit(sc, "horn:watch", { key: r.key })).error.code).toBe("HORN_NO_MATCH");
+    expect((await emit(sa, "horn:queue", {})).data).toEqual({ waiting: false, key: r.key });
+    // Waiting alone, then cancelling.
+    expect((await emit(sc, "horn:queue", {})).data.waiting).toBe(true);
+    expect((await emit(sc, "horn:cancel", {})).data).toEqual({ cancelled: true });
   });
 });
 

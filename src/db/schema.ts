@@ -204,6 +204,8 @@ export const rooms = pgTable(
     karaoke: jsonb("karaoke").$type<KaraokeState>(),
     // Chess mode (null = off): the lobby or running game, see lib/chess.ts. Seats in one row, the board below.
     chess: jsonb("chess").$type<ChessState>(),
+    // Horn Clash mode: seats in one row, the field below. Matches live in memory (services/hornClash.ts).
+    horn: boolean("horn").notNull().default(false),
     // Wheel mode (null = off): the elimination wheel round people pay into, see lib/wheel.ts and services/wheel.ts.
     wheel: jsonb("wheel").$type<WheelState>(),
     // Carrom mode (null = off): the lobby or running game, see lib/carrom.ts. Seats in one row, the board below.
@@ -945,6 +947,15 @@ export const familyMembers = pgTable(
   },
   (t) => [index("family_members_family").on(t.familyId)],
 );
+
+// ---------- Horn Clash ----------
+// Each person's Horn Clash record (the game is free: no coins move). Draws count as games, not wins.
+export const hornStats = pgTable("horn_stats", {
+  userId: uuid("user_id").primaryKey().references(() => users.id, { onDelete: "cascade" }),
+  wins: integer("wins").notNull().default(0),
+  games: integer("games").notNull().default(0),
+  updatedAt: ts("updated_at").notNull().defaultNow(),
+});
 
 // ---------- Agencies ----------
 // Staff create an agency for an owner. Hosts join by applying (with the agency's code) or by accepting the owner's invite;

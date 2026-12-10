@@ -13,6 +13,7 @@ import * as draw from "../services/draw";
 import * as mafia from "../services/mafia";
 import * as karaoke from "../services/karaoke";
 import * as chess from "../services/chess";
+import * as horn from "../services/hornClash";
 import * as wheel from "../services/wheel";
 import * as carrom from "../services/carrom";
 import * as songs from "../services/songs";
@@ -141,6 +142,10 @@ roomRoutes.post("/rooms/:roomId/mafia", async (c) => {
 roomRoutes.post("/rooms/:roomId/chess", async (c) => {
   const { on } = await json(c, z.object({ on: z.boolean() }));
   return c.json(await chess.setMode(c.get("user"), roomId(c), on));
+});
+roomRoutes.post("/rooms/:roomId/horn", async (c) => {
+  const { on } = await json(c, z.object({ on: z.boolean() }));
+  return c.json(await horn.setMode(c.get("user"), roomId(c), on));
 });
 
 // Wheel mode on / off (an open round is refunded; a spinning one must finish first). Owner and admins only.

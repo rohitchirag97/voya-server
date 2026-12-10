@@ -82,7 +82,7 @@ export async function setMode(actor: User, roomId: string, on: boolean) {
   await assertRoomAdmin(roomId, actor.id);
   const room = await getRoom(roomId);
   if (room.kind === "LIVE") throw new AppError("CARROM_NOT_IN_LIVE", 400, "Carrom is for audio rooms");
-  for (const [k, label] of [["ludo", "Ludo"], ["pool", "8 Ball Pool"], ["draw", "Draw & Guess"], ["mafia", "Mafia"], ["chess", "Chess"], ["wheel", "the Wheel"], ["karaoke", "Karaoke"], ["video", "Video mode"]] as const) {
+  for (const [k, label] of [["ludo", "Ludo"], ["pool", "8 Ball Pool"], ["draw", "Draw & Guess"], ["mafia", "Mafia"], ["chess", "Chess"], ["wheel", "the Wheel"], ["karaoke", "Karaoke"], ["video", "Video mode"], ["horn", "Horn Clash"]] as const) {
     if (on && room[k]) throw new AppError(`${k.toUpperCase()}_ON`, 409, `Turn off ${label} first`);
   }
   const changed = await serial(roomId, async () => {

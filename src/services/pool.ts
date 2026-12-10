@@ -70,6 +70,7 @@ export async function setMode(actor: User, roomId: string, on: boolean) {
   await assertRoomAdmin(roomId, actor.id);
   const room = await getRoom(roomId);
   if (room.kind === "LIVE") throw new AppError("POOL_NOT_IN_LIVE", 400, "8 Ball Pool is for audio rooms");
+  if (on && room.horn) throw new AppError("HORN_ON", 409, "Turn off Horn Clash first");
   if (on && room.ludo) throw new AppError("LUDO_ON", 409, "Turn off Ludo first");
   if (on && room.carrom) throw new AppError("CARROM_ON", 409, "Turn off Carrom first");
   if (on && room.wheel) throw new AppError("WHEEL_ON", 409, "Turn off the Wheel first");

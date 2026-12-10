@@ -26,6 +26,7 @@ import * as roulette from "./services/roulette";
 import * as slots from "./services/slots";
 import * as mahjong from "./services/mahjong";
 import * as goat from "./services/goatDash";
+import * as horn from "./services/hornClash";
 import * as rooms from "./services/rooms";
 import { hiddenIdentities } from "./services/svip";
 import { maskIdentity } from "./lib/mystery";
@@ -300,6 +301,19 @@ io.on("connection", (socket: Socket) => {
   handle("goat:start", async (user, p) => (await assertCanPlay(user), goat.start(user, goat.startSchema.parse(p))));
   handle("goat:step", (user, p) => goat.step(user, goat.stepSchema.parse(p)));
   handle("goat:cash", (user, p) => goat.cashOut(user, goat.cashSchema.parse(p)));
+
+  // Horn Clash (free): a room's match is keyed by the room id, a quick match by "q:<uuid>".
+  handle("horn:watch", async (user, p) => {
+    const { key } = horn.keySchema.parse(p);
+    const r = await horn.watch(user, key);
+    socket.join(horn.channel(key));
+    return r;
+  });
+  handle("horn:join", (user, p) => horn.join(user, id(p)));
+  handle("horn:leave", (user, p) => horn.leave(user, id(p)));
+  handle("horn:send", async (user, p) => horn.send(user, horn.sendSchema.parse(p)));
+  handle("horn:queue", (user) => horn.queue(user));
+  handle("horn:cancel", async (user) => horn.cancel(user.id));
   // Roulette: same, one spin at a time.
   handle("roulette:join", async (user) => (await assertCanPlay(user), roulette.getState(user.id)));
   handle("roulette:spin", async (user, p) => (await assertCanPlay(user), roulette.spin(user, roulette.spinSchema.parse(p))));
@@ -313,12 +327,14 @@ io.on("connection", (socket: Socket) => {
 
   // Their last connection closed: that's when they were last seen.
   socket.on("disconnect", () => {
+    if (!isOnline(userId)) horn.cancel(userId); // stop looking for an opponent once their last connection is gone
     if (!isOnline(userId)) seen(userId);
   });
 
   socket.on("disconnecting", (reason) => {
     for (const ch of socket.rooms) {
       if (ch.startsWith("room:")) onDropped(ch.slice(5), userId, socket.id, reason).catch(toSafeError);
+      if (ch.startsWith("horn:")) horn.dropped(ch.slice(5), userId);
     }
   });
 });

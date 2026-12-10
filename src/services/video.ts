@@ -60,6 +60,7 @@ export async function setMode(actor: User, roomId: string, on: boolean) {
   const room = await getRoom(roomId);
   if (room.kind === "LIVE") throw new AppError("VIDEO_NOT_IN_LIVE", 400, "Video mode is for audio rooms");
   if (!!room.video === on) return { video: room.video };
+  if (on && room.horn) throw new AppError("HORN_ON", 409, "Turn off Horn Clash first");
   if (on && room.ludo) throw new AppError("LUDO_ON", 409, "Turn off Ludo first");
   if (on && room.carrom) throw new AppError("CARROM_ON", 409, "Turn off Carrom first");
   if (on && room.wheel) throw new AppError("WHEEL_ON", 409, "Turn off the Wheel first");
