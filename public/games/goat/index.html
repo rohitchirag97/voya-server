@@ -72,6 +72,12 @@
   .chips button { flex: 1; height: 40px; border-radius: 20px; border: 1px solid var(--hair); background: rgba(255,255,255,.06); font-weight: 800; color: var(--text); }
   .chips button[aria-pressed="true"] { background: radial-gradient(circle at 40% 30%, #fff0b0, #ffc228); color: #3a2000; border-color: #ffe6a0; }
   .levels button:disabled, .chips button:disabled { opacity: .45; }
+  /* Custom bet: a number box that opens under the chips. */
+  .custom { display: none; gap: 8px; align-items: center; }
+  .custom.show { display: flex; }
+  .custom input { flex: 1; min-width: 0; height: 44px; border-radius: 22px; border: 1px solid #ffe6a0; background: rgba(0,0,0,.35); color: var(--text); font: inherit; font-size: 17px; font-weight: 800; padding: 0 16px; }
+  .custom input::placeholder { color: var(--muted); font-weight: 600; font-size: 14px; }
+  .custom button { height: 44px; padding: 0 20px; border-radius: 22px; border: 0; font-weight: 900; background: radial-gradient(circle at 40% 30%, #fff0b0, #ffc228); color: #3a2000; }
   .act { display: flex; gap: 10px; }
   .act button { flex: 1; height: 72px; border: 0; border-radius: 22px; display: grid; place-content: center; gap: 2px; font-weight: 900; box-shadow: 0 4px 0 rgba(0,0,0,.35); }
   .act button:active:not(:disabled) { transform: translateY(2px); box-shadow: 0 2px 0 rgba(0,0,0,.35); }
@@ -124,6 +130,10 @@
 
   <div class="levels pad-x" id="levels" role="group" aria-label="Difficulty"></div>
   <div class="chips pad-x" id="chips" role="group" aria-label="Bet"><span>Bet</span></div>
+  <form class="custom pad-x" id="custom" aria-label="Custom bet">
+    <input id="customIn" type="number" inputmode="numeric" step="1" aria-label="Custom bet in coins">
+    <button type="submit">Set</button>
+  </form>
   <div class="act pad-x">
     <button id="go" disabled><big>GO</big><small id="goSub">&nbsp;</small></button>
     <button id="cash" disabled><big>CASH OUT</big><small id="cashSub">&nbsp;</small></button>
@@ -144,6 +154,8 @@ const $ = (id) => document.getElementById(id);
 const num = (n) => Number(n).toLocaleString('en-IN');
 const x100 = (m) => (m / 100).toFixed(2) + 'x';
 const short = (c) => (c >= 1000 ? c / 1000 + 'K' : String(c));
+// A custom bet on its chip: short when it's a round figure (2.5K), else in full (1,234), so it never looks rounded.
+const betLabel = (c) => (c >= 1000 && c % 100 === 0 ? short(c) : num(c));
 const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const wait = (ms) => new Promise((r) => setTimeout(r, reduce ? 0 : ms));
 function toast(msg) { const t = $('toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove('show'), 2400); }
@@ -250,7 +262,14 @@ const hideBanner = () => ($('banner').className = 'banner');
 function render() {
   const open = run && run.status === 'OPEN';
   $('levels').querySelectorAll('button').forEach((b) => { b.setAttribute('aria-pressed', b.dataset.v === level); b.disabled = !!open || busy; });
-  $('chips').querySelectorAll('button').forEach((b) => { b.setAttribute('aria-pressed', +b.dataset.v === amount); b.disabled = !!open || busy; });
+  const preset = game.chips.includes(amount);
+  $('chips').querySelectorAll('button').forEach((b) => {
+    b.setAttribute('aria-pressed', b.id === 'customChip' ? !preset : +b.dataset.v === amount);
+    b.disabled = !!open || busy;
+  });
+  $('customChip').textContent = preset ? 'Custom' : betLabel(amount);
+  $('customChip').setAttribute('aria-label', preset ? 'Custom bet' : `Custom bet, ${num(amount)} coins. Change`);
+  if (open || busy) $('custom').classList.remove('show');
   const lad = game.levels[level].ladder;
   $('go').disabled = busy || !game;
   $('go').classList.toggle('again', ended);
@@ -266,11 +285,26 @@ function render() {
 function setup() {
   $('levels').innerHTML = Object.keys(game.levels).map((k) => `<button data-v="${k}">${NAMES[k]}</button>`).join('');
   $('levels').querySelectorAll('button').forEach((b) => (b.onclick = () => { level = b.dataset.v; ended = false; hideBanner(); buildStreet(); render(); }));
-  $('chips').innerHTML = '<span>Bet</span>' + game.chips.map((c) => `<button data-v="${c}" aria-label="Bet ${num(c)}">${short(c)}</button>`).join('');
-  $('chips').querySelectorAll('button').forEach((b) => (b.onclick = () => { amount = +b.dataset.v; render(); }));
+  $('chips').innerHTML = '<span>Bet</span>' + game.chips.map((c) => `<button data-v="${c}" aria-label="Bet ${num(c)}">${short(c)}</button>`).join('') + '<button id="customChip">Custom</button>';
+  $('chips').querySelectorAll('button[data-v]').forEach((b) => (b.onclick = () => { amount = +b.dataset.v; $('custom').classList.remove('show'); render(); }));
+  $('customChip').onclick = () => {
+    const box = $('custom'), input = $('customIn');
+    if (box.classList.toggle('show')) {
+      input.min = game.minBet; input.max = game.maxBet;
+      input.placeholder = `${num(game.minBet)} to ${num(game.maxBet)} coins`;
+      input.value = game.chips.includes(amount) ? '' : amount;
+      input.focus();
+    }
+  };
+  $('custom').onsubmit = (e) => {
+    e.preventDefault();
+    const v = Math.floor(Number($('customIn').value));
+    if (!(v >= game.minBet && v <= game.maxBet)) return toast(`Bet ${num(game.minBet)} to ${num(game.maxBet)} coins`);
+    amount = v; $('custom').classList.remove('show'); $('customIn').blur(); render();
+  };
   try { amount = +localStorage.getItem('goat.amount') || amount; level = localStorage.getItem('goat.level') || level; } catch {}
   if (!game.levels[level]) level = 'EASY';
-  if (!game.chips.includes(amount)) amount = game.chips[1];
+  if (!(Number.isInteger(amount) && amount >= game.minBet && amount <= game.maxBet)) amount = game.chips[1];
 }
 
 async function settle(r) {
