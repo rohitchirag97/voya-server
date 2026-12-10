@@ -5292,10 +5292,14 @@ describe("mafia mode ", () => {
     expect((await seatOf(v)).modMuted).toBe(true);
     expect((await seatOf(m)).modMuted).toBe(false);
     expect(Object.keys((await emit(socks[v]!, "mafia:me", { roomId })).data.secret.roles)).toHaveLength(5);
+    const say = (i: number) => emit(socks[i]!, "room:chat:send", { roomId, body: "hi", mentions: [], clientMessageId: crypto.randomUUID() });
+    expect((await say(v)).error.code).toBe("MAFIA_OUT");
+    expect((await say(m)).ok).toBe(true);
 
     // Day: the town votes out the Mafia, the game ends, the dead get their voice back.
     for (let i = 0; i < 5; i++) if (i !== v) await emit(socks[i]!, "mafia:vote", { roomId, target: i === m ? ps[d]!.id : ps[m]!.id });
     expect((await seatOf(v)).modMuted).toBe(false);
     expect((await seatOf(m)).modMuted).toBe(false);
+    expect((await say(v)).ok).toBe(true); // game over: chat is back
   });
 });

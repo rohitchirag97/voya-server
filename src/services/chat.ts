@@ -12,6 +12,7 @@ import { assertCanParticipate } from "./auth";
 import { activeBadgeIds } from "./badges";
 import { assertMember, assertRoomAdmin, getActiveParticipant, systemMessage } from "./rooms";
 import { assertNoSpoiler } from "./draw";
+import { assertNotOutOfMafia } from "./mafia";
 import { cosmeticMinSvip, svipOf, svipSql, visibleAvatar, wearable } from "./svip";
 
 export type ChatInput = { body: string; mentions: { userId: string }[]; clientMessageId: string };
@@ -144,6 +145,7 @@ export async function sendEmote(user: User, roomId: string, input: z.infer<typeo
 
 // The sender as others see them, after checking they may talk here now.
 async function speaker(user: User, roomId: string): Promise<Sender> {
+  assertNotOutOfMafia(roomId, user.id); // Mafia: the dead stay silent in chat too
   const [room] = await db.select({ status: rooms.status }).from(rooms).where(eq(rooms.id, roomId));
   if (room?.status !== "LIVE") throw new AppError("ROOM_NOT_LIVE", 409);
   await assertMember(roomId, user.id);

@@ -28,6 +28,11 @@ function serial<T>(roomId: string, fn: () => Promise<T>): Promise<T> {
 // Players out of a running game: muted on their seat until it ends.
 const deadIds = (s: MafiaState | null | undefined) => (s && (s.phase === "night" || s.phase === "day") ? s.players.filter((p) => !p.alive).map((p) => p.userId) : []);
 
+// Out of a running game: no room chat (text, photos, emotes) until it ends, like their mic.
+export function assertNotOutOfMafia(roomId: string, userId: string) {
+  if (deadIds(games.get(roomId)).includes(userId)) throw new AppError("MAFIA_OUT", 403, "You're out of the Mafia game. You can chat again when it ends.");
+}
+
 const view = (roomId: string, s: MafiaState | null) => ({ roomId, state: publicView(s), serverNow: new Date() });
 
 async function load(roomId: string) {
