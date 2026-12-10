@@ -999,6 +999,21 @@ export async function setMicMuted(actor: User, roomId: string, targetUserId: str
   return { micMuted: result.after.micMuted, modMuted: result.after.modMuted };
 }
 
+// A game mutes (or unmutes) seated players itself, as a moderator mute (Mafia: the dead can't talk). Seats already in
+// that state, and users not seated, are left alone.
+export async function setGameMuted(roomId: string, userIds: string[], muted: boolean) {
+  if (!userIds.length) return;
+  const roomVersion = await db.transaction(async (tx) => {
+    const changed = await tx
+      .update(roomSeats)
+      .set({ modMuted: muted, updatedAt: new Date() })
+      .where(and(eq(roomSeats.roomId, roomId), inArray(roomSeats.occupantUserId, userIds), ne(roomSeats.modMuted, muted)))
+      .returning({ seatIndex: roomSeats.seatIndex });
+    return changed.length ? bumpVersion(tx, roomId) : null;
+  });
+  if (roomVersion) await broadcastSeats(roomId, roomVersion);
+}
+
 // Sends a seated user back to the audience (they stay in the room). Same rules as other moderation.
 export async function removeFromSeat(actor: User, roomId: string, targetUserId: string) {
   const result = await db.transaction(async (tx) => {

@@ -38,6 +38,8 @@ describe("mafia", () => {
     expect(s.last).toEqual({ kind: "night", killed: "v1", saved: false });
     expect(publicView(s)!.roles).toEqual({ v1: "VILLAGER" });
     expect(privateView(s, "x")).toMatchObject({ checks: [{ target: "m", mafia: true }] });
+    expect(privateView(s, "v1")).toEqual({ role: "VILLAGER", roles: ROLES }); // out: sees every role
+    expect(privateView(s, "v2")).toEqual({ role: "VILLAGER" });
   });
 
   test("the doctor's save cancels the kill", () => {
@@ -54,7 +56,7 @@ describe("mafia", () => {
     expect(() => vote(s, "v1", "m", T0)).toThrow(RuleError); // not day
   });
 
-  test("day: the most votes is out; a tie or more skips keeps everyone", () => {
+  test("day: the most votes is out; a tie or a majority of skips keeps everyone", () => {
     const day = night(game(), "v1", "v1", "v2"); // nobody died: 6 alive
     const out = dayVotes(day, { m: "v2", d: "m", x: "m", v1: "m", v2: "m", v3: SKIP });
     expect(isAlive(out, "m")).toBe(false);
@@ -65,6 +67,12 @@ describe("mafia", () => {
     expect(tie.players.every((p) => p.alive)).toBe(true);
     expect(tie.phase).toBe("night");
     expect(tie.day).toBe(2);
+    // 6 alive: skipping needs 4. Three skips aren't enough, so the most-voted is out even with fewer votes.
+    const fewSkips = dayVotes(day, { m: "v2", d: "v2", x: "m", v1: SKIP, v2: SKIP, v3: SKIP });
+    expect(isAlive(fewSkips, "v2")).toBe(false);
+    expect(fewSkips.last).toEqual({ kind: "vote", out: "v2" });
+    const skipped = dayVotes(day, { m: "v2", d: "v2", x: SKIP, v1: SKIP, v2: SKIP, v3: SKIP });
+    expect(skipped.players.every((p) => p.alive)).toBe(true);
   });
 
   test("mafia win once they are half of the living", () => {

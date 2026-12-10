@@ -5264,3 +5264,38 @@ describe("gift bag", () => {
     expect((await api("GET", "/gifts/bag", fan.token)).body.gifts).toEqual([]); // empty ones aren't listed
   });
 });
+
+describe("mafia mode ", () => {
+  test("the dead are muted on their seat until the game ends, and see every role", async () => {
+    const { host, roomId } = await liveRoom(8);
+    await api("POST", `/rooms/${roomId}/seats/0/claim`, host.token);
+    const ps = [host];
+    for (let i = 1; i < 5; i++) {
+      const u = await joined(roomId, `maf${i}`);
+      expect((await api("POST", `/rooms/${roomId}/seats/${i}/claim`, u.token)).status).toBe(200);
+      ps.push(u);
+    }
+    expect((await api("POST", `/rooms/${roomId}/mafia`, host.token, { on: true })).status).toBe(200);
+    const socks = ps.map((p) => socketFor(p.token));
+    for (const s of socks) expect((await emit(s, "mafia:join", { roomId })).ok).toBe(true);
+    expect((await emit(socks[0]!, "mafia:start", { roomId })).ok).toBe(true);
+
+    const roles = await Promise.all(socks.map(async (s) => (await emit(s, "mafia:me", { roomId })).data.secret.role as string));
+    const who = (r: string) => roles.indexOf(r);
+    const [m, d, x, v] = [who("MAFIA"), who("DOCTOR"), who("DETECTIVE"), who("VILLAGER")];
+    const seatOf = async (i: number) => (await api("GET", `/rooms/${roomId}`, host.token)).body.seats.find((s: any) => s.occupant?.userId === ps[i]!.id);
+
+    // Night: the Mafia kill a Villager, nobody saves them: muted, and they now see every role.
+    await emit(socks[m]!, "mafia:act", { roomId, target: ps[v]!.id });
+    await emit(socks[d]!, "mafia:act", { roomId, target: ps[d]!.id });
+    await emit(socks[x]!, "mafia:act", { roomId, target: ps[m]!.id });
+    expect((await seatOf(v)).modMuted).toBe(true);
+    expect((await seatOf(m)).modMuted).toBe(false);
+    expect(Object.keys((await emit(socks[v]!, "mafia:me", { roomId })).data.secret.roles)).toHaveLength(5);
+
+    // Day: the town votes out the Mafia, the game ends, the dead get their voice back.
+    for (let i = 0; i < 5; i++) if (i !== v) await emit(socks[i]!, "mafia:vote", { roomId, target: i === m ? ps[d]!.id : ps[m]!.id });
+    expect((await seatOf(v)).modMuted).toBe(false);
+    expect((await seatOf(m)).modMuted).toBe(false);
+  });
+});

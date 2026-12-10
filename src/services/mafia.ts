@@ -5,7 +5,7 @@ import { rooms, users, type User } from "../db/schema";
 import { emitToRoom, io } from "../io";
 import { AppError, toSafeError } from "../lib/errors";
 import { DAY_MS, lobbyState, MAX_PLAYERS, MIN_PLAYERS, NIGHT_MS, nightAct, privateView, publicView, removePlayer, RuleError, startGame, timeout, vote as castVote, type MafiaState, type Outcome } from "../lib/mafia";
-import { assertCanModerateIn, assertMember, assertRoomAdmin, getRoom, getSeats, systemMessage, userSummary } from "./rooms";
+import { assertCanModerateIn, assertMember, assertRoomAdmin, getRoom, getSeats, setGameMuted, systemMessage, userSummary } from "./rooms";
 
 // Mafia mode for a room, run like Draw & Guess mode: owner/admins switch it on, seated people join, the owner/admins
 // start. Everyone watches the `mafia:<roomId>` channel, which never carries a secret; each page asks for its own role
@@ -25,6 +25,9 @@ function serial<T>(roomId: string, fn: () => Promise<T>): Promise<T> {
   return run;
 }
 
+// Players out of a running game: muted on their seat until it ends.
+const deadIds = (s: MafiaState | null | undefined) => (s && (s.phase === "night" || s.phase === "day") ? s.players.filter((p) => !p.alive).map((p) => p.userId) : []);
+
 const view = (roomId: string, s: MafiaState | null) => ({ roomId, state: publicView(s), serverNow: new Date() });
 
 async function load(roomId: string) {
@@ -40,6 +43,11 @@ async function save(roomId: string, s: MafiaState | null) {
   if (s) games.set(roomId, s);
   else games.delete(roomId);
   io.to(channel(roomId)).emit("mafia:state", view(roomId, s));
+  // Newly dead: muted. Game over (or Mafia off): the dead get their voice back.
+  // shortcut: lifting the mute also lifts a moderator mute set on a dead player during the game.
+  const [now, was] = [deadIds(s), deadIds(before)];
+  await setGameMuted(roomId, now.filter((id) => !was.includes(id)), true).catch(toSafeError);
+  await setGameMuted(roomId, was.filter((id) => !now.includes(id)), false).catch(toSafeError);
   if (s && s.last !== before?.last && s.last) await news(roomId, s, s.last);
   if (s?.phase === "finished" && before && before.phase !== "finished") {
     await systemMessage(roomId, s.winner === "MAFIA" ? "🔪 Mafia: the Mafia took over the town!" : "🕵️ Mafia: the town found every member of the Mafia!", { kind: "MAFIA", userId: null });
@@ -190,6 +198,7 @@ const expire = (roomId: string, now: number, seatCheck: boolean) =>
     if (!s || (s.phase !== "night" && s.phase !== "day")) return;
     if (Date.parse(s.deadline!) <= now) return save(roomId, timeout(s, now));
     if (!seatCheck) return;
+    await setGameMuted(roomId, deadIds(s), true).catch(toSafeError); // a dead player who left and retook a seat, or was unmuted
     const seated = await seatedIds(roomId);
     const gone = s.players.filter((p) => p.alive && !seated.has(p.userId));
     if (!gone.length) return;

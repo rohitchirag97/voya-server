@@ -4,9 +4,10 @@
 // Rules: 5-12 seated players get secret roles: Mafia (1 per 4 players, rounded down), one Doctor, one Detective, the
 // rest Villagers. Night: each Mafia picks a victim (most picks wins, ties go to the earliest pick), the Doctor saves
 // one person (themselves too), the Detective learns whether one person is Mafia. Morning: the victim dies unless
-// saved. Day: everyone alive votes someone out or skips; the most votes is out if it beats the skips and isn't a tie.
-// The dead show their role. Town wins when no Mafia are left; Mafia win once they are at least half of the living.
-// shortcut: the dead can still talk on voice; mute them through seats if players want it strict.
+// saved. Day: everyone alive votes someone out or skips. Skipping needs a majority of the living; otherwise the
+// most-voted is out (a tie for most: nobody). The dead show their role to everyone, see every role themselves, and are
+// muted on their seat until the game ends (services/mafia.ts). Town wins when no Mafia are left; Mafia win once they
+// are at least half of the living.
 
 export type Person = { userId: string; displayName: string | null; avatarUrl: string | null };
 export type Role = "MAFIA" | "DOCTOR" | "DETECTIVE" | "VILLAGER";
@@ -87,7 +88,10 @@ export function resolveNight(s: MafiaState, now: number): MafiaState {
   return settle(n, () => ({ ...n, phase: "day", votes: {}, deadline: iso(now + DAY_MS) }));
 }
 
-// The day is over: the most-voted is out if they beat the skips and nobody ties them; then night falls.
+// Votes needed to skip the day: more than half of the living.
+export const skipsNeeded = (s: MafiaState) => Math.floor(alive(s).length / 2) + 1;
+
+// The day is over: a majority of skips saves everyone; otherwise the most-voted is out unless someone ties them.
 export function resolveDay(s: MafiaState, now: number): MafiaState {
   if (s.phase !== "day") return s;
   const tally = new Map<string, number>();
@@ -96,7 +100,7 @@ export function resolveDay(s: MafiaState, now: number): MafiaState {
   tally.delete(SKIP);
   const top = Math.max(0, ...tally.values());
   const leaders = [...tally].filter(([, n]) => n === top).map(([t]) => t);
-  const out = top > skips && leaders.length === 1 ? leaders[0]! : null;
+  const out = skips < skipsNeeded(s) && top > 0 && leaders.length === 1 ? leaders[0]! : null;
   const n = { ...s, v: s.v + 1, players: kill(s, out), votes: {}, last: { kind: "vote" as const, out } };
   return settle(n, () => ({ ...n, phase: "night", day: s.day + 1, night: emptyNight(), deadline: iso(now + NIGHT_MS) }));
 }
@@ -159,10 +163,11 @@ export function publicView(s: MafiaState | null) {
 }
 
 // What one player may know: their role; a Mafia also sees the team and its picks; the Doctor and Detective their own
-// pick, and the Detective their results.
+// pick, and the Detective their results. Once out, every role (they can't talk, so they can't tell).
 export function privateView(s: MafiaState | null, userId: string) {
   const role = s?.roles[userId];
   if (!s || !role) return null;
+  if (s.players.some((p) => p.userId === userId && !p.alive)) return { role, roles: s.roles };
   if (role === "MAFIA") return { role, team: Object.keys(s.roles).filter((id) => s.roles[id] === "MAFIA"), picks: s.night.kills };
   if (role === "DOCTOR") return { role, pick: s.night.save };
   if (role === "DETECTIVE") return { role, pick: s.night.check, checks: s.checks };

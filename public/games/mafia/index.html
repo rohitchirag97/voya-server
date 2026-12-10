@@ -97,7 +97,7 @@ function render() {
   $('timer').hidden = !live;
   $('leave').hidden = !(live && self?.alive);
   $('me').innerHTML = live && secret
-    ? `<b>${ROLE[secret.role]}</b><span>${!self?.alive ? 'You are out. Watch quietly!' : s.phase === 'night' ? NIGHT_TODO[secret.role] : 'Tap someone to vote them out'}</span>`
+    ? `<b>${ROLE[secret.role]}</b><span>${!self?.alive ? outText() : s.phase === 'night' ? NIGHT_TODO[secret.role] : 'Tap someone to vote them out'}</span>`
     : live ? '<span>You are watching this game</span>' : '';
   $('news').textContent = live ? newsText(s.last) : '';
 
@@ -107,7 +107,7 @@ function render() {
   const pick = s?.phase === 'day' ? myVote : myPick();
   const teamPicks = secret?.role === 'MAFIA' && s?.phase === 'night' ? secret.picks || {} : {};
   $('grid').innerHTML = live ? s.players.map((p) => {
-    const role = s.roles[p.userId];
+    const role = s.roles[p.userId] ?? secret?.roles?.[p.userId]; // once out, you see every role
     const team = secret?.role === 'MAFIA' && secret.team.includes(p.userId) && p.userId !== me.userId;
     const check = secret?.role === 'DETECTIVE' && secret.checks?.slice().reverse().find((c) => c.target === p.userId);
     const mafiaOn = Object.entries(teamPicks).filter(([, t]) => t === p.userId).length;
@@ -120,7 +120,8 @@ function render() {
   const skip = $('skip');
   skip.hidden = !(s?.phase === 'day' && self?.alive);
   skip.classList.toggle('on', myVote === 'skip');
-  skip.textContent = `Skip vote${votes.skip ? ` · ${votes.skip}` : ''}`;
+  // Skipping needs more than half of the living; otherwise the most-voted is out.
+  if (s?.phase === 'day') skip.textContent = `Skip vote · ${votes.skip || 0}/${Math.floor(s.players.filter((p) => p.alive).length / 2) + 1}`;
   panel();
 }
 
@@ -134,6 +135,12 @@ function canTap(p) {
 }
 const tap = (id) => act(state.phase === 'day' ? 'mafia:vote' : 'mafia:act', { target: id });
 $('skip').onclick = () => act('mafia:vote', { target: 'skip' });
+
+// Out of the game: muted on your seat, but you see every role, so who the Mafia (your killers) are.
+function outText() {
+  const mafia = state.players.filter((p) => secret.roles?.[p.userId] === 'MAFIA').map(nameOf).join(', ');
+  return `You're out and muted. The Mafia: ${mafia}`;
+}
 
 function newsText(o) {
   if (!o) return state?.phase === 'night' && state.day === 1 ? 'The first night. Nobody knows who to trust…' : '';
