@@ -1286,18 +1286,17 @@ export async function inviteFriends(user: User, roomId: string, userIds: string[
   };
   let invited = 0;
   let notified = 0;
+  // Everyone invited gets it in their inbox (with a Join button); people online right now also get the popup.
   for (const f of friends) {
-    if (isOnline(f.id)) {
-      io.to(userChannel(f.id)).emit("room:invite", invite);
-      invited++;
-      continue;
-    }
+    const online = isOnline(f.id);
+    if (online) io.to(userChannel(f.id)).emit("room:invite", invite);
     const [msg] = await db
       .insert(directMessages)
       .values({ senderId: user.id, recipientId: f.id, body: `📣 Join me in "${room.title}"`, roomId })
       .returning();
     pushDm(msg!, user);
-    notified++;
+    if (online) invited++;
+    else notified++;
   }
   return { invited, notified };
 }

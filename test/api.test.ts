@@ -4016,6 +4016,8 @@ describe("room invites", () => {
     expect(await got).toMatchObject({ roomId, title: "Evening Chai", from: { userId: host.id } });
     await new Promise((res) => setTimeout(res, 100));
     expect(strangerGot).toBe(false);
+    // The online friend has it in their inbox too.
+    expect((await api("GET", "/dm/pending", friend.token)).body.messages).toEqual([expect.objectContaining({ roomId, senderId: host.id })]);
 
     // A friend who isn't online gets the invite as a message with the room attached (a Join button in the app).
     const away = await signup("invaway");
