@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, lte, ne, or, sql } from "drizzle-orm";
 import { config } from "../config";
 import { db, isUniqueViolation } from "../db";
-import { adminGrants, badges, cosmetics, giftBag, giftCatalog, notices, specialIdVouchers, svipGrants, userCosmetics, users, walletAccounts, walletLedger, type RewardItem, type User } from "../db/schema";
+import { adminGrants, badges, cosmetics, giftBag, giftCatalog, notices, rooms, specialIdVouchers, svipGrants, userCosmetics, users, walletAccounts, walletLedger, type RewardItem, type User } from "../db/schema";
 import { AppError } from "../lib/errors";
 import { grantBadge, revokeBadge } from "./badges";
 import { checkEffect } from "./giftAdmin";
@@ -241,6 +241,19 @@ export async function updateItem(kind: ItemKind, id: string, i: Omit<ItemInput, 
           .where(and(eq(cosmetics.id, id), eq(cosmetics.kind, kind)))
           .returning({ id: cosmetics.id });
   if (!rows.length) throw new AppError("NOT_FOUND", 404, "No such item");
+}
+
+// Delete a room background for good: rooms using it go back to the default, owners lose it (Mall buyers too), and an
+// event still offering it skips it at payout. Other kinds can only be hidden (they're worn in more places).
+// Returns the rooms that were using it, so they can be told.
+export async function deleteBackground(id: string) {
+  return db.transaction(async (tx) => {
+    const used = await tx.update(rooms).set({ backgroundItemId: null }).where(eq(rooms.backgroundItemId, id)).returning({ id: rooms.id });
+    await tx.delete(userCosmetics).where(eq(userCosmetics.cosmeticId, id));
+    const gone = await tx.delete(cosmetics).where(and(eq(cosmetics.id, id), eq(cosmetics.kind, "ROOM_BACKGROUND"))).returning({ id: cosmetics.id });
+    if (!gone.length) throw new AppError("NOT_FOUND", 404, "No such background");
+    return used.map((r) => r.id);
+  });
 }
 
 // The item's files, sorted by what each really is: an SVGA chosen as the picture is used as the animation, and a

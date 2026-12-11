@@ -5029,6 +5029,14 @@ describe("room backgrounds", () => {
     expect(await lock(prize)).toBeNull();
     expect((await set({ backgroundItemId: prize })).status).toBe(200);
     expect((await set({ backgroundItemId: def })).status).toBe(200); // the default, picked again
+
+    // Delete a background in use: the room goes back to the default, owners and the Mall lose it
+    await set({ backgroundItemId: prize });
+    expect((await api("DELETE", `/admin/items/ROOM_BACKGROUND/${prize}`, host.token)).status).toBe(403); // staff only
+    expect((await api("DELETE", `/admin/items/ROOM_BACKGROUND/${prize}`, adm.token)).body).toEqual({ ok: true });
+    expect((await api("GET", `/rooms/${roomId}`, host.token)).body).toMatchObject({ backgroundItemId: null, backgroundUrl: defArt });
+    expect((await api("GET", "/mall", host.token)).body.items.some((i: any) => i.id === prize)).toBe(false);
+    expect((await api("DELETE", `/admin/items/ROOM_BACKGROUND/${prize}`, adm.token)).status).toBe(404);
   });
 });
 

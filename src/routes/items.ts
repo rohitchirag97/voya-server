@@ -1,4 +1,6 @@
 import { Hono } from "hono";
+import { emitToRoom } from "../io";
+import { getSnapshot } from "../services/rooms";
 import { z } from "zod";
 import { eq, or } from "drizzle-orm";
 import { db } from "../db";
@@ -6,7 +8,7 @@ import { users } from "../db/schema";
 import { json, requireAuth, type Env } from "../http";
 import { AppError } from "../lib/errors";
 import { can, requirePerm } from "../services/roles";
-import { createItem, giftOptions, giveToUser, listItems, recentGrants, revokeGrant, updateItem, type ItemKind } from "../services/items";
+import { createItem, deleteBackground, giftOptions, giveToUser, listItems, recentGrants, revokeGrant, updateItem, type ItemKind } from "../services/items";
 import { normalizeSpecialId } from "../services/specialIds";
 import { rewardItem } from "./events";
 
@@ -74,6 +76,12 @@ itemRoutes.get("/admin/items", async (c) => c.json({ items: await listItems() })
 itemRoutes.post("/admin/items/:kind{BADGE|AVATAR_FRAME|CARD_DECOR|CHAT_BUBBLE|ENTRY_EFFECT|SEAT_SKIN|ROOM_BACKGROUND}", async (c) => {
   const id = await createItem({ kind: c.req.param("kind") as ItemKind, ...(await itemForm(c)) });
   return c.json({ id }, 201);
+});
+
+// Delete a room background (other kinds can only be hidden). Rooms using it switch to the default now.
+itemRoutes.delete("/admin/items/ROOM_BACKGROUND/:id", async (c) => {
+  for (const roomId of await deleteBackground(c.req.param("id").slice(0, 64))) emitToRoom(roomId, "room:state", await getSnapshot(roomId));
+  return c.json({ ok: true });
 });
 
 itemRoutes.patch("/admin/items/:kind{BADGE|AVATAR_FRAME|CARD_DECOR|CHAT_BUBBLE|ENTRY_EFFECT|SEAT_SKIN|ROOM_BACKGROUND}/:id", async (c) => {
