@@ -932,6 +932,13 @@
       "when": 1796974804352,
       "tag": "0132_gift_pair_index",
       "breakpoints": true
+    },
+    {
+      "idx": 133,
+      "version": "7",
+      "when": 1796985845341,
+      "tag": "0133_level_badge_zero",
+      "breakpoints": true
     }
   ]
 }

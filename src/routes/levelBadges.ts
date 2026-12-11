@@ -15,7 +15,7 @@ levelBadgeRoutes.use("/admin/level-badges/*", requireAuth, requirePerm("items.ma
 
 const levelOf = (raw: string | null | undefined) => {
   const n = Number(raw);
-  if (!Number.isInteger(n) || n < 1 || n > 1000) throw new AppError("VALIDATION_ERROR", 400, "Level 1 to 1000");
+  if (!Number.isInteger(n) || n < 0 || n > 1000) throw new AppError("VALIDATION_ERROR", 400, "Level 0 to 1000");
   return n;
 };
 

@@ -604,7 +604,7 @@ export const levelBadges = pgTable(
     h: integer("h").notNull(),
     updatedAt: ts("updated_at").notNull().defaultNow(),
   },
-  (t) => [check("level_badge_level", sql`${t.level} between 1 and 1000`)],
+  (t) => [check("level_badge_level", sql`${t.level} between 0 and 1000`)],
 );
 
 // Profile badges. Artwork is SVG markup in the DB, so new badges need no app release.
