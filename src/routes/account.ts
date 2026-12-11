@@ -295,7 +295,7 @@ account.get("/cosmetics", async (c) =>
     await db
       .select({ id: cosmetics.id, kind: cosmetics.kind, name: cosmetics.name, svg: cosmetics.svg, svga: cosmetics.svga, style: cosmetics.style, minSvip: cosmetics.minSvip, exclusive: cosmetics.exclusive })
       .from(cosmetics)
-      .where(and(eq(cosmetics.enabled, true), lte(cosmetics.minSvip, TOP_TIER)))
+      .where(and(eq(cosmetics.enabled, true), lte(cosmetics.minSvip, TOP_TIER), ne(cosmetics.kind, "ROOM_BACKGROUND"))) // backgrounds: room settings
       .orderBy(asc(cosmetics.kind), asc(cosmetics.sortOrder)),
   ),
 );
@@ -456,7 +456,7 @@ async function profileOf(u: typeof users.$inferSelect, me: string) {
     online: (isMe || u.showLastSeen || svip < SVIP_PERKS.privacy) && isOnline(u.id), // app open right now (hidden if they chose so, while SVIP4+)
     lastSeenAt: isMe || u.showLastSeen || svip < SVIP_PERKS.privacy ? u.lastSeenAt : null, // when they were last around (shown when not online)
     week: await weeklyGiftStats(u.id), // gift contribution / charisma since Monday
-    relationships: await relationshipsOf(u.id), // active CPs (Love, Best friends, Brother/Sister)
+    relationships: await relationshipsOf(u.id), // active CPs (Love, Best friends, Siblings)
     family: (await myFamily(u.id)).family, // { familyId, name, role } or null
     isMe,
     visitors: isMe ? visitorCount!.n : undefined, // private: only the owner sees visitor numbers

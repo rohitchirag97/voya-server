@@ -20,6 +20,7 @@ import * as songs from "../services/songs";
 import * as covers from "../services/covers";
 import * as video from "../services/video";
 import * as rooms from "../services/rooms";
+import { assertCustomAllowed, backgroundsFor } from "../services/roomBackgrounds";
 import { AppError } from "../lib/errors";
 import { store } from "./posts";
 import * as cashfree from "../services/cashfree";
@@ -69,6 +70,7 @@ const settingsSchema = z
   .object({
     title: z.string().trim().min(1).max(60),
     background: z.enum(rooms.ROOM_BACKGROUNDS),
+    backgroundItemId: z.string().min(1).max(64), // a picture from the admin panel (GET /rooms/:id/backgrounds)
     showEntry: z.boolean(),
     giftAnimations: z.boolean(),
     noScreenshots: z.boolean(),
@@ -89,10 +91,19 @@ roomRoutes.post("/rooms/:roomId/cover", async (c) => {
   return c.json(await rooms.updateSettings(c.get("user"), id, { coverUrl: `/v1/uploads/${name}` }));
 });
 
+// The background pictures this room may use (for its owner: level, SVIP, owned items), locked ones with the reason,
+// and whether its owner may upload their own photo. Owner and admins only.
+roomRoutes.get("/rooms/:roomId/backgrounds", async (c) => {
+  const id = roomId(c);
+  await rooms.assertRoomAdmin(id, c.get("user").id);
+  return c.json(await backgroundsFor((await rooms.getRoom(id)).hostUserId));
+});
+
 // Custom room background: a JPEG/PNG (multipart "file"). Owner and admins only; picking a preset afterwards replaces it.
 roomRoutes.post("/rooms/:roomId/background", async (c) => {
   const id = roomId(c);
   await rooms.assertRoomAdmin(id, c.get("user").id); // before storing anything
+  await assertCustomAllowed((await rooms.getRoom(id)).hostUserId); // own photos are for SVIP owners
   const form = await c.req.formData().catch(() => null);
   const file = form?.get("file");
   if (!(file instanceof File)) throw new AppError("FILE_REQUIRED", 400, "Choose a photo");

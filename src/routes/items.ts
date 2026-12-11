@@ -16,7 +16,7 @@ export const itemRoutes = new Hono<Env>();
 itemRoutes.use("/admin/items", requireAuth, requirePerm("items.manage"));
 itemRoutes.use("/admin/items/*", requireAuth, requirePerm("items.manage"));
 
-const KINDS = ["BADGE", "AVATAR_FRAME", "CARD_DECOR", "CHAT_BUBBLE", "ENTRY_EFFECT", "SEAT_SKIN"] as const;
+const KINDS = ["BADGE", "AVATAR_FRAME", "CARD_DECOR", "CHAT_BUBBLE", "ENTRY_EFFECT", "SEAT_SKIN", "ROOM_BACKGROUND"] as const;
 const colour = z.string().regex(/^#[0-9a-fA-F]{6}$/, "Colour as #RRGGBB");
 const fields = z.object({
   name: z.string().trim().min(1).max(40),
@@ -32,6 +32,10 @@ const fields = z.object({
   edge: z.coerce.number().min(0).max(100).optional(), // profile cards: where the card's top edge crosses the art, % from its top
   mallPrice: z.coerce.number().int().min(1).max(100_000_000).optional(), // coins; "" = not for sale
   mallDays: z.coerce.number().int().min(1).max(3650).optional(), // "" = forever
+  // Room backgrounds: who may use it, and the level or SVIP tier when that's the rule.
+  access: z.enum(["everyone", "level", "svip", "owned"]).optional(),
+  accessAt: z.coerce.number().int().min(1).max(1000).optional(),
+  isDefault: z.enum(["true", "false"]).optional(), // room backgrounds
 });
 
 // Multipart: name, description (badges), flags, bubble colours (from, to, border, text), and up to two files ("art", or
@@ -40,8 +44,9 @@ export async function itemForm(c: { req: { formData: () => Promise<FormData> } }
   const form = await c.req.formData().catch(() => null);
   if (!form) throw new AppError("VALIDATION_ERROR", 400, "Send the item as a form");
   const str = (k: string) => (typeof form.get(k) === "string" ? (form.get(k) as string) : undefined);
-  const parsed = fields.safeParse({ name: str("name"), description: str("description"), enabled: str("enabled"), forPrize: str("forPrize"), forMall: str("forMall"), internal: str("internal"), from: str("from"), to: str("to"), border: str("border"), text: str("text"), edge: str("edge") || undefined, mallPrice: str("mallPrice") || undefined, mallDays: str("mallDays") || undefined });
+  const parsed = fields.safeParse({ name: str("name"), description: str("description"), enabled: str("enabled"), forPrize: str("forPrize"), forMall: str("forMall"), internal: str("internal"), from: str("from"), to: str("to"), border: str("border"), text: str("text"), edge: str("edge") || undefined, mallPrice: str("mallPrice") || undefined, mallDays: str("mallDays") || undefined, access: str("access") || undefined, accessAt: str("accessAt") || undefined, isDefault: str("isDefault") });
   if (!parsed.success) throw new AppError("VALIDATION_ERROR", 400, parsed.error.issues[0]?.message ?? "Check the item's details");
+  if ((parsed.data.access === "level" || parsed.data.access === "svip") && !parsed.data.accessAt) throw new AppError("VALIDATION_ERROR", 400, "Enter the level or SVIP tier it needs");
   const f = parsed.data;
   const files = ["art", "image", "svga"].flatMap((k) => form.getAll(k)).filter((f): f is File => f instanceof File && f.size > 0);
   return {
@@ -53,6 +58,8 @@ export async function itemForm(c: { req: { formData: () => Promise<FormData> } }
     internal: f.internal === undefined ? undefined : f.internal === "true",
     bubble: f.from && f.to && f.border && f.text ? { from: f.from, to: f.to, border: f.border, text: f.text } : undefined,
     edge: f.edge,
+    access: f.access ? { who: f.access, at: f.accessAt ?? 0 } : undefined,
+    isDefault: f.isDefault === undefined ? undefined : f.isDefault === "true",
     // Mall price: only sent by the Items form (both fields; an empty one clears it).
     mall: form.has("mallPrice") ? { price: f.mallPrice ?? null, days: f.mallDays ?? null } : undefined,
     // Sorted into picture and animation by what they really are (services/items.ts artwork).
@@ -64,12 +71,12 @@ export async function itemForm(c: { req: { formData: () => Promise<FormData> } }
 
 itemRoutes.get("/admin/items", async (c) => c.json({ items: await listItems() }));
 
-itemRoutes.post("/admin/items/:kind{BADGE|AVATAR_FRAME|CARD_DECOR|CHAT_BUBBLE|ENTRY_EFFECT|SEAT_SKIN}", async (c) => {
+itemRoutes.post("/admin/items/:kind{BADGE|AVATAR_FRAME|CARD_DECOR|CHAT_BUBBLE|ENTRY_EFFECT|SEAT_SKIN|ROOM_BACKGROUND}", async (c) => {
   const id = await createItem({ kind: c.req.param("kind") as ItemKind, ...(await itemForm(c)) });
   return c.json({ id }, 201);
 });
 
-itemRoutes.patch("/admin/items/:kind{BADGE|AVATAR_FRAME|CARD_DECOR|CHAT_BUBBLE|ENTRY_EFFECT|SEAT_SKIN}/:id", async (c) => {
+itemRoutes.patch("/admin/items/:kind{BADGE|AVATAR_FRAME|CARD_DECOR|CHAT_BUBBLE|ENTRY_EFFECT|SEAT_SKIN|ROOM_BACKGROUND}/:id", async (c) => {
   const kind = c.req.param("kind") as (typeof KINDS)[number];
   await updateItem(kind, c.req.param("id").slice(0, 64), await itemForm(c));
   return c.json({ ok: true });

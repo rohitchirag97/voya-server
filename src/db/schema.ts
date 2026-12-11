@@ -44,7 +44,7 @@ export const participantRole = pgEnum("participant_role", ["HOST", "MODERATOR", 
 export const presenceStatus = pgEnum("presence_status", ["CONNECTED", "DISCONNECTED", "LEFT", "REMOVED"]);
 export const messageType = pgEnum("message_type", ["USER", "SYSTEM"]);
 
-export const cosmeticKind = pgEnum("cosmetic_kind", ["AVATAR_FRAME", "CARD_DECOR", "CHAT_BUBBLE", "ENTRY_EFFECT", "SEAT_SKIN"]);
+export const cosmeticKind = pgEnum("cosmetic_kind", ["AVATAR_FRAME", "CARD_DECOR", "CHAT_BUBBLE", "ENTRY_EFFECT", "SEAT_SKIN", "ROOM_BACKGROUND"]);
 
 // Profile decorations. The artwork is SVG markup stored here, so new items need no app release.
 export const cosmetics = pgTable("cosmetics", {
@@ -61,6 +61,10 @@ export const cosmetics = pgTable("cosmetics", {
   enabled: boolean("enabled").notNull().default(true),
   // SVIP tier needed to equip and show it (0 = anyone). A lapsed tier hides the item until earned again.
   minSvip: integer("min_svip").notNull().default(0),
+  // Room backgrounds: the room owner's level needed to use it (0 = any level).
+  minLevel: integer("min_level").notNull().default(0),
+  // Room backgrounds: the one every room shows until its owner picks another (one at a time; usable by everyone).
+  isDefault: boolean("is_default").notNull().default(false),
   // Items made in the admin panel (Items): only people who own one (user_cosmetics, until it expires) can wear it.
   exclusive: boolean("exclusive").notNull().default(false),
   forPrize: boolean("for_prize").notNull().default(false), // offered as an event prize
@@ -222,6 +226,8 @@ export const rooms = pgTable(
     // Room settings (owner/admins): backdrop preset, "X joined" notices, full-screen gift effects + banners.
     background: text("background").notNull().default("night"),
     backgroundUrl: text("background_url"), // a custom photo backdrop (wins over the preset); null = use the preset
+    // A background picture from the admin panel (Items > Room backgrounds), if one is chosen (wins over the preset).
+    backgroundItemId: text("background_item_id").references(() => cosmetics.id),
     showEntry: boolean("show_entry").notNull().default(true),
     giftAnimations: boolean("gift_animations").notNull().default(true),
     notice: text("notice").notNull().default(""), // written by the owner/admins, read by everyone in the room; "" = none

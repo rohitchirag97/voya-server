@@ -8,7 +8,7 @@ import { rateLimit } from "../lib/rateLimit";
 // item" ticked and a price. One price buys `mallDays` days (null = forever); buying again while you own it adds the
 // days on. Bought items are owned like prizes (user_cosmetics), so they show in Menu > Style to wear.
 
-export const MALL_KINDS = ["AVATAR_FRAME", "CARD_DECOR", "CHAT_BUBBLE", "ENTRY_EFFECT", "SEAT_SKIN"] as const;
+export const MALL_KINDS = ["AVATAR_FRAME", "CARD_DECOR", "CHAT_BUBBLE", "ENTRY_EFFECT", "SEAT_SKIN", "ROOM_BACKGROUND"] as const;
 const forSale = and(
   eq(cosmetics.enabled, true),
   eq(cosmetics.forMall, true),

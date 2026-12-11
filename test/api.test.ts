@@ -15,6 +15,7 @@ import { setOfficialId, setSpecialId } from "../src/services/specialIds";
 import { decideCoinSeller } from "../src/services/sellers";
 import { levelInfo, levelOf, loadLevels, maxLevel, xpToReach } from "../src/lib/levels";
 import { maskHidden, tierFor } from "../src/services/svip";
+import { sweepBackgrounds } from "../src/services/rooms";
 import * as ludo from "../src/services/ludo";
 import * as chat from "../src/services/chat";
 import { announceDoneTasks } from "../src/services/tasks";
@@ -4260,6 +4261,7 @@ describe("room background photo and owner info", () => {
     };
 
     expect((await upload(guest.token)).body.error.code).toBe("NOT_ROOM_ADMIN");
+    await db.execute(sql`insert into svip_grants (user_id, tier, expires_at, source) values (${host.id}, 1, now() + interval '1 day', 'test')`); // own photos: SVIP owners
     const set = await upload(host.token);
     expect(set.status).toBe(200);
     const url = set.body.backgroundUrl;
@@ -4959,6 +4961,74 @@ describe("svip designs", () => {
     await db.execute(sql`update svip_assets set svga = 'games/fx/svip/entry/1.svga' where kind = 'entry' and tier = 1`);
     await db.execute(sql`insert into svip_assets (kind, tier, svga) values ('name', 4, 'games/fx/svip/name/4.svga') on conflict do nothing`);
     await db.execute(sql`update cosmetics set name = 'SVIP2 Frame', svga = 'games/fx/svip/frame/2.svga' where id = 'svip2_frame'`);
+  });
+});
+
+describe("room backgrounds", () => {
+  test("panel pictures for everyone, from a level, from SVIP or owned; own photos need SVIP; lapsed ones go back to default", async () => {
+    const png = () => new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, ...new Array(64).fill(0)])], "bg.png", { type: "image/png" });
+    const send = async (token: string, path: string, fields: Record<string, string | File>) => {
+      const f = new FormData();
+      for (const [k, v] of Object.entries(fields)) f.append(k, v);
+      const r = await fetch(`${base}/v1${path}`, { method: "POST", headers: { authorization: `Bearer ${token}` }, body: f });
+      return { status: r.status, body: (await r.json()) as any };
+    };
+    const adm = await signup("bgadm");
+    await db.execute(sql`update users set staff_role = 'ADMIN' where id = ${adm.id}`);
+    const add = async (name: string, access: string, accessAt = "") =>
+      (await send(adm.token, "/admin/items/ROOM_BACKGROUND", { name, art: png(), access, ...(accessAt && { accessAt }), ...(access === "owned" && { forPrize: "true", forMall: "true", mallPrice: "500" }) })).body.id as string;
+    const free = await add("Free sky", "everyone");
+    const lvl = await add("Level 20 gold", "level", "20");
+    const vip = await add("SVIP garden", "svip", "1");
+    const prize = await add("Prize castle", "owned");
+    expect((await send(adm.token, "/admin/items/ROOM_BACKGROUND", { name: "No rule", art: png(), access: "level" })).status).toBe(400);
+
+    // The default: every room that hasn't picked one shows it; one default at a time; everyone may pick it.
+    const first = (await send(adm.token, "/admin/items/ROOM_BACKGROUND", { name: "Old default", art: png(), access: "everyone", isDefault: "true" })).body.id;
+    const def = (await send(adm.token, "/admin/items/ROOM_BACKGROUND", { name: "Default stars", art: png(), access: "owned", isDefault: "true" })).body.id;
+    const items = (await api("GET", "/admin/items", adm.token)).body.items;
+    expect([items.find((i: any) => i.id === first).isDefault, items.find((i: any) => i.id === def).isDefault]).toEqual([false, true]);
+    const defArt = "/" + items.find((i: any) => i.id === def).svga;
+
+    const { host, roomId } = await liveRoom();
+    expect((await api("GET", `/rooms/${roomId}`, host.token)).body).toMatchObject({ backgroundItemId: null, backgroundUrl: defArt });
+    const guest = await joined(roomId, "bgguest");
+    expect((await api("GET", `/rooms/${roomId}/backgrounds`, guest.token)).body.error.code).toBe("NOT_ROOM_ADMIN");
+    expect((await api("GET", `/rooms/${roomId}/backgrounds`, host.token)).body.items[0]).toMatchObject({ id: def, isDefault: true, locked: null });
+    const list = async () => (await api("GET", `/rooms/${roomId}/backgrounds`, host.token)).body;
+    const lock = async (id: string) => (await list()).items.find((i: any) => i.id === id)?.locked;
+    expect((await list()).custom).toBe(false);
+    expect([await lock(free), await lock(lvl), await lock(vip), await lock(prize)]).toEqual([null, "Level 20", "SVIP1", "In the Mall"]);
+    // backgrounds stay out of the wearable catalog and the SVIP page
+    expect((await api("GET", "/cosmetics", host.token)).body.some((c: any) => c.id === free)).toBe(false);
+
+    const set = (body: object) => api("PATCH", `/rooms/${roomId}/settings`, host.token, body);
+    const ok = await set({ backgroundItemId: free });
+    expect(ok.body).toMatchObject({ backgroundItemId: free, backgroundUrl: expect.stringMatching(/^\/games\/items\/.+\.png$/) });
+    expect((await set({ backgroundItemId: lvl })).body.error.code).toBe("BACKGROUND_LOCKED");
+    await db.execute(sql`update users set xp = ${xpToReach(20)} where id = ${host.id}`);
+    expect((await set({ backgroundItemId: lvl })).status).toBe(200);
+
+    // Own photo and SVIP pictures: SVIP owners only (also when an admin of the room does it)
+    expect((await send(host.token, `/rooms/${roomId}/background`, { file: png() })).body.error.code).toBe("SVIP_REQUIRED");
+    expect((await set({ backgroundItemId: vip })).body.error.code).toBe("BACKGROUND_LOCKED");
+    await db.execute(sql`insert into svip_grants (user_id, tier, expires_at, source) values (${host.id}, 1, now() + interval '1 day', 'test')`);
+    expect((await list()).custom).toBe(true);
+    expect((await set({ backgroundItemId: vip })).status).toBe(200);
+    await sweepBackgrounds();
+    expect((await api("GET", `/rooms/${roomId}`, host.token)).body.backgroundItemId).toBe(vip); // still allowed: kept
+
+    // SVIP runs out: the sweep puts the room back on the default
+    await db.execute(sql`update svip_grants set expires_at = now() - interval '1 minute' where user_id = ${host.id}`);
+    await sweepBackgrounds();
+    expect((await api("GET", `/rooms/${roomId}`, host.token)).body).toMatchObject({ background: "night", backgroundUrl: defArt, backgroundItemId: null }); // back on the default
+
+    // Prize/Mall backgrounds: owned ones unlock; on sale in the Mall
+    expect((await api("GET", "/mall", host.token)).body.items.some((i: any) => i.id === prize && i.kind === "ROOM_BACKGROUND")).toBe(true);
+    await db.execute(sql`insert into user_cosmetics (user_id, cosmetic_id, expires_at) values (${host.id}, ${prize}, now() + interval '1 day')`);
+    expect(await lock(prize)).toBeNull();
+    expect((await set({ backgroundItemId: prize })).status).toBe(200);
+    expect((await set({ backgroundItemId: def })).status).toBe(200); // the default, picked again
   });
 });
 

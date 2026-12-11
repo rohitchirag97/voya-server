@@ -1,5 +1,5 @@
 import { Hono } from "hono";
-import { and, asc, eq, gt } from "drizzle-orm";
+import { and, asc, eq, gt, ne } from "drizzle-orm";
 import { db } from "../db";
 import { cosmetics, cpEntryEffects, svipAssets, type SvipFxKind } from "../db/schema";
 import { CP_MAX_LEVEL } from "../lib/cpLevels";
@@ -39,7 +39,7 @@ svipRoutes.get("/svip/assets", async (c) => {
 svipRoutes.get("/admin/svip", async (c) =>
   c.json({
     assets: await db.select().from(svipAssets).orderBy(asc(svipAssets.kind), asc(svipAssets.tier)),
-    items: await db.select().from(cosmetics).where(gt(cosmetics.minSvip, 0)).orderBy(asc(cosmetics.minSvip), asc(cosmetics.kind)),
+    items: await db.select().from(cosmetics).where(and(gt(cosmetics.minSvip, 0), ne(cosmetics.kind, "ROOM_BACKGROUND"))).orderBy(asc(cosmetics.minSvip), asc(cosmetics.kind)), // SVIP backgrounds live in Items
     cpEntry: await db.select().from(cpEntryEffects).orderBy(asc(cpEntryEffects.level)),
     cpMaxLevel: CP_MAX_LEVEL,
   }),

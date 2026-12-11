@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { inflateSync } from "node:zlib";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
-import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, lte, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, lte, ne, or, sql } from "drizzle-orm";
 import { config } from "../config";
 import { db, isUniqueViolation } from "../db";
 import { adminGrants, badges, cosmetics, giftBag, giftCatalog, notices, specialIdVouchers, svipGrants, userCosmetics, users, walletAccounts, walletLedger, type RewardItem, type User } from "../db/schema";
@@ -17,7 +17,7 @@ import { normalizeSpecialId } from "./specialIds";
 // kind of item, direct grants by the owner, Special ID vouchers, and expiry.
 
 export const ITEM_FILES_DIR = () => join(config.uploadsDir, "items");
-export type ItemKind = "BADGE" | "AVATAR_FRAME" | "CARD_DECOR" | "CHAT_BUBBLE" | "ENTRY_EFFECT" | "SEAT_SKIN";
+export type ItemKind = "BADGE" | "AVATAR_FRAME" | "CARD_DECOR" | "CHAT_BUBBLE" | "ENTRY_EFFECT" | "SEAT_SKIN" | "ROOM_BACKGROUND";
 const now = () => new Date();
 const until = (days: number | null) => (days === null ? null : new Date(Date.now() + days * 86_400_000));
 
@@ -158,18 +158,21 @@ export type ItemInput = {
   mall?: { price: number | null; days: number | null };
   lockedArt?: File | null; // seat skins: the locked seat's own art (an SVGA or a picture) // Mall price in coins (null = not for sale) and days it lasts (null = forever)
   minSvip?: number; // an SVIP item (admin panel > SVIP): free to wear from this tier up, never owned
+  // Room backgrounds: who may use it. everyone; from a level; from an SVIP tier; or owned only (prizes, Mall).
+  access?: { who: "everyone" | "level" | "svip" | "owned"; at: number };
+  isDefault?: boolean; // room backgrounds: every room's background until its owner picks one (one at a time)
 };
 
 // Everything the panel can pick from, newest first within each kind.
 export async function listItems() {
   const [b, c] = await Promise.all([
     db.select().from(badges).orderBy(desc(badges.createdAt)),
-    db.select().from(cosmetics).where(eq(cosmetics.exclusive, true)).orderBy(desc(cosmetics.createdAt)),
+    db.select().from(cosmetics).where(or(eq(cosmetics.exclusive, true), eq(cosmetics.kind, "ROOM_BACKGROUND"))).orderBy(desc(cosmetics.createdAt)),
   ]);
   const flags = (x: { forPrize: boolean; forMall: boolean; internal: boolean; enabled: boolean }) => ({ forPrize: x.forPrize, forMall: x.forMall, internal: x.internal, enabled: x.enabled });
   return [
     ...b.map((x) => ({ kind: "BADGE" as ItemKind, id: x.id, name: x.name, description: x.description, svg: x.svg, svga: x.svga, style: null, ...flags(x) })),
-    ...c.map((x) => ({ kind: x.kind as ItemKind, id: x.id, name: x.name, description: "", svg: x.svg, svga: x.svga, style: x.style, mallPrice: x.mallPrice, mallDays: x.mallDays, ...flags(x) })),
+    ...c.map((x) => ({ kind: x.kind as ItemKind, id: x.id, name: x.name, description: "", svg: x.svg, svga: x.svga, style: x.style, mallPrice: x.mallPrice, mallDays: x.mallDays, exclusive: x.exclusive, minLevel: x.minLevel, minSvip: x.minSvip, isDefault: x.isDefault, ...flags(x) })),
   ];
 }
 
@@ -184,6 +187,13 @@ export const giftOptions = () =>
     .then((rows) => rows.map((g) => ({ ...g, kind: "GIFT" as const, enabled: true, forPrize: true, name: `${g.name} (${g.coinPrice.toLocaleString("en-IN")} coins)` })));
 
 // Internal-only items can't also be prizes or Mall items.
+// A room background's "who may use it" as columns: owned only is an exclusive item (prizes, Mall); the rest are free
+// to use from a level or an SVIP tier (0 = everyone).
+const accessCols = (a: ItemInput["access"]) => ({
+  exclusive: a?.who === "owned",
+  minLevel: a?.who === "level" ? a.at : 0,
+  minSvip: a?.who === "svip" ? a.at : 0,
+});
 const placement = (i: Pick<ItemInput, "forPrize" | "forMall" | "internal">) =>
   i.internal ? { internal: true, forPrize: false, forMall: false } : { internal: false, forPrize: !!i.forPrize, forMall: !!i.forMall };
 
@@ -197,12 +207,16 @@ export async function createItem(i: ItemInput) {
     if (i.kind === "AVATAR_FRAME" && !art.svg && !art.svga) throw new AppError("FILE_REQUIRED", 400, "Upload the frame's image or animation");
     if ((i.kind === "CARD_DECOR" || i.kind === "ENTRY_EFFECT" || i.kind === "SEAT_SKIN") && !art.svg && !art.svga) throw new AppError("FILE_REQUIRED", 400, "Upload its artwork (SVGA, PNG or WebP)");
     if (i.kind === "CHAT_BUBBLE" && !i.bubble) throw new AppError("VALIDATION_ERROR", 400, "Pick the bubble's colours");
-    await db.insert(cosmetics).values({ id, kind: i.kind, name: i.name, svg: art.svg ?? "", svga: art.svga ?? null, style: await itemStyle(i), exclusive: !i.minSvip, minSvip: i.minSvip ?? 0, ...placement(i), ...(i.mall && { mallPrice: i.mall.price, mallDays: i.mall.days }), sortOrder: 1000 });
+    if (i.kind === "ROOM_BACKGROUND" && !art.svga) throw new AppError("FILE_REQUIRED", 400, "Upload the background picture (JPEG, PNG or WebP)");
+    const who = i.kind === "ROOM_BACKGROUND" ? { ...accessCols(i.access), isDefault: !!i.isDefault } : { exclusive: !i.minSvip, minSvip: i.minSvip ?? 0 };
+    if (i.kind === "ROOM_BACKGROUND" && i.isDefault) await db.update(cosmetics).set({ isDefault: false }).where(eq(cosmetics.kind, "ROOM_BACKGROUND"));
+    await db.insert(cosmetics).values({ id, kind: i.kind, name: i.name, svg: art.svg ?? "", svga: art.svga ?? null, style: await itemStyle(i), ...who, ...placement(i), ...(i.mall && { mallPrice: i.mall.price, mallDays: i.mall.days }), sortOrder: 1000 });
   }
   return id;
 }
 
 export async function updateItem(kind: ItemKind, id: string, i: Omit<ItemInput, "kind">) {
+  if (kind === "ROOM_BACKGROUND" && i.isDefault) await db.update(cosmetics).set({ isDefault: false }).where(and(eq(cosmetics.kind, "ROOM_BACKGROUND"), ne(cosmetics.id, id))); // one default
   const art = await artwork({ ...i, kind });
   const files: { svg?: string; svga?: string } = { ...(art.svg && { svg: art.svg }), ...(art.svga && { svga: art.svga }) };
   // A profile card uploaded before cards kept their shape: read it from its stored animation when it's next saved.
@@ -223,7 +237,7 @@ export async function updateItem(kind: ItemKind, id: string, i: Omit<ItemInput, 
           .returning({ id: badges.id })
       : await db
           .update(cosmetics)
-          .set({ name: i.name, ...(i.enabled !== undefined && { enabled: i.enabled }), ...(i.bubble && { style: bubbleStyle({ ...i, kind }) }), ...(kind === "CARD_DECOR" && i.edge !== undefined && { style: { edge: i.edge } }), ...(kind === "SEAT_SKIN" && i.lockedArt && { style: (await lockedStyle({ kind, lockedArt: i.lockedArt }))! }), ...(i.mall && { mallPrice: i.mall.price, mallDays: i.mall.days }), ...flags, ...files })
+          .set({ name: i.name, ...(kind === "ROOM_BACKGROUND" && i.access && accessCols(i.access)), ...(kind === "ROOM_BACKGROUND" && i.isDefault !== undefined && { isDefault: i.isDefault }), ...(i.enabled !== undefined && { enabled: i.enabled }), ...(i.bubble && { style: bubbleStyle({ ...i, kind }) }), ...(kind === "CARD_DECOR" && i.edge !== undefined && { style: { edge: i.edge } }), ...(kind === "SEAT_SKIN" && i.lockedArt && { style: (await lockedStyle({ kind, lockedArt: i.lockedArt }))! }), ...(i.mall && { mallPrice: i.mall.price, mallDays: i.mall.days }), ...flags, ...files })
           .where(and(eq(cosmetics.id, id), eq(cosmetics.kind, kind)))
           .returning({ id: cosmetics.id });
   if (!rows.length) throw new AppError("NOT_FOUND", 404, "No such item");
@@ -238,6 +252,11 @@ async function artwork(i: ItemInput) {
   const anim = files.find((_, k) => kinds[k] === "svga");
   const image = pic ? await saveItemFile(pic, "image") : null;
   const svga = anim ? await saveItemFile(anim, "svga") : null;
+  if (i.kind === "ROOM_BACKGROUND") {
+    // A full-screen picture behind the room: kept as the file (the app shows it like an owner's photo). No SVGA.
+    if (svga) throw new AppError("BAD_MEDIA", 400, "Room backgrounds are pictures (JPEG, PNG or WebP), not SVGA");
+    return { svg: null, svga: image };
+  }
   const box = { AVATAR_FRAME: [200, 200], CARD_DECOR: [400, 160], CHAT_BUBBLE: [44, 26], BADGE: [100, 100], ENTRY_EFFECT: [100, 100], SEAT_SKIN: [100, 100] }[i.kind] as [number, number];
   if (i.kind === "BADGE") {
     // Badges keep their own shape (often wide): 100 high, as wide as the art; the picture is never cropped.
@@ -442,7 +461,7 @@ export const runItemSweep = (ms = 60_000) => setInterval(() => sweepExpired().ca
 
 // ---------- direct grants (owner) ----------
 
-const KIND_NAME: Record<string, string> = { AVATAR_FRAME: "frame", CARD_DECOR: "profile card", CHAT_BUBBLE: "chat bubble", ENTRY_EFFECT: "entry effect", SEAT_SKIN: "seat skin" };
+const KIND_NAME: Record<string, string> = { AVATAR_FRAME: "frame", CARD_DECOR: "profile card", CHAT_BUBBLE: "chat bubble", ENTRY_EFFECT: "entry effect", SEAT_SKIN: "seat skin", ROOM_BACKGROUND: "room background" };
 // "5,000 coins + Gold ring frame (30 days) + Special ID of your choice".
 export async function itemsText(items: RewardItem[]) {
   const L = await itemLabels({ badges: items.flatMap((i) => (i.type === "BADGE" ? [i.id] : [])), items: items.flatMap((i) => (i.type === "ITEM" ? [i.id] : [])) });

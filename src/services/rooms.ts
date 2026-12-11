@@ -14,6 +14,7 @@ import { assertNotSvipProtected, avatarSql, frameSql, isHiddenIdentity, SVIP_PER
 import { MYSTERY_NAME } from "../lib/mystery";
 import { cancelOpenPks, pkActive } from "./live";
 import { pushDm } from "./dmPush";
+import { accessOf, assertBackgroundAllowed, assertCustomAllowed, CUSTOM_BACKGROUND_SVIP, DEFAULT_BACKGROUND, lockReason } from "./roomBackgrounds";
 
 const ZEGO_TOKEN_TTL_S = 3600;
 type Room = typeof rooms.$inferSelect;
@@ -69,7 +70,7 @@ export async function getSnapshot(roomId: string) {
   const room = await getRoom(roomId);
   const pkLive = !!room.pk && new Date(room.pk.endsAt) > new Date();
   if (room.pk && !pkLive) await finishPk(room.id, room.pk.startedAt); // overdue (missed timer)
-  const [seats, participants, admins, [owner], level, [skin]] = await Promise.all([
+  const [seats, participants, admins, [owner], level, [skin], [bgItem]] = await Promise.all([
     getSeats(roomId),
     db
       .select({ ...userSummary, role: roomParticipants.role, presence: roomParticipants.presence })
@@ -86,6 +87,13 @@ export async function getSnapshot(roomId: string) {
       .from(users)
       .innerJoin(cosmetics, and(eq(cosmetics.id, users.seatSkinId), eq(cosmetics.enabled, true)))
       .where(eq(users.id, room.hostUserId)),
+    // A background picture from the admin panel (the sweep takes it off if the owner loses it); with nothing chosen,
+    // the default one (panel: Items > Room backgrounds), if set.
+    room.backgroundItemId
+      ? db.select({ art: cosmetics.svga }).from(cosmetics).where(eq(cosmetics.id, room.backgroundItemId))
+      : room.backgroundUrl
+        ? []
+        : db.select({ art: cosmetics.svga }).from(cosmetics).where(and(eq(cosmetics.kind, "ROOM_BACKGROUND"), eq(cosmetics.isDefault, true), eq(cosmetics.enabled, true))).limit(1),
   ]);
   return {
     roomId: room.id,
@@ -107,7 +115,9 @@ export async function getSnapshot(roomId: string) {
     charisma: await charismaState(room.id, room.charismaStartedAt),
     pk: pkLive ? await pkState(room.id, room.pk) : null,
     background: room.background,
-    backgroundUrl: room.backgroundUrl, // custom photo backdrop, if set (wins over `background`)
+    // The picture drawn over the preset: a panel background (older apps show it like a photo) or the owner's own photo.
+    backgroundUrl: bgItem?.art ? `/${bgItem.art}` : room.backgroundUrl,
+    backgroundItemId: room.backgroundItemId,
     owner: owner ?? null,
     seatSkin: skin ?? null,
     createdAt: room.createdAt,
@@ -141,6 +151,7 @@ export type RoomSettings = {
   coverUrl?: string;
   background?: (typeof ROOM_BACKGROUNDS)[number];
   backgroundUrl?: string | null;
+  backgroundItemId?: string;
   showEntry?: boolean;
   giftAnimations?: boolean;
   noScreenshots?: boolean;
@@ -158,6 +169,12 @@ const PRIVACY_NOTICE: Record<RoomPrivacy, string> = {
 // Owner and admins change the room's settings; everyone in the room gets the new snapshot. Only the fields sent change.
 export async function updateSettings(actor: User, roomId: string, settings: RoomSettings) {
   const { password, ...patch } = settings;
+  // What the room may wear depends on its owner (their level, SVIP and items), also when an admin picks.
+  if (patch.backgroundItemId || patch.backgroundUrl) {
+    const { hostUserId } = await getRoom(roomId);
+    if (patch.backgroundItemId) await assertBackgroundAllowed(hostUserId, patch.backgroundItemId);
+    if (patch.backgroundUrl) await assertCustomAllowed(hostUserId);
+  }
   // Hash before taking the room lock (it's deliberately slow).
   const passwordHash = password ? await Bun.password.hash(password) : undefined;
   const before = await db.transaction(async (tx) => {
@@ -167,7 +184,10 @@ export async function updateSettings(actor: User, roomId: string, settings: Room
     if (privacy === "LOCKED" && !passwordHash && !room.passwordHash) throw new AppError("PASSWORD_NEEDED", 400, "Set a 4-digit password to lock the room");
     const set = {
       ...patch,
-      ...(patch.background && { backgroundUrl: null }), // picking a preset replaces a custom photo
+      // One backdrop at a time: a preset, a panel picture or a photo replaces the others.
+      ...(patch.background && { backgroundUrl: null, backgroundItemId: null }),
+      ...(patch.backgroundItemId && { backgroundUrl: null }),
+      ...(patch.backgroundUrl && { backgroundItemId: null }),
       ...(passwordHash && { passwordHash }),
       ...(patch.privacy && patch.privacy !== "LOCKED" && { passwordHash: null }), // the old password doesn't carry over
     };
@@ -184,6 +204,32 @@ export async function updateSettings(actor: User, roomId: string, settings: Room
   if (patch.noScreenshots !== undefined && patch.noScreenshots !== before.noScreenshots)
     await systemMessage(roomId, `${actor.displayName} turned screenshot protection ${patch.noScreenshots ? "on" : "off"}`, { kind: "ROOM_SCREENSHOTS", userId: actor.id });
   return snap;
+}
+
+// Every minute (with the item sweep): rooms whose owner no longer has what their background needs (SVIP ran out, a
+// prize background expired, the picture was switched off) go back to the default preset.
+export async function sweepBackgrounds() {
+  const custom = await db
+    .select({ id: rooms.id, hostUserId: rooms.hostUserId, url: rooms.backgroundUrl, itemId: rooms.backgroundItemId, status: rooms.status })
+    .from(rooms)
+    .where(or(sql`${rooms.backgroundUrl} is not null`, sql`${rooms.backgroundItemId} is not null`));
+  if (!custom.length) return;
+  const items = new Map(
+    (await db.select({ id: cosmetics.id, enabled: cosmetics.enabled, exclusive: cosmetics.exclusive, minLevel: cosmetics.minLevel, minSvip: cosmetics.minSvip, forMall: cosmetics.forMall, isDefault: cosmetics.isDefault }).from(cosmetics).where(eq(cosmetics.kind, "ROOM_BACKGROUND"))).map((i) => [i.id, i]),
+  );
+  const access = new Map<string, Awaited<ReturnType<typeof accessOf>>>();
+  for (const r of custom) {
+    const a = access.get(r.hostUserId) ?? (await accessOf(r.hostUserId));
+    access.set(r.hostUserId, a);
+    const item = r.itemId ? items.get(r.itemId) : undefined;
+    const ok = r.itemId ? !!item && !lockReason(item, a) : a.svip >= CUSTOM_BACKGROUND_SVIP;
+    if (ok) continue;
+    await db.transaction(async (tx) => {
+      await tx.update(rooms).set({ background: DEFAULT_BACKGROUND, backgroundUrl: null, backgroundItemId: null }).where(eq(rooms.id, r.id));
+      await bumpVersion(tx, r.id);
+    });
+    if (r.status === "LIVE") emitToRoom(r.id, "room:state", await getSnapshot(r.id));
+  }
 }
 
 // Who may join: anyone already in (reconnecting), the owner and room admins always; else PUBLIC anyone,

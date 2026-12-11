@@ -39,7 +39,7 @@ async function assertCanPair(tx: Tx, a: string, b: string, type: CpType) {
       .from(cpPairs)
       .where(and(involves(id), eq(cpPairs.type, type), isNull(cpPairs.endedAt)));
     if (row!.n >= CP_TYPES[type].max) {
-      const slot = type === "LOVE" ? "Love CP" : type === "BESTIE" ? "Best friend" : "Brother/Sister";
+      const slot = type === "LOVE" ? "Love CP" : type === "BESTIE" ? "Best friend" : "Siblings";
       throw new AppError("CP_LIMIT", 409, `${id === a ? "You have" : "They have"} no free ${slot} slot`);
     }
   }
