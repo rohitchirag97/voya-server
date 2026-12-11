@@ -18,7 +18,6 @@ export const CP_TYPES = {
 } as const satisfies Record<CpType, { max: number; price: number; gift: string }>;
 export const SIBLING_LABELS = ["BROTHER", "SISTER"] as const;
 export const PROPOSAL_TTL_MS = 48 * 3600_000;
-export const LOVE_COOLDOWN_MS = 7 * 24 * 3600_000; // after a Love CP ends, before either person can start a new one
 
 type Proposal = typeof cpProposals.$inferSelect;
 const pairOf = (x: string, y: string) => (x < y ? [x, y] : [y, x]) as [string, string];
@@ -42,13 +41,6 @@ async function assertCanPair(tx: Tx, a: string, b: string, type: CpType) {
     if (row!.n >= CP_TYPES[type].max) {
       const slot = type === "LOVE" ? "Love CP" : type === "BESTIE" ? "Best friend" : "Brother/Sister";
       throw new AppError("CP_LIMIT", 409, `${id === a ? "You have" : "They have"} no free ${slot} slot`);
-    }
-    if (type === "LOVE") {
-      const [recent] = await tx
-        .select({ id: cpPairs.id })
-        .from(cpPairs)
-        .where(and(involves(id), eq(cpPairs.type, "LOVE"), gte(cpPairs.endedAt, new Date(Date.now() - LOVE_COOLDOWN_MS))));
-      if (recent) throw new AppError("CP_COOLDOWN", 409, `${id === a ? "You" : "They"} ended a Love CP less than 7 days ago`);
     }
   }
 }
@@ -263,7 +255,7 @@ export async function awardTogether() {
   return rows.length;
 }
 
-// Either person can end it, any time. A Love CP ending starts both people's 7-day cooldown.
+// Either person can end it, any time. Both can pair again straight away.
 export async function endPair(user: User, pairId: string) {
   const [p] = await db
     .update(cpPairs)

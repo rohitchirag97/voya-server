@@ -3467,24 +3467,23 @@ describe("CP relationships", () => {
     expect(await coins(poor.token)).toBe(980);
   });
 
-  test("a full slot at accept time is refused; ending a Love starts a 7-day cooldown; blocking ends the CP and refunds", async () => {
+  test("a full slot at accept time is refused; after ending a Love both can pair again at once; blocking ends the CP and refunds", async () => {
     const [a, b, c, d] = [await signup("cpg"), await signup("cph"), await signup("cpi"), await signup("cpj")];
-    for (const u of [a, b, c, d]) await fund(u.id, 50000);
+    for (const u of [a, b, c, d]) await fund(u.id, 200000);
     // b gets two Love requests; accepting one fills b's slot, so the other can't be accepted (it stays open to decline)
     const fromA = (await propose(a, b, "LOVE")).body.proposal;
     const fromC = (await propose(c, b, "LOVE")).body.proposal;
     expect((await api("POST", `/cp/proposals/${fromA.id}/accept`, b.token)).status).toBe(200);
     expect((await api("POST", `/cp/proposals/${fromC.id}/accept`, b.token)).body.error.code).toBe("CP_LIMIT");
     expect((await api("POST", `/cp/proposals/${fromC.id}/decline`, b.token)).status).toBe(200);
-    expect(await coins(c.token)).toBe(50000);
+    expect(await coins(c.token)).toBe(200000);
 
     const pairId = (await rels(a, a))[0].pairId;
     expect((await api("DELETE", `/cp/pairs/${pairId}`, c.token)).status).toBe(404); // not theirs
     expect((await api("DELETE", `/cp/pairs/${pairId}`, b.token)).status).toBe(200);
     expect(await rels(a, a)).toEqual([]);
-    expect((await propose(a, d, "LOVE")).body.error.code).toBe("CP_COOLDOWN");
-    expect((await propose(d, b, "LOVE")).body.error).toMatchObject({ code: "CP_COOLDOWN", message: "They ended a Love CP less than 7 days ago" });
-    expect((await propose(a, d, "BESTIE")).status).toBe(201); // the cooldown is Love only
+    expect((await propose(a, d, "LOVE")).status).toBe(201); // no cooldown
+    expect((await propose(d, b, "LOVE")).status).toBe(201);
 
     const p = (await propose(c, d, "SIBLING", "BROTHER")).body.proposal;
     expect((await api("POST", `/cp/proposals/${p.id}/accept`, d.token)).status).toBe(200);
@@ -3493,7 +3492,7 @@ describe("CP relationships", () => {
     await api("POST", `/users/${a.id}/block`, c.token);
     expect(await rels(c, c)).toEqual([expect.objectContaining({ type: "SIBLING", label: "BROTHER" })]); // c–d untouched
     expect((await api("GET", `/dm/${c.id}`, a.token)).body.messages[0].cp.status).toBe("CANCELLED");
-    expect(await coins(c.token)).toBe(50000 - 990);
+    expect(await coins(c.token)).toBe(200000 - 9900); // the Brother/Sister price
     expect((await propose(a, c, "BESTIE")).body.error.code).toBe("BLOCKED");
   });
 });
