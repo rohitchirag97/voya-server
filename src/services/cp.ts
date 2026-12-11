@@ -1,6 +1,6 @@
 import { and, asc, desc, eq, gte, inArray, isNull, lt, or, sql } from "drizzle-orm";
 import { db, type Tx } from "../db";
-import { blocks, cpEntryEffects, follows, cpPairs, cpPointsDaily, cpProposals, directMessages, roomParticipants, rooms, roomSeats, users, walletAccounts, walletLedger, type User } from "../db/schema";
+import { blocks, cpEntryEffects, giftTransactions, follows, cpPairs, cpPointsDaily, cpProposals, directMessages, roomParticipants, rooms, roomSeats, users, walletAccounts, walletLedger, type User } from "../db/schema";
 import { CP_POINTS, cpLevel } from "../lib/cpLevels";
 import { io, userChannel } from "../io";
 import { AppError } from "../lib/errors";
@@ -297,7 +297,12 @@ export async function relationshipsOf(userId: string) {
     .from(cpPairs)
     .innerJoin(users, eq(users.id, partner))
     .where(and(involves(userId), isNull(cpPairs.endedAt)))
-    .orderBy(asc(cpPairs.createdAt))
+    // The Love CP first, then whoever has gifted this user the most (their top supporter), then the oldest pair.
+    .orderBy(
+      sql`${cpPairs.type} = 'LOVE' desc`,
+      sql`(select coalesce(sum(${giftTransactions.coinsDebited}), 0) from ${giftTransactions} where ${giftTransactions.recipientId} = ${userId} and ${giftTransactions.senderId} = ${partner}) desc`,
+      asc(cpPairs.createdAt),
+    )
     .then((rows) => rows.map(({ intimacy, ...r }) => ({ ...r, level: cpLevel(intimacy) })));
 }
 

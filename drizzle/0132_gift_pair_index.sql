@@ -1,0 +1,1 @@
+CREATE INDEX "gift_tx_pair" ON "gift_transactions" USING btree ("recipient_id","sender_id");

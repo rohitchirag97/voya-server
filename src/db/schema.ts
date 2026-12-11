@@ -506,6 +506,7 @@ export const giftTransactions = pgTable(
     index("gift_tx_room_time").on(t.roomId, t.createdAt), // room charisma sums
     index("gift_tx_recipient_time").on(t.recipientId, t.createdAt), // weekly charisma on profiles
     index("gift_tx_sender_time").on(t.senderId, t.createdAt), // monthly family contribution
+    index("gift_tx_pair").on(t.recipientId, t.senderId), // what each CP partner gave, to order relationships
   ],
 );
 

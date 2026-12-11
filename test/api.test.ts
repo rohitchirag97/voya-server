@@ -3378,6 +3378,24 @@ describe("CP relationships", () => {
   };
   const rels = async (viewer: { token: string }, who: { id: string }) => (await api("GET", `/users/${who.id}`, viewer.token)).body.relationships as any[];
 
+  test("relationships list the Love CP first, then whoever gifted them the most", async () => {
+    const { roomId } = await liveRoom();
+    const [u, lover, early, fan] = [await signup("cpoa"), await signup("cpob"), await signup("cpoc"), await signup("cpod")];
+    for (const x of [u, lover, early, fan]) await fund(x.id, 200_000);
+    const pair = async (from: typeof u, type: string) =>
+      expect((await api("POST", `/cp/proposals/${(await propose(from, u, type)).body.proposal.id}/accept`, u.token)).status).toBe(200);
+    await pair(early, "BESTIE");
+    await pair(fan, "BESTIE");
+    await pair(lover, "LOVE");
+    const gift = (from: typeof u, to: typeof u, coins: number, key: string) =>
+      db.execute(sql`insert into gift_transactions (sender_id, recipient_id, gift_id, room_id, recipient_seat_index, quantity, coins_debited, idempotency_key)
+        values (${from.id}, ${to.id}, 'chai', ${roomId}, 0, 1, ${coins}, ${key})`);
+    await gift(fan, u, 500, "o1");
+    await gift(early, u, 100, "o2");
+    await gift(u, early, 9999, "o3"); // what u gave doesn't count: it's who supports u
+    expect((await rels(u, u)).map((r) => r.user.userId)).toEqual([lover.id, fan.id, early.id]);
+  });
+
   test("only friends (each follows the other) can send a CP request", async () => {
     const [a, b] = [await signup("cpfa"), await signup("cpfb")];
     await fund(a.id, 100_000);
