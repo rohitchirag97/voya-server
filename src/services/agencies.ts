@@ -227,6 +227,39 @@ export async function approve(owner: User, userId: string) {
   return ownerView(owner);
 }
 
+// The owner hands the agency to someone else (found by their ID in the app), who runs it from now on, this month's
+// totals included. They can't already run an agency or host in another one; their own pending request lapses, and a
+// host of this agency stops being a host. The old owner is out of the agency.
+export async function handover(owner: User, toUserId: string) {
+  assertCanParticipate(owner);
+  rateLimit(`agencyHandover:${owner.id}`, 5, 60_000);
+  const a = await ownedActive(owner);
+  if (toUserId === owner.id) throw new AppError("CANNOT_TARGET_SELF", 400, "You already run this agency");
+  const [to] = await db.select({ status: users.status }).from(users).where(eq(users.id, toUserId));
+  if (to?.status !== "ACTIVE") throw new AppError("USER_NOT_FOUND", 404, "This account can't take over the agency");
+  await assertNotOwner(toUserId).catch(() => {
+    throw new AppError("ALREADY_OWNER", 409, "They already run an agency");
+  });
+  const [host] = await db.select().from(agencyHosts).where(eq(agencyHosts.userId, toUserId));
+  if (host && host.agencyId !== a.id && (host.status === "ACTIVE" || host.status === "LEAVING")) throw new AppError("OWNER_IS_HOST", 409, "They host for another agency. They must leave it first.");
+  try {
+    await db.transaction(async (tx) => {
+      if (host) await tx.delete(agencyHosts).where(eq(agencyHosts.userId, toUserId));
+      await tx.update(agencies).set({ ownerId: toUserId }).where(eq(agencies.id, a.id));
+    });
+  } catch (e) {
+    throw isUniqueViolation(e) ? new AppError("ALREADY_OWNER", 409, "They already run an agency") : e;
+  }
+  await revokeBadge(owner.id, BADGE);
+  await grantBadge(toUserId, BADGE, null);
+  const [msg] = await db
+    .insert(directMessages)
+    .values({ senderId: owner.id, recipientId: toUserId, body: `🏢 ${owner.displayName ?? "The owner"} handed the agency "${a.name}" over to you. You run it now.` })
+    .returning();
+  pushDm(msg!, owner);
+  return { ownerId: toUserId };
+}
+
 // Turn down an application, take back an invite, or remove a host.
 export async function removePerson(owner: User, userId: string) {
   const a = await openAgencyOf(owner.id);

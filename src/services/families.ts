@@ -178,6 +178,31 @@ export async function disband(user: User, familyId: string) {
   if (!gone) throw new AppError("NOT_FAMILY_OWNER", 403, "Only the owner can do that");
 }
 
+// The owner hands the family to another member (found by their ID in the app): they become the owner, the old owner
+// stays on as an admin and can then leave like anyone else.
+export async function handover(user: User, familyId: string, toUserId: string) {
+  assertCanParticipate(user);
+  rateLimit(`familyHandover:${user.id}`, 5, 60_000);
+  if ((await roleIn(familyId, user.id)) !== "OWNER") throw new AppError("NOT_FAMILY_OWNER", 403, "Only the owner can do that");
+  if (toUserId === user.id) throw new AppError("CANNOT_TARGET_SELF", 400, "You already own this family");
+  if ((await roleIn(familyId, toUserId)) === null) throw new AppError("NOT_IN_FAMILY", 404, "They must join your family first");
+  const [to] = await db.select({ status: users.status }).from(users).where(eq(users.id, toUserId));
+  if (to?.status !== "ACTIVE") throw new AppError("USER_NOT_FOUND", 404, "This account can't take over the family");
+  const name = await db.transaction(async (tx) => {
+    const [f] = await tx.update(families).set({ ownerId: toUserId }).where(and(eq(families.id, familyId), eq(families.ownerId, user.id))).returning();
+    if (!f) throw new AppError("NOT_FAMILY_OWNER", 403, "Only the owner can do that");
+    await tx.update(familyMembers).set({ role: "OWNER" }).where(eq(familyMembers.userId, toUserId));
+    await tx.update(familyMembers).set({ role: "ADMIN" }).where(eq(familyMembers.userId, user.id));
+    return f.name;
+  });
+  const [msg] = await db
+    .insert(directMessages)
+    .values({ senderId: user.id, recipientId: toUserId, body: `🏠 ${user.displayName ?? "The owner"} handed the family "${name}" over to you. You're the owner now.` })
+    .returning();
+  pushDm(msg!, user);
+  return { ownerId: toUserId };
+}
+
 export async function assertManager(user: User, familyId: string) {
   const mine = await roleIn(familyId, user.id);
   if (mine !== "OWNER" && mine !== "ADMIN") throw new AppError("NOT_FAMILY_ADMIN", 403, "Only the owner and admins can do that");

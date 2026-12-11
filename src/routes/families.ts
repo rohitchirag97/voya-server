@@ -38,6 +38,7 @@ familyRoutes.post("/families/:id/requests/:userId", async (c) => {
   await families.answerRequest(c.get("user"), id(c), member(c), b.accept);
   return c.json({ accepted: b.accept });
 });
+familyRoutes.post("/families/:id/handover", async (c) => c.json(await families.handover(c.get("user"), id(c), (await json(c, z.object({ userId: schemas.uuid }))).userId)));
 familyRoutes.post("/families/:id/leave", async (c) => (await families.leave(c.get("user"), id(c)), c.json({ left: true })));
 
 // Family image: JPEG/PNG (multipart "file"), owner or admin. Checked before storing, so refused uploads leave no file.

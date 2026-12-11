@@ -27,5 +27,6 @@ agencyRoutes.post("/agencies/owned/invite", async (c) => {
   const b = await json(c, z.object({ user: z.string().trim().min(1).max(40) }));
   return c.json(await agencies.invite(c.get("user"), await findUserByRef(b.user)));
 });
+agencyRoutes.post("/agencies/owned/handover", async (c) => c.json(await agencies.handover(c.get("user"), (await json(c, z.object({ userId: schemas.uuid }))).userId)));
 agencyRoutes.post("/agencies/owned/people/:userId/approve", async (c) => c.json(await agencies.approve(c.get("user"), userId(c))));
 agencyRoutes.delete("/agencies/owned/people/:userId", async (c) => c.json(await agencies.removePerson(c.get("user"), userId(c))));

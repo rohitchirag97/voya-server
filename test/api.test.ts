@@ -3499,6 +3499,25 @@ describe("CP relationships", () => {
 });
 
 describe("Families", () => {
+  test("the owner hands the family to a member, who becomes owner; the old owner stays as an admin", async () => {
+    const [owner, member, outsider] = [await signup("hfown"), await signup("hfmem"), await signup("hfout")];
+    await setCoins(owner.id, 60_000);
+    const fid = (await api("POST", "/families", owner.token, { name: "Handed" })).body.familyId;
+    expect((await api("POST", `/families/${fid}/join`, member.token)).body).toEqual({ joined: true });
+    const hand = (by: { token: string }, to: { id: string }) => api("POST", `/families/${fid}/handover`, by.token, { userId: to.id });
+
+    expect((await hand(member, owner)).body.error.code).toBe("NOT_FAMILY_OWNER");
+    expect((await hand(owner, owner)).body.error.code).toBe("CANNOT_TARGET_SELF");
+    expect((await hand(owner, outsider)).body.error.code).toBe("NOT_IN_FAMILY");
+    expect((await hand(owner, member)).body).toEqual({ ownerId: member.id });
+
+    const fam = (await api("GET", `/families/${fid}`, owner.token)).body;
+    expect(fam.family.ownerId).toBe(member.id);
+    expect((await api("GET", "/families/me", member.token)).body.family.role).toBe("OWNER");
+    expect((await api("GET", "/families/me", owner.token)).body.family.role).toBe("ADMIN");
+    expect((await api("POST", `/families/${fid}/leave`, owner.token)).body).toEqual({ left: true }); // free to quit now
+  });
+
   test("pages still open once gift totals pass the 32-bit limit (over 214 crore coins)", async () => {
     const { roomId, host } = await liveRoom();
     await setCoins(host.id, 60_000);
@@ -3708,6 +3727,27 @@ describe("Daily and weekly tasks", () => {
 describe("Agencies", () => {
   const badgeIds = async (id: string, token: string) => ((await api("GET", `/users/${id}`, token)).body.badges as any[]).map((b) => b.id);
   const mine = async (u: { token: string }) => (await api("GET", "/agencies/me", u.token)).body;
+
+  test("the owner hands the agency over: the new owner runs it and gets the badge; a host taking over stops hosting", async () => {
+    const [adm, owner, host, other] = [await signup("hoadm"), await signup("hoown"), await signup("hohost"), await signup("hooth")];
+    await db.execute(sql`update users set staff_role = 'ADMIN' where id = ${adm.id}`);
+    const { agencyId } = (await api("POST", "/admin/agencies", adm.token, { owner: owner.handle, name: "Passed On" })).body;
+    await api("POST", "/admin/agencies", adm.token, { owner: other.handle, name: "Their Own" });
+    await api("POST", `/agencies/${agencyId}/apply`, host.token);
+    await api("POST", `/agencies/owned/people/${host.id}/approve`, owner.token);
+    const hand = (by: { token: string }, to: { id: string }) => api("POST", "/agencies/owned/handover", by.token, { userId: to.id });
+
+    expect((await hand(host, owner)).body.error.code).toBe("NOT_AGENCY_OWNER");
+    expect((await hand(owner, owner)).body.error.code).toBe("CANNOT_TARGET_SELF");
+    expect((await hand(owner, other)).body.error.code).toBe("ALREADY_OWNER");
+    expect((await hand(owner, host)).body).toEqual({ ownerId: host.id });
+
+    expect((await mine(host))).toMatchObject({ owned: { agencyId }, membership: null });
+    expect((await mine(owner)).owned).toBeNull();
+    expect(await badgeIds(host.id, other.token)).toContain("agency_owner");
+    expect(await badgeIds(owner.id, other.token)).not.toContain("agency_owner");
+    expect((await api("GET", "/agencies/owned", host.token)).status).toBe(200);
+  });
 
   test("staff create, suspend and close; hosts apply or accept invites; the owner approves; one agency each", async () => {
     const [adm, owner, h1, h2, h3] = [await signup("agadm"), await signup("agown"), await signup("agh1"), await signup("agh2"), await signup("agh3")];
