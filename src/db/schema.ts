@@ -158,6 +158,9 @@ export const userSessions = pgTable("user_sessions", {
   refreshTokenHash: text("refresh_token_hash").notNull().unique(),
   expiresAt: ts("expires_at").notNull(),
   revokedAt: ts("revoked_at"),
+  // "app": a phone. One per account: signing in on another phone ends it (replacedAt set). "web": the website.
+  client: text("client").notNull().default("app"),
+  replacedAt: ts("replaced_at"),
   createdAt: createdAt(),
 });
 

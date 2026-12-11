@@ -1,9 +1,10 @@
-import { and, eq, gt, isNull, or, sql } from "drizzle-orm";
+import { and, eq, gt, isNull, ne, or, sql } from "drizzle-orm";
 import { createHash, createHmac, randomBytes, randomInt, timingSafeEqual } from "node:crypto";
 import { sign, verify } from "hono/jwt";
 import { config } from "../config";
 import { db, isUniqueViolation } from "../db";
 import { otpCodes, userSessions, users, walletAccounts, walletLedger, type User } from "../db/schema";
+import { io, userChannel } from "../io";
 import { AppError } from "../lib/errors";
 import { rateLimit } from "../lib/rateLimit";
 
@@ -42,13 +43,16 @@ export async function requestOtp(phone: string) {
   return config.env === "test" && !config.apitxtAuthKey ? { devCode: code } : {}; // only `bun test` reads it back
 }
 
-export async function verifyOtp(phone: string, code: string) {
+// Where a sign-in comes from: a phone (one per account) or the website (doesn't count).
+export type Client = "app" | "web";
+
+export async function verifyOtp(phone: string, code: string, client: Client = "app") {
   await checkOtp(phone, code);
-  return signIn({ phone });
+  return signIn({ phone }, client);
 }
 
-export async function verifyGoogle(idToken: string) {
-  return signIn({ googleSub: await googleSub(idToken) });
+export async function verifyGoogle(idToken: string, client: Client = "app") {
+  return signIn({ googleSub: await googleSub(idToken) }, client);
 }
 
 // Adds a second way to sign in to an existing account; each account holds at most one phone and one Google account.
@@ -128,7 +132,7 @@ async function googleSub(idToken: string) {
 }
 
 // Finds or creates the user for a verified identity, then opens a session.
-async function signIn(id: Identity) {
+async function signIn(id: Identity, client: Client) {
   const user = await db.transaction(async (tx) => {
     const existing = () => tx.select().from(users).where("phone" in id ? eq(users.phone, id.phone) : eq(users.googleSub, id.googleSub));
     // Look up first: every insert attempt uses up a public id, even when it conflicts, so logins must not try one.
@@ -148,7 +152,8 @@ async function signIn(id: Identity) {
     return created;
   });
   await assertNotBanned(user);
-  return { user, ...(await createSession(user.id)) };
+  // Official accounts (3-digit official ID, src/db/setOfficialId.ts) are shared by staff: any number of phones.
+  return { user, ...(await createSession(user.id, client === "app" && user.publicId > 999 ? "app" : "web")) };
 }
 
 async function issueTokens(sessionId: string, userId: string) {
@@ -162,20 +167,42 @@ async function issueTokens(sessionId: string, userId: string) {
   return { accessToken, refreshToken, accessTokenExpiresAt: exp };
 }
 
-async function createSession(userId: string) {
+async function createSession(userId: string, client: Client) {
   const [s] = await db
     .insert(userSessions)
-    .values({ userId, refreshTokenHash: randomBytes(32).toString("hex"), expiresAt: new Date() })
+    .values({ userId, client, refreshTokenHash: randomBytes(32).toString("hex"), expiresAt: new Date() })
     .returning();
+  if (client === "app") await signOutOtherPhones(userId, s!.id);
   return issueTokens(s!.id, userId);
 }
+
+// One phone per account: a phone sign-in ends the account's other phone sessions and drops their live connection.
+// Their next request (or refresh) gets SIGNED_IN_ELSEWHERE, and the app goes back to its sign-in screen.
+async function signOutOtherPhones(userId: string, keep: string) {
+  const now = new Date();
+  const ended = await db
+    .update(userSessions)
+    .set({ revokedAt: now, replacedAt: now })
+    .where(and(eq(userSessions.userId, userId), eq(userSessions.client, "app"), isNull(userSessions.revokedAt), ne(userSessions.id, keep)))
+    .returning({ id: userSessions.id });
+  if (!ended.length) return;
+  const ids = new Set(ended.map((e) => e.id));
+  for (const s of await io.in(userChannel(userId)).fetchSockets()) {
+    if (!ids.has(s.data.sessionId)) continue;
+    s.emit("auth:replaced", {});
+    s.disconnect(true);
+  }
+}
+
+const elsewhere = () => new AppError("SIGNED_IN_ELSEWHERE", 401, "Your account was signed in on another phone");
 
 export async function refresh(refreshToken: string) {
   const [s] = await db
     .select()
     .from(userSessions)
-    .where(and(eq(userSessions.refreshTokenHash, sha256(refreshToken)), isNull(userSessions.revokedAt), gt(userSessions.expiresAt, new Date())));
-  if (!s) throw new AppError("UNAUTHORIZED", 401);
+    .where(and(eq(userSessions.refreshTokenHash, sha256(refreshToken)), gt(userSessions.expiresAt, new Date())));
+  if (s?.replacedAt) throw elsewhere();
+  if (!s || s.revokedAt) throw new AppError("UNAUTHORIZED", 401);
   const [u] = await db.select().from(users).where(eq(users.id, s.userId));
   if (u) await assertNotBanned(u); // a banned phone learns why (and until when) here, not just "signed out"
   return issueTokens(s.id, s.userId); // rotates the refresh token
@@ -195,10 +222,11 @@ export async function authenticate(token: string | undefined): Promise<{ user: U
     throw new AppError("UNAUTHORIZED", 401);
   }
   const [row] = await db
-    .select({ user: users, revokedAt: userSessions.revokedAt })
+    .select({ user: users, revokedAt: userSessions.revokedAt, replacedAt: userSessions.replacedAt })
     .from(userSessions)
     .innerJoin(users, eq(users.id, userSessions.userId))
     .where(eq(userSessions.id, sid));
+  if (row?.replacedAt) throw elsewhere();
   if (!row || row.revokedAt) throw new AppError("UNAUTHORIZED", 401);
   await assertNotBanned(row.user);
   return { user: row.user, sessionId: sid };

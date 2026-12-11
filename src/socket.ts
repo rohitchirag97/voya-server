@@ -100,7 +100,9 @@ export function runPresenceSweep(ms = 60_000) {
 
 io.use(async (socket, next) => {
   try {
-    socket.data.userId = (await authenticate(socket.handshake.auth?.token)).user.id;
+    const a = await authenticate(socket.handshake.auth?.token);
+    socket.data.userId = a.user.id;
+    socket.data.sessionId = a.sessionId; // a sign-in on another phone disconnects this one (services/auth.ts)
     next();
   } catch {
     next(new Error("UNAUTHORIZED"));

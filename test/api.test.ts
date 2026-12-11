@@ -147,12 +147,13 @@ describe("google sign-in", () => {
       const linked = await api("POST", "/me/link/google", phoneUser.token, { idToken: "tok" });
       expect(linked.status).toBe(200);
       expect(linked.body.googleLinked).toBe(true);
-      // Google now signs in to the same account.
-      expect((await api("POST", "/auth/google", undefined, { idToken: "tok" })).body.user.userId).toBe(phoneUser.id);
+      // Google now signs in to the same account (and, being a new phone sign-in, ends the old one).
+      const viaGoogle = (await api("POST", "/auth/google", undefined, { idToken: "tok" })).body;
+      expect(viaGoogle.user.userId).toBe(phoneUser.id);
       // A second account can't claim the same Google account, and the first can't link another one.
       const other = await signup("linko");
       expect((await api("POST", "/me/link/google", other.token, { idToken: "tok" })).status).toBe(409);
-      expect((await api("POST", "/me/link/google", phoneUser.token, { idToken: "tok" })).status).toBe(409);
+      expect((await api("POST", "/me/link/google", viaGoogle.accessToken, { idToken: "tok" })).status).toBe(409);
     });
 
     await withGoogle({ sub: `gp${Date.now()}` }, async () => {
@@ -167,6 +168,39 @@ describe("google sign-in", () => {
       const { body: otp2 } = await api("POST", "/auth/otp/request", undefined, { phone });
       expect((await api("POST", "/auth/otp/verify", undefined, { phone, code: otp2.devCode })).body.user.userId).toBe(g.user.userId);
     });
+  });
+});
+
+describe("one phone per account", () => {
+  const login = async (phone: string, headers: Record<string, string> = {}) => {
+    const { body: otp } = await api("POST", "/auth/otp/request", undefined, { phone });
+    return (await api("POST", "/auth/otp/verify", undefined, { phone, code: otp.devCode }, headers)).body;
+  };
+
+  test("a sign-in on another phone signs the first out; the website and official accounts don't count", async () => {
+    const phone = `+9197${String(Date.now() % 1e8).padStart(8, "0")}`;
+    const first = await login(phone);
+    const sock = socketFor(first.accessToken);
+    await new Promise((r) => sock.once("connect", () => r(0)));
+    const replaced = new Promise((r) => sock.once("auth:replaced", () => r(true)));
+
+    const second = await login(phone);
+    expect(await replaced).toBe(true);
+    const me = await api("GET", "/me", first.accessToken);
+    expect([me.status, me.body.error.code]).toEqual([401, "SIGNED_IN_ELSEWHERE"]);
+    expect((await api("POST", "/auth/refresh", undefined, { refreshToken: first.refreshToken })).body.error.code).toBe("SIGNED_IN_ELSEWHERE");
+    expect((await api("GET", "/me", second.accessToken)).status).toBe(200);
+
+    // The admin panel / website signs in beside the phone without ending it.
+    const web = await login(phone, { "x-voya-client": "web" });
+    expect((await api("GET", "/me", web.accessToken)).status).toBe(200);
+    expect((await api("GET", "/me", second.accessToken)).status).toBe(200);
+
+    // An official account (3-digit ID) is shared by staff: any number of phones.
+    await db.execute(sql`update users set public_id = 777 where id = ${second.user.userId}`);
+    const third = await login(phone);
+    expect((await api("GET", "/me", second.accessToken)).status).toBe(200);
+    expect((await api("GET", "/me", third.accessToken)).status).toBe(200);
   });
 });
 

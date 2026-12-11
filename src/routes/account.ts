@@ -60,14 +60,17 @@ export const account = new Hono<Env>();
 
 account.post("/auth/otp/request", async (c) => c.json(await requestOtp((await json(c, z.object({ phone }))).phone)));
 
+// The website says so in a header; anything else is a phone (see signOutOtherPhones).
+const clientOf = (c: { req: { header(name: string): string | undefined } }) => (c.req.header("x-voya-client") === "web" ? "web" : "app");
+
 account.post("/auth/otp/verify", async (c) => {
   const b = await json(c, z.object({ phone, code: z.string().regex(/^\d{6}$/) }));
-  const { user, ...tokens } = await verifyOtp(b.phone, b.code);
+  const { user, ...tokens } = await verifyOtp(b.phone, b.code, clientOf(c));
   return c.json({ user: publicUser(user), ...tokens });
 });
 
 account.post("/auth/google", async (c) => {
-  const { user, ...tokens } = await verifyGoogle((await json(c, z.object({ idToken: z.string().min(1).max(4096) }))).idToken);
+  const { user, ...tokens } = await verifyGoogle((await json(c, z.object({ idToken: z.string().min(1).max(4096) }))).idToken, clientOf(c));
   return c.json({ user: publicUser(user), ...tokens });
 });
 
