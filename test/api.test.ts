@@ -3724,6 +3724,56 @@ describe("Daily and weekly tasks", () => {
   });
 });
 
+describe("business team", () => {
+  test("owner → Super Admin → Admin → BD → Agency / Coin seller: adds wait for someone else's approval, then the look is given", async () => {
+    const [owner, sa, ad, bd, ag, cs, approver, nobody] = [await signup("tmown"), await signup("tmsa"), await signup("tmad"), await signup("tmbd"), await signup("tmag"), await signup("tmcs"), await signup("tmapp"), await signup("tmno")];
+    await db.execute(sql`update users set staff_role = null where staff_role = 'OWNER'`);
+    await db.execute(sql`update users set staff_role = 'OWNER' where id = ${owner.id}`);
+    await db.execute(sql`insert into staff_roles (id, name, permissions) values ('TEAMAPP', 'Team approver', '["team.approve"]') on conflict (id) do nothing`);
+    await db.execute(sql`update users set staff_role = 'TEAMAPP' where id = ${approver.id}`);
+    const [{ id: frame }] = (await db.execute(sql`select id from cosmetics where kind = 'AVATAR_FRAME' limit 1`)).rows as any;
+    expect((await api("PUT", "/team/looks/BD", owner.token, { badgeId: "agency_owner", frameId: frame })).status).toBe(200);
+
+    const add = (by: { token: string }, who: { handle: string }, role: string, agencyName?: string) => api("POST", "/team", by.token, { user: who.handle, role, agencyName });
+    const approve = (who: { id: string }, by = approver) => api("POST", `/team/${who.id}/approve`, by.token);
+
+    // The owner's own add needs no approval; nobody else may add at all.
+    expect((await add(nobody, sa, "SUPER_ADMIN")).body.error.code).toBe("TEAM_CANNOT_ADD");
+    expect((await add(owner, sa, "SUPER_ADMIN")).body).toMatchObject({ status: "APPROVED" });
+    // Each level adds only below itself; adds wait, and the adder can't approve their own.
+    expect((await add(sa, ad, "SUPER_ADMIN")).body.error.code).toBe("TEAM_CANNOT_ADD");
+    expect((await add(sa, ad, "ADMIN")).body).toMatchObject({ status: "PENDING" });
+    expect((await add(ad, bd, "BD")).body.error.code).toBe("TEAM_CANNOT_ADD"); // not approved yet
+    expect((await api("POST", `/team/${ad.id}/approve`, nobody.token)).status).toBe(403);
+    expect((await api("GET", "/team/pending", approver.token)).body.pending.map((p: any) => p.userId)).toContain(ad.id);
+    expect((await approve(ad)).body).toMatchObject({ status: "APPROVED" });
+    expect((await add(ad, bd, "BD")).body.status).toBe("PENDING");
+    await approve(bd);
+    expect((await add(bd, ad, "ADMIN")).body.error.code).toBe("TEAM_CANNOT_ADD");
+    expect((await add(bd, ag, "AGENCY")).body.error.code).toBe("AGENCY_NAME_REQUIRED");
+    expect((await add(bd, ag, "AGENCY", "BD Stars")).body.status).toBe("PENDING");
+    expect((await add(bd, cs, "COIN_SELLER")).body.status).toBe("PENDING");
+    expect((await add(ad, cs, "COIN_SELLER")).body.error.code).toBe("ALREADY_IN_TEAM");
+
+    // Approving opens the agency and makes the coin seller; a rejected add can be made again.
+    await approve(ag);
+    expect((await api("GET", "/agencies/me", ag.token)).body.owned).toMatchObject({ name: "BD Stars" });
+    expect((await api("POST", `/team/${cs.id}/reject`, approver.token)).body.rejected).toBe(true);
+    await add(bd, cs, "COIN_SELLER");
+    await approve(cs);
+    expect((await api("GET", "/coin-sellers/me", cs.token)).body.status).toBe("APPROVED");
+
+    // The tree and the look.
+    const mine = (await api("GET", "/team", bd.token)).body;
+    expect(mine).toMatchObject({ me: { role: "BD", status: "APPROVED" }, canAdd: ["AGENCY", "COIN_SELLER"], approver: false });
+    expect(mine.members.map((m: any) => m.role).toSorted()).toEqual(["AGENCY", "COIN_SELLER"]);
+    expect((await api("GET", "/me", bd.token)).body.teamRole).toBe("BD");
+    const [{ f }] = (await db.execute(sql`select avatar_frame_id as f from users where id = ${bd.id}`)).rows as any;
+    expect(f).toBe(frame); // the role's frame, put on
+    expect((await api("GET", "/me", ad.token)).body.teamRole).toBe("ADMIN");
+  });
+});
+
 describe("Agencies", () => {
   const badgeIds = async (id: string, token: string) => ((await api("GET", `/users/${id}`, token)).body.badges as any[]).map((b) => b.id);
   const mine = async (u: { token: string }) => (await api("GET", "/agencies/me", u.token)).body;

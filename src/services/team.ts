@@ -1,0 +1,139 @@
+import { aliasedTable, and, asc, eq, inArray } from "drizzle-orm";
+import { db, isUniqueViolation } from "../db";
+import { agencyHosts, directMessages, teamLooks, teamMembers, userCosmetics, users, type User } from "../db/schema";
+import { AppError } from "../lib/errors";
+import { OWNER_ROLE } from "../lib/permissions";
+import { rateLimit } from "../lib/rateLimit";
+import { createAgency } from "./agencies";
+import { grantBadge } from "./badges";
+import { pushDm } from "./dmPush";
+import { userSummary } from "./rooms";
+import { can } from "./roles";
+import { decideCoinSeller } from "./sellers";
+
+// The business team (schema teamMembers): who may add whom, the approval queue, and each role's badge and frame.
+// shortcut: no commission yet; the tree (parentId) is what it will be worked out from once the rates are decided.
+
+export const TEAM_ROLES = ["SUPER_ADMIN", "ADMIN", "BD", "AGENCY", "COIN_SELLER"] as const;
+export type TeamRole = (typeof TEAM_ROLES)[number];
+export const ROLE_NAMES: Record<TeamRole, string> = { SUPER_ADMIN: "Super Admin", ADMIN: "Admin", BD: "BD", AGENCY: "Agency", COIN_SELLER: "Coin seller" };
+const CAN_ADD: Record<TeamRole | typeof OWNER_ROLE, TeamRole[]> = {
+  OWNER: ["SUPER_ADMIN", "ADMIN", "BD", "AGENCY", "COIN_SELLER"],
+  SUPER_ADMIN: ["ADMIN", "BD", "AGENCY", "COIN_SELLER"],
+  ADMIN: ["BD", "AGENCY", "COIN_SELLER"],
+  BD: ["AGENCY", "COIN_SELLER"],
+  AGENCY: [],
+  COIN_SELLER: [],
+};
+
+const isOwner = (u: Pick<User, "staffRole">) => u.staffRole === OWNER_ROLE;
+const memberOf = async (userId: string) => (await db.select().from(teamMembers).where(eq(teamMembers.userId, userId)))[0];
+
+// What this person may add: the owner anything, an approved member by their role, anyone else nothing.
+async function addable(actor: User): Promise<TeamRole[]> {
+  if (isOwner(actor)) return CAN_ADD.OWNER;
+  const m = await memberOf(actor.id);
+  return m?.status === "APPROVED" ? CAN_ADD[m.role] : [];
+}
+
+const adder = aliasedTable(users, "adder");
+const memberCols = { ...userSummary, publicId: users.publicId, role: teamMembers.role, status: teamMembers.status, agencyName: teamMembers.agencyName, createdAt: teamMembers.createdAt };
+
+export const teamRoleOf = async (userId: string) => {
+  const m = await memberOf(userId);
+  return m?.status === "APPROVED" ? m.role : null;
+};
+
+// My place in the team, what I may add, and the people directly under me (pending ones too).
+export async function myTeam(user: User) {
+  const me = await memberOf(user.id);
+  const members = await db.select(memberCols).from(teamMembers).innerJoin(users, eq(users.id, teamMembers.userId)).where(eq(teamMembers.parentId, user.id)).orderBy(asc(teamMembers.createdAt));
+  return {
+    me: me ? { role: me.role, status: me.status } : null,
+    canAdd: await addable(user),
+    approver: await can(user, "team.approve"),
+    members,
+  };
+}
+
+// Add someone under me. They wait for approval unless I'm the owner.
+export async function add(actor: User, target: User, role: TeamRole, agencyName?: string) {
+  rateLimit(`teamAdd:${actor.id}`, 20, 60_000);
+  if (!(await addable(actor)).includes(role)) throw new AppError("TEAM_CANNOT_ADD", 403, `You can't add a ${ROLE_NAMES[role]}`);
+  if (target.id === actor.id) throw new AppError("CANNOT_TARGET_SELF", 400, "You can't add yourself");
+  if (target.status !== "ACTIVE") throw new AppError("USER_NOT_FOUND", 404);
+  if (role === "AGENCY" && !agencyName?.trim()) throw new AppError("AGENCY_NAME_REQUIRED", 400, "Give the agency a name");
+  if (role === "AGENCY") {
+    const [host] = await db.select({ status: agencyHosts.status }).from(agencyHosts).where(eq(agencyHosts.userId, target.id));
+    if (host?.status === "ACTIVE" || host?.status === "LEAVING") throw new AppError("OWNER_IS_HOST", 409, "They're a host in an agency. They must leave it first.");
+  }
+  try {
+    await db.insert(teamMembers).values({ userId: target.id, role, parentId: isOwner(actor) ? null : actor.id, agencyName: role === "AGENCY" ? agencyName!.trim() : null, addedBy: actor.id });
+  } catch (e) {
+    throw isUniqueViolation(e) ? new AppError("ALREADY_IN_TEAM", 409, "They're already in the team or waiting for approval") : e;
+  }
+  if (isOwner(actor)) return approve(actor, target.id);
+  return { userId: target.id, role, status: "PENDING" as const };
+}
+
+// The approval queue (staff with team.approve): every waiting add, oldest first, with who added them.
+export async function pending() {
+  return db
+    .select({ ...memberCols, addedBy: { userId: adder.id, displayName: adder.displayName, publicId: adder.publicId } })
+    .from(teamMembers)
+    .innerJoin(users, eq(users.id, teamMembers.userId))
+    .innerJoin(adder, eq(adder.id, teamMembers.addedBy))
+    .where(eq(teamMembers.status, "PENDING"))
+    .orderBy(asc(teamMembers.createdAt));
+}
+
+// Approve: an Agency opens, a Coin seller becomes a top seller, and the role's badge and frame are given. Nobody
+// approves their own add (the owner's adds approve themselves in add).
+export async function approve(actor: User, userId: string) {
+  const m = await memberOf(userId);
+  if (!m || m.status !== "PENDING") throw new AppError("NOTHING_TO_APPROVE", 404, "Nothing waiting for this person");
+  if (m.addedBy === actor.id && !isOwner(actor)) throw new AppError("CANNOT_APPROVE_OWN", 403, "Someone else must approve your add");
+  const [target] = await db.select().from(users).where(eq(users.id, userId));
+  if (m.role === "AGENCY") await createAgency(target!, m.agencyName!);
+  if (m.role === "COIN_SELLER") await decideCoinSeller(userId, true);
+  await db.update(teamMembers).set({ status: "APPROVED", decidedBy: actor.id, decidedAt: new Date() }).where(eq(teamMembers.userId, userId));
+  await giveLook(userId, m.role);
+  const [msg] = await db
+    .insert(directMessages)
+    .values({ senderId: m.addedBy, recipientId: userId, body: `🤝 You're now a ${ROLE_NAMES[m.role]} on the VoyaLive team.` })
+    .returning();
+  const [from] = await db.select().from(users).where(eq(users.id, m.addedBy));
+  pushDm(msg!, from!);
+  return { userId, role: m.role, status: "APPROVED" as const };
+}
+
+export async function reject(userId: string) {
+  const [gone] = await db.delete(teamMembers).where(and(eq(teamMembers.userId, userId), eq(teamMembers.status, "PENDING"))).returning();
+  if (!gone) throw new AppError("NOTHING_TO_APPROVE", 404, "Nothing waiting for this person");
+  return { userId, rejected: true };
+}
+
+// ---------- looks ----------
+
+const lookTag = (role: TeamRole) => `team:${role}`; // userCosmetics.fromRole: the frame came with this team role
+
+async function giveLook(userId: string, role: TeamRole) {
+  const [look] = await db.select().from(teamLooks).where(eq(teamLooks.role, role));
+  if (look?.badgeId) await grantBadge(userId, look.badgeId, null);
+  if (look?.frameId) {
+    await db.insert(userCosmetics).values({ userId, cosmeticId: look.frameId, fromRole: lookTag(role) }).onConflictDoNothing();
+    await db.update(users).set({ avatarFrameId: look.frameId }).where(eq(users.id, userId));
+  }
+}
+
+export const looks = () => db.select().from(teamLooks);
+
+// Set a role's badge and frame; everyone already approved in that role gets them now.
+export async function setLook(role: TeamRole, badgeId: string | null, frameId: string | null) {
+  await db.insert(teamLooks).values({ role, badgeId, frameId }).onConflictDoUpdate({ target: teamLooks.role, set: { badgeId, frameId } });
+  const ids = (await db.select({ id: teamMembers.userId }).from(teamMembers).where(and(eq(teamMembers.role, role), eq(teamMembers.status, "APPROVED")))).map((r) => r.id);
+  if (frameId && ids.length) await db.insert(userCosmetics).values(ids.map((userId) => ({ userId, cosmeticId: frameId, fromRole: lookTag(role) }))).onConflictDoNothing();
+  if (badgeId) for (const id of ids) await grantBadge(id, badgeId, null);
+  if (frameId && ids.length) await db.update(users).set({ avatarFrameId: frameId }).where(inArray(users.id, ids));
+  return { role, badgeId, frameId };
+}

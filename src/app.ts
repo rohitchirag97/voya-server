@@ -30,6 +30,7 @@ import { links } from "./routes/links";
 import { cpRoutes } from "./routes/cp";
 import { familyRoutes } from "./routes/families";
 import { agencyRoutes } from "./routes/agencies";
+import { teamRoutes } from "./routes/team";
 import { postRoutes } from "./routes/posts";
 import { roomRoutes } from "./routes/rooms";
 import { support } from "./routes/support";
@@ -148,6 +149,7 @@ app.route("/v1", coinSellerRoutes);
 app.route("/v1", cpRoutes);
 app.route("/v1", familyRoutes);
 app.route("/v1", agencyRoutes);
+app.route("/v1", teamRoutes);
 
 // Heartbeat every 10s, dead after 8s more without a reply: a phone that silently lost its connection is noticed in
 // ~18s (the defaults took up to 45s), so its seat is freed sooner.

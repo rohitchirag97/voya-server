@@ -1,0 +1,35 @@
+import { Hono } from "hono";
+import { z } from "zod";
+import { json, requireAuth, schemas, type Env } from "../http";
+import { findUserByRef } from "../services/auth";
+import { listItems } from "../services/items";
+import { requirePerm } from "../services/roles";
+import * as team from "../services/team";
+
+// The business team (services/team.ts), for the app's My team screen and the panel's Team page.
+export const teamRoutes = new Hono<Env>();
+teamRoutes.use("/team/*", requireAuth);
+teamRoutes.use("/team", requireAuth);
+
+const role = z.enum(team.TEAM_ROLES);
+const userId = (c: { req: { param: (k: "userId") => string } }) => schemas.uuid.parse(c.req.param("userId"));
+
+teamRoutes.get("/team", async (c) => c.json(await team.myTeam(c.get("user"))));
+// user: their profile ID or special ID (the app checks the name first).
+teamRoutes.post("/team", async (c) => {
+  const b = await json(c, z.object({ user: z.string().trim().min(1).max(40), role, agencyName: z.string().trim().min(1).max(40).optional() }));
+  return c.json(await team.add(c.get("user"), await findUserByRef(b.user), b.role, b.agencyName));
+});
+
+teamRoutes.get("/team/pending", requirePerm("team.approve"), async (c) => c.json({ pending: await team.pending() }));
+teamRoutes.post("/team/:userId/approve", requirePerm("team.approve"), async (c) => c.json(await team.approve(c.get("user"), userId(c))));
+teamRoutes.post("/team/:userId/reject", requirePerm("team.approve"), async (c) => c.json(await team.reject(userId(c))));
+
+// With the badges and frames to pick from (made in admin panel > Items).
+teamRoutes.get("/team/looks", requirePerm("team.approve"), async (c) =>
+  c.json({ looks: await team.looks(), items: (await listItems()).filter((i) => i.kind === "BADGE" || i.kind === "AVATAR_FRAME") }),
+);
+teamRoutes.put("/team/looks/:role", requirePerm("roles.manage"), async (c) => {
+  const b = await json(c, z.object({ badgeId: z.string().min(1).max(64).nullable(), frameId: z.string().min(1).max(64).nullable() }));
+  return c.json(await team.setLook(role.parse(c.req.param("role")), b.badgeId, b.frameId));
+});

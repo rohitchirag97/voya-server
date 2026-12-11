@@ -968,6 +968,35 @@ export const hornStats = pgTable("horn_stats", {
 // the owner approves applications. Leaving: the host asks, and it happens when the owner approves or after 3 months
 // with no activity on the account (see services/agencies.ts expireLeaves). Hosts can't leave without the owner otherwise.
 export const agencyStatus = pgEnum("agency_status", ["ACTIVE", "SUSPENDED", "CLOSED"]);
+
+// ---------- business team ----------
+// Who brought whom, for commission later (services/team.ts): Super Admins (made by the owner) add Admins, BDs, Agencies
+// and Coin sellers; Admins add BDs, Agencies and Coin sellers; BDs add Agencies and Coin sellers. Every add waits for
+// staff with "team.approve" (the owner's own adds don't). Approving an Agency opens it (agencyName), a Coin seller
+// becomes a top seller. One row per person; a rejected add is deleted.
+export const teamRole = pgEnum("team_role", ["SUPER_ADMIN", "ADMIN", "BD", "AGENCY", "COIN_SELLER"]);
+export const teamStatus = pgEnum("team_status", ["PENDING", "APPROVED"]);
+export const teamMembers = pgTable(
+  "team_members",
+  {
+    userId: uuid("user_id").primaryKey().references(() => users.id),
+    role: teamRole("role").notNull(),
+    parentId: uuid("parent_id").references(() => users.id), // who they're under; null = added by the owner
+    status: teamStatus("status").notNull().default("PENDING"),
+    agencyName: text("agency_name"), // AGENCY: the agency opened on approval
+    addedBy: uuid("added_by").notNull().references(() => users.id),
+    decidedBy: uuid("decided_by").references(() => users.id),
+    decidedAt: ts("decided_at"),
+    createdAt: createdAt(),
+  },
+  (t) => [index("team_members_parent").on(t.parentId), index("team_members_status").on(t.status)],
+);
+// Each team role's badge and frame (admin panel > Team), given on approval like a staff role's look.
+export const teamLooks = pgTable("team_looks", {
+  role: teamRole("role").primaryKey(),
+  badgeId: text("badge_id").references(() => badges.id),
+  frameId: text("frame_id").references(() => cosmetics.id),
+});
 export const agencyHostStatus = pgEnum("agency_host_status", ["APPLIED", "INVITED", "ACTIVE", "LEAVING"]);
 
 export const agencies = pgTable(
