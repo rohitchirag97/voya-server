@@ -26,7 +26,7 @@ import { userSummary } from "../services/rooms";
 import { store } from "./posts";
 import { decideCoinSeller, listSellers, mint } from "../services/sellers";
 import { setOfficialId, setSpecialId } from "../services/specialIds";
-import { V_TAG_KEYS } from "../lib/vTags";
+import { assertVTag, createVTag, deleteVTag, listVTags, updateVTag } from "../services/vTags";
 
 // Staff console API. OWNER and ADMIN get in; only the OWNER changes staff roles.
 export const admin = new Hono<Env>();
@@ -122,13 +122,21 @@ admin.post("/admin/users/:userId/special-id", requirePerm("users.specialId"), as
   return c.json({ userId: u.id, specialId: u.specialId, specialIdStyle: u.specialIdStyle });
 });
 
-// V tag (verification mark): one kind from lib/vTags.ts, or null to take it off.
+// V tag (verification mark): one of the types below, or null to take it off.
 admin.post("/admin/users/:userId/v-tag", requirePerm("users.vTag"), async (c) => {
-  const { vTag } = await json(c, z.object({ vTag: z.enum(V_TAG_KEYS).nullable() }));
+  const { vTag } = await json(c, z.object({ vTag: z.string().max(40).nullable() }));
+  if (vTag) await assertVTag(vTag);
   const [u] = await db.update(users).set({ vTag, updatedAt: new Date() }).where(eq(users.id, schemas.uuid.parse(c.req.param("userId")))).returning({ userId: users.id, vTag: users.vTag });
   if (!u) throw new AppError("USER_NOT_FOUND", 404);
   return c.json(u);
 });
+
+// V tag types: a name and a colour each (the V itself is always white).
+const vTagBody = z.object({ label: z.string().trim().min(1).max(30), color: z.string().max(7), description: z.string().trim().max(300).default("") });
+admin.get("/admin/v-tags", requirePerm("users.vTag"), async (c) => c.json({ vTags: await listVTags() }));
+admin.post("/admin/v-tags", requirePerm("vTags.manage"), async (c) => c.json(await createVTag(await json(c, vTagBody)), 201));
+admin.patch("/admin/v-tags/:id", requirePerm("vTags.manage"), async (c) => c.json(await updateVTag(c.req.param("id").slice(0, 40), await json(c, vTagBody))));
+admin.delete("/admin/v-tags/:id", requirePerm("vTags.manage"), async (c) => c.json(await deleteVTag(c.req.param("id").slice(0, 40))));
 
 // Staff only: a 3-digit official ID (100-999) in place of the 9-digit one, or null for a regular 9-digit ID again.
 // Special IDs people picked with a voucher: they wait here for approval.

@@ -1776,11 +1776,21 @@ describe("staff console and seller wallets", () => {
     await db.execute(sql`update users set staff_role = 'ADMIN' where id = ${adm.id}`);
     const set = (vTag: string | null, token = adm.token) => api("POST", `/admin/users/${u.id}/v-tag`, token, { vTag });
     expect((await set("SINGER", u.token)).status).toBe(403);
-    expect((await set("ROCKSTAR")).status).toBe(400);
+    expect((await set("ROCKSTAR")).status).toBe(404); // no such type
     expect((await set("SINGER")).body.vTag).toBe("SINGER");
     expect((await api("GET", `/users/${u.id}`, adm.token)).body.vTag).toBe("SINGER");
     expect((await api("GET", "/v-tags", u.token)).body.vTags.map((t: any) => t.key)).toContain("SINGER");
     expect((await set(null)).body.vTag).toBeNull();
+
+    // Types: staff make their own (name + colour); deleting one takes it off everyone who had it.
+    expect((await api("POST", "/admin/v-tags", u.token, { label: "Verified DJ", color: "#112233" })).status).toBe(403);
+    expect((await api("POST", "/admin/v-tags", adm.token, { label: "Verified DJ", color: "blue" })).body.error.code).toBe("BAD_COLOR");
+    const dj = (await api("POST", "/admin/v-tags", adm.token, { label: "Verified DJ", color: "#112233" })).body;
+    expect((await api("PATCH", `/admin/v-tags/${dj.id}`, adm.token, { label: "Verified DJ", color: "#445566", description: "Plays at our parties" })).body.color).toBe("#445566");
+    expect((await set(dj.id)).body.vTag).toBe(dj.id);
+    expect((await api("GET", "/v-tags", u.token)).body.vTags.find((t: any) => t.key === dj.id)).toMatchObject({ label: "Verified DJ", color: "#445566", description: "Plays at our parties" });
+    await api("DELETE", `/admin/v-tags/${dj.id}`, adm.token);
+    expect((await api("GET", `/users/${u.id}`, adm.token)).body.vTag).toBeNull();
   });
 
   test("staff give and remove special ids", async () => {

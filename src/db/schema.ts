@@ -132,7 +132,7 @@ export const users = pgTable(
     // Staff role (null = regular user): a staff_roles id. "OWNER" is the owner's fixed role; the others are made in the
     // admin panel > Roles. Drives what they can do (services/roles.ts) and how they look (tick, badge, frame).
     staffRole: text("staff_role").references((): AnyPgColumn => staffRoles.id),
-    vTag: text("v_tag"), // V tag kind (lib/vTags.ts), given by staff in the admin panel; null = none
+    vTag: text("v_tag").references((): AnyPgColumn => vTags.id, { onDelete: "set null" }), // V tag (admin panel > V tags), given by staff; null = none
     noticesSeenAt: ts("notices_seen_at"), // inbox Notices tile: notices after this are unread
     // About me (all optional). Age and zodiac are worked out from the birthday in the app.
     gender: gender("gender"),
@@ -1397,6 +1397,16 @@ export const adminGrants = pgTable(
 
 // Staff roles, made in the admin panel > Roles: a name and colour, access switches (lib/permissions.ts), and the look
 // everyone in the role gets: the official tick in the role's colour (if showTag), a badge, a frame. "OWNER" is fixed.
+// V tag types (admin panel > V tags): a verification mark's name and colour (the "V" on it is always white).
+export const vTags = pgTable("v_tags", {
+  id: text("id").primaryKey(),
+  label: text("label").notNull(),
+  color: text("color").notNull(),
+  description: text("description").notNull().default(""), // shown when someone taps the tag in the app
+  sortOrder: integer("sort_order").notNull().default(100),
+  createdAt: createdAt(),
+});
+
 export const staffRoles = pgTable("staff_roles", {
   id: text("id").primaryKey(),
   name: text("name").notNull(),

@@ -6,6 +6,7 @@ export const PERMISSIONS = [
   { key: "users.ban", group: "Users", label: "Ban and unban" },
   { key: "users.specialId", group: "Users", label: "Set Special IDs" },
   { key: "users.vTag", group: "Users", label: "Give V tags (verification)" },
+  { key: "vTags.manage", group: "Users", label: "Create and edit V tag types" },
   { key: "specialId.approve", group: "Users", label: "Approve Special IDs people pick with a voucher" },
   { key: "roles.assign", group: "Users", label: "Assign roles" },
   { key: "roles.manage", group: "Users", label: "Create and edit roles" },
