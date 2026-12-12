@@ -16,7 +16,9 @@ import { cancelOpenPks, pkActive } from "./live";
 import { pushDm } from "./dmPush";
 import { accessOf, assertBackgroundAllowed, assertCustomAllowed, CUSTOM_BACKGROUND_SVIP, DEFAULT_BACKGROUND, lockReason } from "./roomBackgrounds";
 
-const ZEGO_TOKEN_TTL_S = 3600;
+// Short on purpose: renewing needs room membership, so someone the room let go (but whose voice link kept going, e.g.
+// an old or modified app) loses the voice within minutes.
+const ZEGO_TOKEN_TTL_S = 300;
 type Room = typeof rooms.$inferSelect;
 const levelSql = sql<number>`(select coalesce(max(${levelThresholds.level}), 0) from ${levelThresholds} where ${levelThresholds.xpRequired} <= ${users.xp})`.mapWith(Number);
 export const userSummary = { userId: users.id, displayName: users.displayName, avatarUrl: avatarSql, gender: users.gender, level: levelSql, staffRole: users.staffRole, svip: svipSql, frameId: frameSql, seatMedal: users.showSeatMedal, specialIdStyle: users.specialIdStyle, system: sql<boolean>`coalesce(${users.phone} = ${SYSTEM_PHONE}, false)` }; // system: the Recharge Notification account
