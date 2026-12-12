@@ -1510,7 +1510,7 @@ export const goatRuns = pgTable(
 );
 
 // Lucky pockets: someone drops coins in a room, split into random shares at drop time (`left`, popped one per grab).
-// Opens 30 s after the drop; whatever nobody grabs within 5 minutes goes back to the sender (services/luckyPocket.ts).
+// Opens at once; whatever nobody grabs within 5 minutes goes back to the sender (services/luckyPocket.ts).
 export const luckyPocketStatus = pgEnum("lucky_pocket_status", ["OPEN", "EMPTY", "REFUNDED"]);
 export const luckyPockets = pgTable(
   "lucky_pockets",

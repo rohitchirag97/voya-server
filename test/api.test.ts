@@ -5570,7 +5570,7 @@ describe("lucky pockets", () => {
     }
   });
 
-  test("drop, wait, grab once each, empty, best luck; leftovers go back after 5 minutes", async () => {
+  test("drop, grab at once, once each, empty, best luck; leftovers go back after 5 minutes", async () => {
     const { host, roomId } = await liveRoom();
     const a = await joined(roomId, "pocketa");
     const b = await joined(roomId, "pocketb");
@@ -5590,8 +5590,6 @@ describe("lucky pockets", () => {
     expect((await api("GET", `/rooms/${roomId}/pockets`, a.token)).body.pockets.map((p: any) => p.id)).toEqual([id]);
 
     const grab = (u: { token: string }) => api("POST", `/pockets/${id}/grab`, u.token);
-    expect((await grab(a)).body.error.code).toBe("POCKET_NOT_OPEN");
-    await db.execute(sql`update lucky_pockets set opens_at = now() - interval '1 second' where id = ${id}`);
     expect((await grab(outsider)).body.error.code).toBe("NOT_IN_ROOM");
     const ga = await grab(a);
     expect(ga.body.amount).toBeGreaterThan(0);
@@ -5616,7 +5614,6 @@ describe("lucky pockets", () => {
 
     // Grabbed to the last share: it's empty, and late comers are told so.
     const e = await drop({ coins: 1000, shares: 5 }, "k2");
-    await db.execute(sql`update lucky_pockets set opens_at = now() where id = ${e.body.pocket.id}`);
     const users = [a, b, host, await joined(roomId, "pocketc"), await joined(roomId, "pocketd")];
     let got = 0;
     for (const u of users) got += (await api("POST", `/pockets/${e.body.pocket.id}/grab`, u.token)).body.amount;

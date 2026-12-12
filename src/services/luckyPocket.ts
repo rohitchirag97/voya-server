@@ -9,9 +9,9 @@ import { assertCanParticipate } from "./auth";
 import { announceToAllRooms } from "./svip";
 import { systemMessage } from "./rooms";
 
-// Lucky pocket: anyone in a room drops 1k–1M coins split into 5–100 random shares. It opens 30 s later; anyone in the
+// Lucky pocket: anyone in a room drops 1k–1M coins split into 5–100 random shares. It opens at once; anyone in the
 // room grabs one share each; whatever is left after 5 minutes goes back to the sender. No platform cut.
-export const POCKET = { minCoins: 1_000, maxCoins: 1_000_000, minShares: 5, maxShares: 100, openAfterMs: 30_000, lastsMs: 5 * 60_000 };
+export const POCKET = { minCoins: 1_000, maxCoins: 1_000_000, minShares: 5, maxShares: 100, openAfterMs: 0, lastsMs: 5 * 60_000 };
 
 type Pocket = typeof luckyPockets.$inferSelect;
 
@@ -98,7 +98,7 @@ export async function dropPocket(user: User, roomId: string, input: { coins: num
 
   const v = view(made.pocket, { userId: user.id, displayName: user.displayName, avatarUrl: user.avatarUrl });
   emitToRoom(roomId, "room:pocket", v);
-  await systemMessage(roomId, `🧧 ${user.displayName ?? "Someone"} dropped a lucky pocket of ${coins.toLocaleString("en-IN")} coins (${shares} shares). It opens in 30 seconds!`, { kind: "LUCKY_POCKET", userId: user.id, pocketId: v.id });
+  await systemMessage(roomId, `🧧 ${user.displayName ?? "Someone"} dropped a lucky pocket of ${coins.toLocaleString("en-IN")} coins (${shares} shares). Tap to grab!`, { kind: "LUCKY_POCKET", userId: user.id, pocketId: v.id });
   announceToAllRooms(user, { kind: "LUCKY_POCKET", roomId, roomTitle: room.title, coins });
   return { pocket: v, balance: made.balance, replayed: false };
 }
