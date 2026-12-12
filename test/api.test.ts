@@ -3849,6 +3849,12 @@ describe("business team", () => {
     const [{ f }] = (await db.execute(sql`select avatar_frame_id as f from users where id = ${bd.id}`)).rows as any;
     expect(f).toBe(frame); // the role's frame, put on
     expect((await api("GET", "/me", ad.token)).body.teamRole).toBe("ADMIN");
+
+    // A member opens their own agency at once and keeps their role; any other self-add is refused.
+    expect((await add(bd, bd, "COIN_SELLER")).body.error.code).toBe("CANNOT_TARGET_SELF");
+    expect((await add(bd, bd, "AGENCY", "BD Own")).body.status).toBe("APPROVED");
+    expect((await api("GET", "/agencies/me", bd.token)).body.owned).toMatchObject({ name: "BD Own" });
+    expect((await api("GET", "/me", bd.token)).body.teamRole).toBe("BD");
   });
 });
 

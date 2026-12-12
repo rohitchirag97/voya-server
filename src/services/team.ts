@@ -60,9 +60,14 @@ export async function myTeam(user: User) {
 export async function add(actor: User, target: User, role: TeamRole, agencyName?: string) {
   rateLimit(`teamAdd:${actor.id}`, 20, 60_000);
   if (!(await addable(actor)).includes(role)) throw new AppError("TEAM_CANNOT_ADD", 403, `You can't add a ${ROLE_NAMES[role]}`);
-  if (target.id === actor.id) throw new AppError("CANNOT_TARGET_SELF", 400, "You can't add yourself");
+  if (target.id === actor.id && role !== "AGENCY") throw new AppError("CANNOT_TARGET_SELF", 400, "You can't add yourself");
   if (target.status !== "ACTIVE") throw new AppError("USER_NOT_FOUND", 404);
   if (role === "AGENCY" && !agencyName?.trim()) throw new AppError("AGENCY_NAME_REQUIRED", 400, "Give the agency a name");
+  // Their own agency: they're already an approved member (or the owner), so it opens now; their team role stays as is.
+  if (target.id === actor.id) {
+    await createAgency(actor, agencyName!.trim());
+    return { userId: actor.id, role, status: "APPROVED" as const };
+  }
   if (role === "AGENCY") {
     const [host] = await db.select({ status: agencyHosts.status }).from(agencyHosts).where(eq(agencyHosts.userId, target.id));
     if (host?.status === "ACTIVE" || host?.status === "LEAVING") throw new AppError("OWNER_IS_HOST", 409, "They're a host in an agency. They must leave it first.");
