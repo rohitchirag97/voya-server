@@ -132,7 +132,8 @@ export const users = pgTable(
     // Staff role (null = regular user): a staff_roles id. "OWNER" is the owner's fixed role; the others are made in the
     // admin panel > Roles. Drives what they can do (services/roles.ts) and how they look (tick, badge, frame).
     staffRole: text("staff_role").references((): AnyPgColumn => staffRoles.id),
-    vTag: text("v_tag").references((): AnyPgColumn => vTags.id, { onDelete: "set null" }), // V tag (admin panel > V tags), given by staff; null = none
+    // V tags (admin panel > V tags) given by staff, in the types' order: the first is the one shown on pictures and names.
+    vTags: text("v_tags").array().notNull().default(sql`'{}'::text[]`),
     noticesSeenAt: ts("notices_seen_at"), // inbox Notices tile: notices after this are unread
     // About me (all optional). Age and zodiac are worked out from the birthday in the app.
     gender: gender("gender"),

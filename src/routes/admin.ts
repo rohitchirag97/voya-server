@@ -26,7 +26,7 @@ import { userSummary } from "../services/rooms";
 import { store } from "./posts";
 import { decideCoinSeller, listSellers, mint } from "../services/sellers";
 import { setOfficialId, setSpecialId } from "../services/specialIds";
-import { assertVTag, createVTag, deleteVTag, listVTags, updateVTag } from "../services/vTags";
+import { createVTag, deleteVTag, listVTags, orderVTags, updateVTag } from "../services/vTags";
 
 // Staff console API. OWNER and ADMIN get in; only the OWNER changes staff roles.
 export const admin = new Hono<Env>();
@@ -41,6 +41,7 @@ admin.get("/admin/users", requirePerm("users.view"), async (c) => {
       ...userSummary,
       publicId: users.publicId,
       specialId: users.specialId,
+      vTags: users.vTags,
       songUploader: users.songUploader,
       status: users.status,
       bannedUntil: users.bannedUntil,
@@ -122,17 +123,17 @@ admin.post("/admin/users/:userId/special-id", requirePerm("users.specialId"), as
   return c.json({ userId: u.id, specialId: u.specialId, specialIdStyle: u.specialIdStyle });
 });
 
-// V tag (verification mark): one of the types below, or null to take it off.
-admin.post("/admin/users/:userId/v-tag", requirePerm("users.vTag"), async (c) => {
-  const { vTag } = await json(c, z.object({ vTag: z.string().max(40).nullable() }));
-  if (vTag) await assertVTag(vTag);
-  const [u] = await db.update(users).set({ vTag, updatedAt: new Date() }).where(eq(users.id, schemas.uuid.parse(c.req.param("userId")))).returning({ userId: users.id, vTag: users.vTag });
+// V tags (verification marks): any of the types below; an empty list takes them all off.
+admin.post("/admin/users/:userId/v-tags", requirePerm("users.vTag"), async (c) => {
+  const { vTags: picked } = await json(c, z.object({ vTags: z.array(z.string().max(40)).max(20) }));
+  const tags = await orderVTags(picked);
+  const [u] = await db.update(users).set({ vTags: tags, updatedAt: new Date() }).where(eq(users.id, schemas.uuid.parse(c.req.param("userId")))).returning({ userId: users.id, vTags: users.vTags });
   if (!u) throw new AppError("USER_NOT_FOUND", 404);
   return c.json(u);
 });
 
 // V tag types: a name and a colour each (the V itself is always white).
-const vTagBody = z.object({ label: z.string().trim().min(1).max(30), color: z.string().max(7), description: z.string().trim().max(300).default("") });
+const vTagBody = z.object({ label: z.string().trim().min(1).max(30), color: z.string().max(7), description: z.string().trim().max(300).default(""), sortOrder: z.number().int().min(0).max(9999).optional() }); // sortOrder: rank, lowest first
 admin.get("/admin/v-tags", requirePerm("users.vTag"), async (c) => c.json({ vTags: await listVTags() }));
 admin.post("/admin/v-tags", requirePerm("vTags.manage"), async (c) => c.json(await createVTag(await json(c, vTagBody)), 201));
 admin.patch("/admin/v-tags/:id", requirePerm("vTags.manage"), async (c) => c.json(await updateVTag(c.req.param("id").slice(0, 40), await json(c, vTagBody))));

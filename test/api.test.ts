@@ -1770,26 +1770,33 @@ describe("staff console and seller wallets", () => {
     expect((await api("POST", `/admin/users/${joe.id}/staff-role`, owner.token, { role: null })).status).toBe(403);
   });
 
-  test("staff give and remove V tags; everyone sees them", async () => {
+  test("staff give and remove V tags (several per person); everyone sees them", async () => {
     const adm = await signup("vtag");
     const u = await signup("vtagu");
     await db.execute(sql`update users set staff_role = 'ADMIN' where id = ${adm.id}`);
-    const set = (vTag: string | null, token = adm.token) => api("POST", `/admin/users/${u.id}/v-tag`, token, { vTag });
-    expect((await set("SINGER", u.token)).status).toBe(403);
-    expect((await set("ROCKSTAR")).status).toBe(404); // no such type
-    expect((await set("SINGER")).body.vTag).toBe("SINGER");
-    expect((await api("GET", `/users/${u.id}`, adm.token)).body.vTag).toBe("SINGER");
+    const set = (vTags: string[], token = adm.token) => api("POST", `/admin/users/${u.id}/v-tags`, token, { vTags });
+    expect((await set(["SINGER"], u.token)).status).toBe(403);
+    expect((await set(["ROCKSTAR"])).status).toBe(404); // no such type
+    // Kept in the types' order whatever order they were picked in: the first is the one on pictures and names.
+    expect((await set(["STAR", "SINGER"])).body.vTags).toEqual(["SINGER", "STAR"]);
+    expect((await api("GET", `/users/${u.id}`, adm.token)).body).toMatchObject({ vTag: "SINGER", vTags: ["SINGER", "STAR"] });
     expect((await api("GET", "/v-tags", u.token)).body.vTags.map((t: any) => t.key)).toContain("SINGER");
-    expect((await set(null)).body.vTag).toBeNull();
 
-    // Types: staff make their own (name + colour); deleting one takes it off everyone who had it.
+    // Types: staff make their own (name, colour, description); deleting one takes it off everyone who had it.
     expect((await api("POST", "/admin/v-tags", u.token, { label: "Verified DJ", color: "#112233" })).status).toBe(403);
     expect((await api("POST", "/admin/v-tags", adm.token, { label: "Verified DJ", color: "blue" })).body.error.code).toBe("BAD_COLOR");
     const dj = (await api("POST", "/admin/v-tags", adm.token, { label: "Verified DJ", color: "#112233" })).body;
     expect((await api("PATCH", `/admin/v-tags/${dj.id}`, adm.token, { label: "Verified DJ", color: "#445566", description: "Plays at our parties" })).body.color).toBe("#445566");
-    expect((await set(dj.id)).body.vTag).toBe(dj.id);
+    expect((await set(["SINGER", dj.id])).body.vTags).toEqual(["SINGER", dj.id]);
     expect((await api("GET", "/v-tags", u.token)).body.vTags.find((t: any) => t.key === dj.id)).toMatchObject({ label: "Verified DJ", color: "#445566", description: "Plays at our parties" });
     await api("DELETE", `/admin/v-tags/${dj.id}`, adm.token);
+    expect((await api("GET", `/users/${u.id}`, adm.token)).body.vTags).toEqual(["SINGER"]);
+    // Rank: moving Star above Singer reorders everyone's tags.
+    await set(["SINGER", "STAR"]);
+    await api("PATCH", "/admin/v-tags/STAR", adm.token, { label: "Verified Star", color: "#F5A623", sortOrder: 15 });
+    expect((await api("GET", `/users/${u.id}`, adm.token)).body).toMatchObject({ vTag: "STAR", vTags: ["STAR", "SINGER"] });
+    await api("PATCH", "/admin/v-tags/STAR", adm.token, { label: "Verified Star", color: "#F5A623", sortOrder: 50 }); // as seeded
+    expect((await set([])).body.vTags).toEqual([]);
     expect((await api("GET", `/users/${u.id}`, adm.token)).body.vTag).toBeNull();
   });
 

@@ -21,7 +21,7 @@ import { accessOf, assertBackgroundAllowed, assertCustomAllowed, CUSTOM_BACKGROU
 const ZEGO_TOKEN_TTL_S = 300;
 type Room = typeof rooms.$inferSelect;
 const levelSql = sql<number>`(select coalesce(max(${levelThresholds.level}), 0) from ${levelThresholds} where ${levelThresholds.xpRequired} <= ${users.xp})`.mapWith(Number);
-export const userSummary = { userId: users.id, displayName: users.displayName, avatarUrl: avatarSql, gender: users.gender, level: levelSql, staffRole: users.staffRole, vTag: users.vTag, svip: svipSql, frameId: frameSql, seatMedal: users.showSeatMedal, specialIdStyle: users.specialIdStyle, system: sql<boolean>`coalesce(${users.phone} = ${SYSTEM_PHONE}, false)` }; // system: the Recharge Notification account
+export const userSummary = { userId: users.id, displayName: users.displayName, avatarUrl: avatarSql, gender: users.gender, level: levelSql, staffRole: users.staffRole, vTag: sql<string | null>`${users.vTags}[1]`, svip: svipSql, frameId: frameSql, seatMedal: users.showSeatMedal, specialIdStyle: users.specialIdStyle, system: sql<boolean>`coalesce(${users.phone} = ${SYSTEM_PHONE}, false)` }; // system: the Recharge Notification account
 // Someone's Special ID as others see it: hidden if they chose so in Style.
 export const shownSpecialId = sql<string | null>`(case when ${users.hideSpecialId} then null else ${users.specialId} end)`;
 

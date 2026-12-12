@@ -55,7 +55,8 @@ const publicUser = (u: typeof users.$inferSelect) => ({
   coverUrls: u.coverUrls,
   status: u.status,
   staffRole: u.staffRole,
-  vTag: u.vTag,
+  vTag: u.vTags[0] ?? null, // the one shown on pictures and next to names
+  vTags: u.vTags, // all of them: the profile page lists every one
   level: levelInfo(u.xp),
 });
 

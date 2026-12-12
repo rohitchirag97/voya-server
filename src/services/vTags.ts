@@ -1,11 +1,11 @@
 import { randomUUID } from "node:crypto";
-import { asc, eq } from "drizzle-orm";
+import { asc, eq, sql } from "drizzle-orm";
 import { db } from "../db";
-import { vTags } from "../db/schema";
+import { users, vTags } from "../db/schema";
 import { AppError } from "../lib/errors";
 
 // V tag types, made in the admin panel (V tags): a name and a colour. Staff give one to a person (Users > V tag).
-export type VTagInput = { label: string; color: string; description: string };
+export type VTagInput = { label: string; color: string; description: string; sortOrder?: number };
 const HEX = /^#[0-9a-f]{6}$/i;
 
 export const listVTags = () =>
@@ -25,17 +25,27 @@ export async function updateVTag(id: string, t: VTagInput) {
   check(t);
   const [row] = await db.update(vTags).set(t).where(eq(vTags.id, id)).returning();
   if (!row) throw new AppError("NOT_FOUND", 404, "No such V tag");
+  if (t.sortOrder !== undefined) await reorderHolders();
   return row;
 }
 
-// Everyone who had it loses it (the column's foreign key sets it to null).
+// The order changed: put everyone's tags back in order (the first is the one on pictures and names).
+const reorderHolders = () =>
+  db.execute(sql`update ${users} set v_tags = (select coalesce(array_agg(t.id order by t.sort_order, t.created_at), '{}') from ${vTags} t where t.id = any(${users.vTags}))
+    where cardinality(${users.vTags}) > 1`);
+
+// Everyone who had it loses it.
 export async function deleteVTag(id: string) {
   const [row] = await db.delete(vTags).where(eq(vTags.id, id)).returning({ id: vTags.id });
   if (!row) throw new AppError("NOT_FOUND", 404, "No such V tag");
+  await db.update(users).set({ vTags: sql`array_remove(${users.vTags}, ${id})` }).where(sql`${id} = any(${users.vTags})`);
   return { deleted: true };
 }
 
-export async function assertVTag(id: string) {
-  const [row] = await db.select({ id: vTags.id }).from(vTags).where(eq(vTags.id, id));
-  if (!row) throw new AppError("NOT_FOUND", 404, "No such V tag");
+// Picked types, checked and put in the types' order (the first is the one shown on pictures and names).
+export async function orderVTags(ids: string[]) {
+  const all = await listVTags();
+  const want = new Set(ids);
+  for (const id of want) if (!all.some((t) => t.key === id)) throw new AppError("NOT_FOUND", 404, "No such V tag");
+  return all.filter((t) => want.has(t.key)).map((t) => t.key);
 }

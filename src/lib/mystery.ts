@@ -22,6 +22,7 @@ const BLANK: Record<string, unknown> = {
   seatMedal: false,
   staffRole: null,
   vTag: null,
+  vTags: [],
   specialId: null,
   publicId: 0,
   family: null,
