@@ -3245,6 +3245,7 @@ describe("live streams", () => {
     const roomA = (await api("POST", "/lives", a.token, { title: "A live" })).body.room.roomId as string;
     const roomB = (await api("POST", "/lives", b.token, { title: "B live" })).body.room.roomId as string;
     const fan = await signup("lpkfan");
+    await setCoins(fan.id, 100_000);
     await api("POST", `/rooms/${roomA}/join`, fan.token);
     // A co-host in room A before the battle.
     const co = await signup("lpkco");
@@ -3272,8 +3273,13 @@ describe("live streams", () => {
 
     const gift = (room: string, to: string, giftId: string) =>
       api("POST", `/rooms/${room}/gifts`, fan.token, { recipientUserId: to, giftId, quantity: 1 }, { "Idempotency-Key": crypto.randomUUID() });
-    expect((await gift(roomA, a.id, "star")).status).toBe(200); // 500 for A
-    expect((await api("GET", `/lives/${roomA}/pk`, fan.token)).body.pk).toMatchObject({ a: { score: 500 }, b: { score: 0 } });
+    expect((await gift(roomA, a.id, "star")).status).toBe(200); // 5,000 for A
+    expect((await api("GET", `/lives/${roomA}/pk`, fan.token)).body.pk).toMatchObject({ a: { score: 5000 }, b: { score: 0 } });
+    // Top gifters per side over the score bar, and the whole list on tap.
+    const live = (await api("GET", `/lives/${roomA}/pk`, fan.token)).body.pk;
+    expect(live.a.top).toEqual([expect.objectContaining({ userId: fan.id, coins: 5000 })]);
+    expect(live.b.top).toEqual([]);
+    expect((await api("GET", `/live-pks/${inv.body.pkId}/gifters?roomId=${roomA}`, b.token)).body.gifters).toEqual([expect.objectContaining({ userId: fan.id, coins: 5000 })]);
 
     // Time's up (moved an hour back with its gifts): the next read finishes it.
     await db.execute(sql`update gift_transactions set created_at = created_at - interval '1 hour' where room_id = ${roomA}`);
@@ -3282,7 +3288,7 @@ describe("live streams", () => {
     for (const room of [roomA, roomB]) {
       const host = room === roomA ? a : b;
       const msgs = (await api("GET", `/rooms/${room}/messages?limit=50`, host.token)).body.messages;
-      expect(msgs.find((m: any) => m.payload?.kind === "PK_END")?.body).toBe(`🏆 ${a.handle} won the PK · 500 to 0`);
+      expect(msgs.find((m: any) => m.payload?.kind === "PK_END")?.body).toBe(`🏆 ${a.handle} won the PK · 5,000 to 0`);
     }
 
     // Decline, then an invite withdrawn.

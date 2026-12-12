@@ -1,4 +1,4 @@
-import { and, eq, gte, inArray, lt, or, sql } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, lt, or, sql } from "drizzle-orm";
 import { db } from "../db";
 import { giftTransactions, livePks, rooms, roomSeats, users, type User } from "../db/schema";
 import { emitToRoom, io, userChannel } from "../io";
@@ -56,7 +56,27 @@ export async function pkActive(roomId: string) {
   return pk?.status === "ACTIVE" && !!pk.endsAt && pk.endsAt.getTime() > Date.now();
 }
 
-// Both sides: room title, host, the host's camera stream (each room plays the other's), and the gift score.
+// Who gifted one side during the battle, biggest first (`limit` 3: the faces over the score bar; the full list on tap).
+async function sideGifters(pk: LivePk, roomId: string, limit: number) {
+  if (!pk.startedAt) return [];
+  const coins = sql<number>`sum(${giftTransactions.coinsDebited})`.mapWith(Number);
+  return db
+    .select({ userId: users.id, displayName: users.displayName, avatarUrl: users.avatarUrl, coins })
+    .from(giftTransactions)
+    .innerJoin(users, eq(users.id, giftTransactions.senderId))
+    .where(and(eq(giftTransactions.roomId, roomId), gte(giftTransactions.createdAt, pk.startedAt), lt(giftTransactions.createdAt, pk.endsAt!)))
+    .groupBy(users.id)
+    .orderBy(desc(coins))
+    .limit(limit);
+}
+export async function pkGifters(pkId: string, roomId: string) {
+  const [pk] = await db.select().from(livePks).where(eq(livePks.id, pkId));
+  if (!pk || (pk.roomA !== roomId && pk.roomB !== roomId)) throw new AppError("NOT_FOUND", 404);
+  return { gifters: await sideGifters(pk, roomId, 100) };
+}
+
+// Both sides: room title, host, the host's camera stream (each room plays the other's), the gift score and its top 3
+// gifters.
 async function pkState(pk: LivePk) {
   const side = async (roomId: string) => {
     const room = await getRoom(roomId);
@@ -68,7 +88,7 @@ async function pkState(pk: LivePk) {
           .from(giftTransactions)
           .where(and(eq(giftTransactions.roomId, roomId), gte(giftTransactions.createdAt, pk.startedAt), lt(giftTransactions.createdAt, pk.endsAt!)))
       : [{ score: 0 }];
-    return { roomId, title: room.title, host: host!, streamId: seat?.streamId ?? null, score: s!.score };
+    return { roomId, title: room.title, host: host!, streamId: seat?.streamId ?? null, score: s!.score, top: await sideGifters(pk, roomId, 3) };
   };
   const [a, b] = await Promise.all([side(pk.roomA), side(pk.roomB)]);
   return { pkId: pk.id, status: pk.status, minutes: pk.minutes, startedAt: pk.startedAt, endsAt: pk.endsAt, a, b };

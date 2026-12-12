@@ -403,6 +403,7 @@ roomRoutes.post("/lives/:roomId/pk", async (c) => {
   return c.json(await live.invitePk(c.get("user"), roomId(c), b.targetRoomId, b.minutes));
 });
 const pkId = (c: { req: { param: (k: "pkId") => string } }) => schemas.uuid.parse(c.req.param("pkId"));
+roomRoutes.get("/live-pks/:pkId/gifters", async (c) => c.json(await live.pkGifters(pkId(c), schemas.uuid.parse(c.req.query("roomId")))));
 roomRoutes.post("/live-pks/:pkId/accept", async (c) => c.json(await live.acceptPk(c.get("user"), pkId(c))));
 roomRoutes.post("/live-pks/:pkId/decline", async (c) => c.json(await live.declinePk(c.get("user"), pkId(c))));
 roomRoutes.delete("/live-pks/:pkId", async (c) => c.json(await live.cancelPk(c.get("user"), pkId(c))));
