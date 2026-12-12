@@ -148,7 +148,8 @@ export type Announcement =
   | { kind: "SVIP_UP"; tier: number }
   | { kind: "RECHARGE"; level: number; leveledUp: boolean }
   | { kind: "CP_LOVE"; partnerId: string; partnerName: string }
-  | { kind: "LUDO_INVITE"; roomId: string; roomTitle: string; open: number }; // a Ludo lobby looking for players (services/ludo.ts)
+  | { kind: "LUDO_INVITE"; roomId: string; roomTitle: string; open: number } // a Ludo lobby looking for players (services/ludo.ts)
+  | { kind: "LUCKY_POCKET"; roomId: string; roomTitle: string; coins: number }; // every lucky pocket, any size (services/luckyPocket.ts)
 export function announceToAllRooms(user: { id: string; displayName: string | null; avatarUrl: string | null }, a: Announcement) {
   try {
     io.emit("app:announce", { ...a, userId: user.id, displayName: user.displayName ?? "Someone", avatarUrl: user.avatarUrl, at: new Date() });

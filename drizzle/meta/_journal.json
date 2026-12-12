@@ -946,6 +946,13 @@
       "when": 1796989322599,
       "tag": "0134_room_backgrounds",
       "breakpoints": true
+    },
+    {
+      "idx": 135,
+      "version": "7",
+      "when": 1797055445432,
+      "tag": "0135_lucky_pockets",
+      "breakpoints": true
     }
   ]
 }

@@ -16,6 +16,7 @@ import { decideCoinSeller } from "../src/services/sellers";
 import { levelInfo, levelOf, loadLevels, maxLevel, xpToReach } from "../src/lib/levels";
 import { maskHidden, tierFor } from "../src/services/svip";
 import { sweepBackgrounds } from "../src/services/rooms";
+import { splitShares, sweepPockets } from "../src/services/luckyPocket";
 import * as ludo from "../src/services/ludo";
 import * as chat from "../src/services/chat";
 import { announceDoneTasks } from "../src/services/tasks";
@@ -5556,5 +5557,70 @@ describe("mafia mode ", () => {
     expect((await seatOf(v)).modMuted).toBe(false);
     expect((await seatOf(m)).modMuted).toBe(false);
     expect((await say(v)).ok).toBe(true); // game over: chat is back
+  });
+});
+
+describe("lucky pockets", () => {
+  test("random shares always add up, each at least 1", () => {
+    for (const [coins, shares] of [[1000, 5], [1000, 100], [1_000_000, 100], [5000, 7]] as const) {
+      const s = splitShares(coins, shares);
+      expect(s).toHaveLength(shares);
+      expect(s.reduce((a, b) => a + b, 0)).toBe(coins);
+      expect(Math.min(...s)).toBeGreaterThanOrEqual(1);
+    }
+  });
+
+  test("drop, wait, grab once each, empty, best luck; leftovers go back after 5 minutes", async () => {
+    const { host, roomId } = await liveRoom();
+    const a = await joined(roomId, "pocketa");
+    const b = await joined(roomId, "pocketb");
+    const outsider = await signup("pocketo");
+    await setCoins(host.id, 50_000);
+    const bal = async (u: { token: string }) => (await api("GET", "/wallet", u.token)).body.balance;
+    const drop = (body: object, key: string) => api("POST", `/rooms/${roomId}/pockets`, host.token, body, { "Idempotency-Key": key });
+
+    expect((await drop({ coins: 999, shares: 5 }, "k0")).body.error.code).toBe("INVALID_AMOUNT");
+    expect((await drop({ coins: 1000, shares: 4 }, "k0")).body.error.code).toBe("INVALID_SHARES");
+    const d = await drop({ coins: 1000, shares: 5 }, "k1");
+    expect(d.status).toBe(201);
+    expect(d.body.balance).toBe(49_000);
+    expect((await drop({ coins: 1000, shares: 5 }, "k1")).body.replayed).toBe(true); // a retry never charges twice
+    expect(await bal(host)).toBe(49_000);
+    const id = d.body.pocket.id;
+    expect((await api("GET", `/rooms/${roomId}/pockets`, a.token)).body.pockets.map((p: any) => p.id)).toEqual([id]);
+
+    const grab = (u: { token: string }) => api("POST", `/pockets/${id}/grab`, u.token);
+    expect((await grab(a)).body.error.code).toBe("POCKET_NOT_OPEN");
+    await db.execute(sql`update lucky_pockets set opens_at = now() - interval '1 second' where id = ${id}`);
+    expect((await grab(outsider)).body.error.code).toBe("NOT_IN_ROOM");
+    const ga = await grab(a);
+    expect(ga.body.amount).toBeGreaterThan(0);
+    expect((await grab(a)).body.error.code).toBe("ALREADY_GRABBED");
+    const gb = await grab(b);
+    const gh = await grab(host); // the sender may grab their own too
+    const result = (await api("GET", `/pockets/${id}`, a.token)).body;
+    expect(result.pocket.left).toBe(2);
+    expect(result.grabs[0].amount).toBe(Math.max(ga.body.amount, gb.body.amount, gh.body.amount));
+
+    // Past 5 minutes: the 2 shares nobody took go back to the sender; the ledger still adds up.
+    const before = await bal(host);
+    await db.execute(sql`update lucky_pockets set expires_at = now() - interval '1 second' where id = ${id}`);
+    await sweepPockets();
+    expect(await bal(host)).toBe(before + 1000 - ga.body.amount - gb.body.amount - gh.body.amount);
+    expect((await grab(b)).body.error.code).toBe("ALREADY_GRABBED");
+    expect((await api("GET", `/rooms/${roomId}/pockets`, a.token)).body.pockets).toEqual([]);
+    for (const u of [host, a]) {
+      const ledger = (await api("GET", "/wallet/transactions?limit=50", u.token)).body.entries;
+      expect(ledger.reduce((sum: number, e: any) => sum + e.amount, 0)).toBe(await bal(u));
+    }
+
+    // Grabbed to the last share: it's empty, and late comers are told so.
+    const e = await drop({ coins: 1000, shares: 5 }, "k2");
+    await db.execute(sql`update lucky_pockets set opens_at = now() where id = ${e.body.pocket.id}`);
+    const users = [a, b, host, await joined(roomId, "pocketc"), await joined(roomId, "pocketd")];
+    let got = 0;
+    for (const u of users) got += (await api("POST", `/pockets/${e.body.pocket.id}/grab`, u.token)).body.amount;
+    expect(got).toBe(1000);
+    expect((await api("POST", `/pockets/${e.body.pocket.id}/grab`, (await joined(roomId, "pockete")).token)).body.error.code).toBe("POCKET_EMPTY");
   });
 });

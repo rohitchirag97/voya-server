@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import { z } from "zod";
 import { json, requireAuth, schemas, type Env } from "../http";
 import * as chat from "../services/chat";
+import * as pockets from "../services/luckyPocket";
 import * as gifts from "../services/gifts";
 import * as diamonds from "../services/diamonds";
 import * as cash from "../services/cash";
@@ -314,6 +315,14 @@ roomRoutes.post("/rooms/:roomId/gifts/all-seated", async (c) =>
 roomRoutes.post("/rooms/:roomId/gifts", async (c) =>
   c.json(await gifts.sendGift(c.get("user"), roomId(c), await json(c, schemas.gift), c.req.header("Idempotency-Key"))),
 );
+
+// Lucky pockets: drop coins for the room to grab (services/luckyPocket.ts).
+roomRoutes.get("/rooms/:roomId/pockets", async (c) => c.json({ pockets: await pockets.openPockets(roomId(c)) }));
+roomRoutes.post("/rooms/:roomId/pockets", async (c) =>
+  c.json(await pockets.dropPocket(c.get("user"), roomId(c), await json(c, schemas.pocket), c.req.header("Idempotency-Key")), 201),
+);
+roomRoutes.post("/pockets/:pocketId/grab", async (c) => c.json(await pockets.grabPocket(c.get("user"), c.req.param("pocketId"))));
+roomRoutes.get("/pockets/:pocketId", async (c) => c.json(await pockets.pocketResult(c.req.param("pocketId"))));
 
 roomRoutes.get("/gifts", async (c) => c.json(await gifts.listGifts()));
 roomRoutes.get("/gifts/bag", async (c) => c.json({ gifts: await gifts.listBag(c.get("user").id) }));

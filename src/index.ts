@@ -22,6 +22,7 @@ import { runEventLoop } from "./services/events";
 import { runTaskAnnouncer } from "./services/tasks";
 import { repairBadgeShapes, runItemSweep } from "./services/items";
 import { sweepBackgrounds } from "./services/rooms";
+import { sweepPockets } from "./services/luckyPocket";
 
 await loadLevels();
 watchLevels();
@@ -45,6 +46,7 @@ runMicLoop();
 runRoomRewardLoop(); // Monday: 15% of last week's room gifts to each room owner
 runItemSweep(); // prize items and Special IDs that ran out
 setInterval(() => sweepBackgrounds().catch((e) => console.error(JSON.stringify({ level: "error", msg: "background-sweep-failed", err: String(e) }))), 60_000); // room backgrounds whose owner lost SVIP or the item
+setInterval(() => sweepPockets().catch((e) => console.error(JSON.stringify({ level: "error", msg: "pocket-sweep-failed", err: String(e) }))), 15_000); // lucky pockets past 5 minutes: leftovers back to the sender
 void repairBadgeShapes().catch((e) => console.error(JSON.stringify({ level: "error", msg: "badge-repair-failed", err: String(e) })));
 runEventLoop(); // weekly/monthly events open their next period
 runTaskAnnouncer(); // "task done" notes, each only to its own person

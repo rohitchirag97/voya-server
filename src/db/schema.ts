@@ -1508,3 +1508,38 @@ export const goatRuns = pgTable(
     index("goat_runs_user").on(t.userId, t.createdAt),
   ],
 );
+
+// Lucky pockets: someone drops coins in a room, split into random shares at drop time (`left`, popped one per grab).
+// Opens 30 s after the drop; whatever nobody grabs within 5 minutes goes back to the sender (services/luckyPocket.ts).
+export const luckyPocketStatus = pgEnum("lucky_pocket_status", ["OPEN", "EMPTY", "REFUNDED"]);
+export const luckyPockets = pgTable(
+  "lucky_pockets",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    roomId: uuid("room_id").notNull().references(() => rooms.id),
+    senderId: uuid("sender_id").notNull().references(() => users.id),
+    coins: integer("coins").notNull(),
+    shares: integer("shares").notNull(),
+    left: jsonb("left").$type<number[]>().notNull(), // the shares not grabbed yet
+    status: luckyPocketStatus("status").notNull().default("OPEN"),
+    idempotencyKey: text("idempotency_key").notNull(),
+    opensAt: ts("opens_at").notNull(),
+    expiresAt: ts("expires_at").notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    uniqueIndex("lucky_pockets_key").on(t.senderId, t.idempotencyKey),
+    index("lucky_pockets_open_room").on(t.roomId).where(sql`${t.status} = 'OPEN'`),
+    index("lucky_pockets_open_expiry").on(t.expiresAt).where(sql`${t.status} = 'OPEN'`),
+  ],
+);
+export const luckyPocketGrabs = pgTable(
+  "lucky_pocket_grabs",
+  {
+    pocketId: uuid("pocket_id").notNull().references(() => luckyPockets.id),
+    userId: uuid("user_id").notNull().references(() => users.id),
+    amount: integer("amount").notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [primaryKey({ columns: [t.pocketId, t.userId] })],
+);
