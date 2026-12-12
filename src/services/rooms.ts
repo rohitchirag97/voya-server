@@ -125,6 +125,7 @@ export async function getSnapshot(roomId: string) {
     showEntry: true,
     giftAnimations: true,
     noScreenshots: room.noScreenshots,
+    adminsEditProfile: room.adminsEditProfile,
     notice: room.notice,
     privacy: room.privacy, // never the password
     kind: room.kind,
@@ -155,6 +156,7 @@ export type RoomSettings = {
   showEntry?: boolean;
   giftAnimations?: boolean;
   noScreenshots?: boolean;
+  adminsEditProfile?: boolean;
   notice?: string;
   privacy?: RoomPrivacy;
   password?: string; // 4 digits; sets / changes the LOCKED password
@@ -180,6 +182,10 @@ export async function updateSettings(actor: User, roomId: string, settings: Room
   const before = await db.transaction(async (tx) => {
     const room = await lockRoom(tx, roomId);
     await assertAdmin(tx, room, actor.id);
+    if (room.hostUserId !== actor.id) {
+      if (patch.adminsEditProfile !== undefined) throw new AppError("OWNER_ONLY", 403, "Only the room owner can change this");
+      if ((patch.title || patch.coverUrl) && !room.adminsEditProfile) throw new AppError("OWNER_ONLY", 403, "The owner has turned off admin changes to the room name and image");
+    }
     const privacy = patch.privacy ?? room.privacy;
     if (privacy === "LOCKED" && !passwordHash && !room.passwordHash) throw new AppError("PASSWORD_NEEDED", 400, "Set a 4-digit password to lock the room");
     const set = {
@@ -637,6 +643,12 @@ async function assertAdmin(q: Tx | typeof db, room: Room, userId: string) {
 
 // For other services (e.g. Ludo): the room's owner or one of its admins, else NOT_ROOM_ADMIN.
 export const assertRoomAdmin = async (roomId: string, userId: string) => assertAdmin(db, await getRoom(roomId), userId);
+// Room name and image: the owner, or an admin while the owner allows it.
+export async function assertCanEditProfile(roomId: string, userId: string) {
+  const room = await getRoom(roomId);
+  await assertAdmin(db, room, userId);
+  if (room.hostUserId !== userId && !room.adminsEditProfile) throw new AppError("OWNER_ONLY", 403, "The owner has turned off admin changes to the room name and image");
+}
 
 // The owner can act on anyone else; admins can't act on the owner or on other admins; nobody (but staff) can act on an SVIP5+ member.
 export const assertCanModerateIn = async (roomId: string, actorId: string, targetId: string) => assertCanModerate(db, await getRoom(roomId), actorId, targetId);

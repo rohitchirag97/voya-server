@@ -2799,6 +2799,19 @@ describe("room settings", () => {
     expect((await api("PATCH", `/rooms/${roomId}/settings`, host.token, { background: "lava" })).status).toBe(400);
     expect((await api("PATCH", `/rooms/${roomId}/settings`, host.token, { title: "   " })).status).toBe(400);
 
+    // The owner decides whether admins may change the room name and image.
+    await api("POST", `/rooms/${roomId}/admins/${guest.id}`, host.token);
+    expect((await api("PATCH", `/rooms/${roomId}/settings`, guest.token, { title: "Admin name" })).status).toBe(200);
+    expect((await api("PATCH", `/rooms/${roomId}/settings`, guest.token, { adminsEditProfile: false })).body.error.code).toBe("OWNER_ONLY");
+    expect((await api("PATCH", `/rooms/${roomId}/settings`, host.token, { adminsEditProfile: false })).body.adminsEditProfile).toBe(false);
+    expect((await api("PATCH", `/rooms/${roomId}/settings`, guest.token, { title: "Again" })).body.error.code).toBe("OWNER_ONLY");
+    const cf = new FormData();
+    cf.append("file", new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, ...new Array(64).fill(0)])], "c.png", { type: "image/png" }));
+    expect((await fetch(`${base}/v1/rooms/${roomId}/cover`, { method: "POST", headers: { authorization: `Bearer ${guest.token}` }, body: cf })).status).toBe(403);
+    expect((await api("PATCH", `/rooms/${roomId}/settings`, guest.token, { notice: "still fine" })).status).toBe(200); // other settings stay open to admins
+    await api("PATCH", `/rooms/${roomId}/settings`, host.token, { adminsEditProfile: true, notice: "" });
+    await api("DELETE", `/rooms/${roomId}/admins/${guest.id}`, host.token);
+
     const live = nextEvent(sg, "room:state");
     const patched = await api("PATCH", `/rooms/${roomId}/settings`, host.token, { title: "Late Night Chai", background: "ocean", showEntry: false, giftAnimations: false, noScreenshots: true });
     // Entry notices and gift animations are each viewer's own choice now (on the phone): the room stays all on.

@@ -75,6 +75,7 @@ const settingsSchema = z
     showEntry: z.boolean(),
     giftAnimations: z.boolean(),
     noScreenshots: z.boolean(),
+    adminsEditProfile: z.boolean(),
     notice: z.string().trim().max(500),
     privacy: z.enum(["PUBLIC", "LOCKED", "PRIVATE"]),
     password: z.string().regex(/^\d{4}$/, "Password must be 4 digits"),
@@ -85,6 +86,7 @@ roomRoutes.patch("/rooms/:roomId/settings", async (c) => c.json(await rooms.upda
 // Room image: a JPEG/PNG upload (multipart "file"), stored like post photos and served from /v1/uploads.
 roomRoutes.post("/rooms/:roomId/cover", async (c) => {
   const id = roomId(c);
+  await rooms.assertCanEditProfile(id, c.get("user").id); // before storing anything
   const form = await c.req.formData().catch(() => null);
   const file = form?.get("file");
   if (!(file instanceof File)) throw new AppError("FILE_REQUIRED", 400, "Choose a photo");

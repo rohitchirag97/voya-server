@@ -232,6 +232,7 @@ export const rooms = pgTable(
     giftAnimations: boolean("gift_animations").notNull().default(true),
     notice: text("notice").notNull().default(""), // written by the owner/admins, read by everyone in the room; "" = none
     noScreenshots: boolean("no_screenshots").notNull().default(false), // everyone in the room: screenshots and recordings blocked (Android)
+    adminsEditProfile: boolean("admins_edit_profile").notNull().default(true), // owner's choice: may admins change the room name and image
     // AUDIO: the permanent party room. LIVE: a video live stream (seat 0 = host camera, 1-3 = co-hosts), ended when the host stops.
     kind: roomKind("kind").notNull().default("AUDIO"),
     // Pinned to the top of the room list, in slot order (1-4). Slot 1 is the official help room (`official`),

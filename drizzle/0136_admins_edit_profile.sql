@@ -1,0 +1,1 @@
+ALTER TABLE "rooms" ADD COLUMN "admins_edit_profile" boolean DEFAULT true NOT NULL;
