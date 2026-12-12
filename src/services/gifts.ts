@@ -98,7 +98,8 @@ async function replay(prior: GiftTx, roomId: string, input: GiftInput) {
 const active = (roomId: string, userId: string) =>
   and(eq(roomParticipants.roomId, roomId), eq(roomParticipants.userId, userId), isNull(roomParticipants.leftAt));
 
-export type GiftAllInput = { giftId: string; quantity: number; fromBag?: boolean };
+// recipientUserIds: only these people on stage (picked one by one in the gift sheet); left out = everyone seated.
+export type GiftAllInput = { giftId: string; quantity: number; fromBag?: boolean; recipientUserIds?: string[] };
 
 // Batch rows share the client key: "<key>#<recipientId>", so a retry finds the whole batch.
 const findBatch = (senderId: string, key: string) =>
@@ -167,11 +168,14 @@ export async function sendGiftToAllSeated(sender: User, roomId: string, input: G
       if (room?.status !== "LIVE") throw new AppError("ROOM_NOT_LIVE", 409);
       const [s] = await tx.select({ id: roomParticipants.id }).from(roomParticipants).where(active(roomId, sender.id));
       if (!s) throw new AppError("SENDER_NOT_IN_ROOM", 403);
-      const seated = await tx
+      const onStage = await tx
         .select({ userId: roomSeats.occupantUserId, seatIndex: roomSeats.seatIndex })
         .from(roomSeats)
         .where(and(eq(roomSeats.roomId, roomId), isNotNull(roomSeats.occupantUserId)))
         .orderBy(asc(roomSeats.seatIndex));
+      const picked = input.recipientUserIds && new Set(input.recipientUserIds);
+      const seated = picked ? onStage.filter((r) => picked.has(r.userId!)) : onStage;
+      if (picked && seated.length !== picked.size) throw new AppError("RECIPIENT_NOT_SEATED", 409, "Someone you picked left the stage");
       if (!seated.length) throw new AppError("NO_ONE_SEATED", 409, "Nobody is on stage");
 
       const [gift] = await tx.select().from(giftCatalog).where(eq(giftCatalog.id, input.giftId));
@@ -210,7 +214,7 @@ export async function sendGiftToAllSeated(sender: User, roomId: string, input: G
         const l = await lightUp(tx, sender.id, t.recipientId, gift.id);
         if (l) lit.push(l);
       }
-      return { transactions: txs, balance, gift, lit };
+      return { transactions: txs, balance, gift, lit, everyone: seated.length === onStage.length };
     });
   } catch (e) {
     if (isUniqueViolation(e)) {
@@ -221,18 +225,19 @@ export async function sendGiftToAllSeated(sender: User, roomId: string, input: G
   }
 
   const n = result.transactions.length;
+  const whom = result.everyone ? `everyone on stage (${n})` : `${n} people on stage`;
   emitToRoom(roomId, "room:gift:received", {
     transactionId: result.transactions[0]!.id,
     roomId,
     sender: { userId: sender.id, displayName: sender.displayName, avatarUrl: sender.avatarUrl },
-    recipient: { userId: null, displayName: `everyone on stage (${n})` },
+    recipient: { userId: null, displayName: whom },
     recipients: result.transactions.map((t) => ({ userId: t.recipientId, seatIndex: t.recipientSeatIndex })),
     seatIndex: null,
     gift: { id: result.gift.id, name: result.gift.name, assetUrl: result.gift.assetUrl, svg: result.gift.svg, animation: result.gift.animation, effect: result.gift.effect },
     quantity: input.quantity,
     at: result.transactions[0]!.createdAt,
   });
-  await systemMessage(roomId, `${sender.displayName} sent ${input.quantity}x ${result.gift.name} to everyone on stage (${n})`, {
+  await systemMessage(roomId, `${sender.displayName} sent ${input.quantity}x ${result.gift.name} to ${whom}`, {
     kind: "GIFT_ALL",
     userId: sender.id,
   });

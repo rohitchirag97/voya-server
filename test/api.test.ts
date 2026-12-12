@@ -1211,7 +1211,8 @@ describe("gifts", () => {
     expect(self.status).toBe(200);
     expect(self.body.transaction.recipientId).toBe(a.id);
 
-    // Everyone seated (host, a, b) gets 2x chai = 200 each; the listener pays 600 once.
+    // Everyone seated (host, a, b) gets 2x chai = 2,000 each; the listener pays 6,000 once.
+    await setCoins(listener.id, 10_000);
     const sl = socketFor(listener.token);
     await emit(sl, "room:join", { roomId });
     const banner = nextEvent(sl, "room:gift:received");
@@ -1221,22 +1222,31 @@ describe("gifts", () => {
     const r = await all("b1");
     expect(r.status).toBe(200);
     expect(r.body.transactions.map((t: any) => t.recipientId).sort()).toEqual([host.id, a.id, b.id].sort());
-    expect(r.body.balance).toBe(before - 600);
+    expect(r.body.balance).toBe(before - 6000);
     expect((await banner).recipients).toHaveLength(3);
 
     // Retrying the same batch never charges twice; reusing the key for something else is refused.
     expect((await all("b1")).body.replayed).toBe(true);
-    expect(await bal(listener)).toBe(before - 600);
+    expect(await bal(listener)).toBe(before - 6000);
     expect((await all("b1", "rose", 1)).body.error.code).toBe("IDEMPOTENCY_CONFLICT");
 
     // Not enough coins for everyone: nothing is charged at all.
     const tooMuch = await all("b2", "crown", 10);
     expect(tooMuch.body.error.code).toBe("INSUFFICIENT_COINS");
-    expect(await bal(listener)).toBe(before - 600);
+    expect(await bal(listener)).toBe(before - 6000);
 
     // Ledger still reconciles with the balance.
     const ledger = (await api("GET", "/wallet/transactions?limit=50", listener.token)).body.entries;
     expect(ledger.reduce((sum: number, e: any) => sum + e.amount, 0)).toBe(await bal(listener));
+
+    // Picked one by one: only those people, charged once; someone not on stage is refused and nothing is charged.
+    const mid = await bal(listener);
+    const some = await api("POST", `/rooms/${roomId}/gifts/all-seated`, listener.token, { giftId: "chai", quantity: 1, recipientUserIds: [a.id, b.id] }, { "Idempotency-Key": "p1" });
+    expect(some.body.transactions.map((t: any) => t.recipientId).sort()).toEqual([a.id, b.id].sort());
+    expect(some.body.balance).toBe(mid - 2000);
+    const off = await api("POST", `/rooms/${roomId}/gifts/all-seated`, listener.token, { giftId: "chai", quantity: 1, recipientUserIds: [a.id, listener.id] }, { "Idempotency-Key": "p2" });
+    expect(off.body.error.code).toBe("RECIPIENT_NOT_SEATED");
+    expect(await bal(listener)).toBe(mid - 2000);
   });
 
   test("animated gift: artwork in the catalog and in the room event", async () => {

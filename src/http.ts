@@ -35,7 +35,7 @@ export const schemas = {
     clientMessageId: z.string().min(1).max(64),
   }),
   gift: z.object({ recipientUserId: z.uuid(), giftId: z.string().min(1).max(64), quantity: z.number().int().min(1).max(9999), fromBag: z.boolean().optional() }),
-  giftAll: z.object({ giftId: z.string().min(1).max(64), quantity: z.number().int().min(1).max(9999), fromBag: z.boolean().optional() }),
+  giftAll: z.object({ giftId: z.string().min(1).max(64), quantity: z.number().int().min(1).max(9999), fromBag: z.boolean().optional(), recipientUserIds: z.array(z.string().min(1).max(64)).min(1).max(50).optional() }),
   seatIndex: z.coerce.number().int().min(0).max(19),
   uuid: z.uuid(),
   // No business cap on coins moved (seller sales and top-ups, minting): only what a wallet column can hold (32-bit int).
