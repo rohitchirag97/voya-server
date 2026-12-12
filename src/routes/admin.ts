@@ -26,6 +26,7 @@ import { userSummary } from "../services/rooms";
 import { store } from "./posts";
 import { decideCoinSeller, listSellers, mint } from "../services/sellers";
 import { setOfficialId, setSpecialId } from "../services/specialIds";
+import { V_TAG_KEYS } from "../lib/vTags";
 
 // Staff console API. OWNER and ADMIN get in; only the OWNER changes staff roles.
 export const admin = new Hono<Env>();
@@ -119,6 +120,14 @@ admin.post("/admin/users/:userId/special-id", requirePerm("users.specialId"), as
   const { specialId, style } = await json(c, z.object({ specialId: z.string().trim().nullable(), style: z.enum(SPECIAL_ID_STYLES).optional() }));
   const u = await setSpecialId(schemas.uuid.parse(c.req.param("userId")), specialId || null, style);
   return c.json({ userId: u.id, specialId: u.specialId, specialIdStyle: u.specialIdStyle });
+});
+
+// V tag (verification mark): one kind from lib/vTags.ts, or null to take it off.
+admin.post("/admin/users/:userId/v-tag", requirePerm("users.vTag"), async (c) => {
+  const { vTag } = await json(c, z.object({ vTag: z.enum(V_TAG_KEYS).nullable() }));
+  const [u] = await db.update(users).set({ vTag, updatedAt: new Date() }).where(eq(users.id, schemas.uuid.parse(c.req.param("userId")))).returning({ userId: users.id, vTag: users.vTag });
+  if (!u) throw new AppError("USER_NOT_FOUND", 404);
+  return c.json(u);
 });
 
 // Staff only: a 3-digit official ID (100-999) in place of the 9-digit one, or null for a regular 9-digit ID again.

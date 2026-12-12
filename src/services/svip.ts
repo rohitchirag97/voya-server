@@ -194,7 +194,7 @@ export async function maskHidden<T extends { userId: string }>(rows: T[], viewer
     .from(users)
     .where(and(inArray(users.id, ids), eq(users.hideRank, true), sql`${svipSql} >= ${SVIP_PERKS.hideRank}`));
   const set = new Set(hidden.map((h) => h.id));
-  const blank = { displayName: "Hidden user", avatarUrl: null, gender: null, level: 0, staffRole: null, svip: 0, frameId: null };
+  const blank = { displayName: "Hidden user", avatarUrl: null, gender: null, level: 0, staffRole: null, vTag: null, svip: 0, frameId: null };
   return rows.map((r, i) => {
     if (!set.has(r.userId)) return r;
     const shown = Object.fromEntries(Object.entries(blank).filter(([k]) => k in r));

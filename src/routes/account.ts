@@ -24,6 +24,7 @@ import { cosmeticMinSvip, isHiddenIdentity, maskHidden, refreshHiddenIdentities,
 import { claimSpecialId, openVouchers, ownedCosmetics, ownsCosmetic } from "../services/items";
 import { permissionsOf, publicRoles } from "../services/roles";
 import { nameError, normalizeName } from "../lib/displayName";
+import { V_TAGS } from "../lib/vTags";
 
 // No country code typed = India: "98765 43210", "098765-43210" and "919876543210" all become +919876543210.
 export const withCountryCode = (v: unknown) => {
@@ -54,6 +55,7 @@ const publicUser = (u: typeof users.$inferSelect) => ({
   coverUrls: u.coverUrls,
   status: u.status,
   staffRole: u.staffRole,
+  vTag: u.vTag,
   level: levelInfo(u.xp),
 });
 
@@ -98,6 +100,7 @@ account.get("/me", async (c) => {
 
 // Staff roles' names, colours and whether they show the official tick (the app draws staff ticks from this).
 account.get("/staff-roles", requireAuth, async (c) => c.json({ roles: await publicRoles() }));
+account.get("/v-tags", requireAuth, (c) => c.json({ vTags: V_TAGS }));
 
 account.post("/me/link/phone", async (c) => {
   const b = await json(c, z.object({ phone, code: z.string().regex(/^\d{6}$/) }));

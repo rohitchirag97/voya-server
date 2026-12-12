@@ -21,6 +21,7 @@ const BLANK: Record<string, unknown> = {
   chatBubble: null,
   seatMedal: false,
   staffRole: null,
+  vTag: null,
   specialId: null,
   publicId: 0,
   family: null,

@@ -1770,6 +1770,19 @@ describe("staff console and seller wallets", () => {
     expect((await api("POST", `/admin/users/${joe.id}/staff-role`, owner.token, { role: null })).status).toBe(403);
   });
 
+  test("staff give and remove V tags; everyone sees them", async () => {
+    const adm = await signup("vtag");
+    const u = await signup("vtagu");
+    await db.execute(sql`update users set staff_role = 'ADMIN' where id = ${adm.id}`);
+    const set = (vTag: string | null, token = adm.token) => api("POST", `/admin/users/${u.id}/v-tag`, token, { vTag });
+    expect((await set("SINGER", u.token)).status).toBe(403);
+    expect((await set("ROCKSTAR")).status).toBe(400);
+    expect((await set("SINGER")).body.vTag).toBe("SINGER");
+    expect((await api("GET", `/users/${u.id}`, adm.token)).body.vTag).toBe("SINGER");
+    expect((await api("GET", "/v-tags", u.token)).body.vTags.map((t: any) => t.key)).toContain("SINGER");
+    expect((await set(null)).body.vTag).toBeNull();
+  });
+
   test("staff give and remove special ids", async () => {
     const adm = await signup("sid");
     const u = await signup("sidu");

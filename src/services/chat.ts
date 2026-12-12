@@ -17,7 +17,7 @@ import { cosmeticMinSvip, svipOf, svipSql, visibleAvatar, wearable } from "./svi
 
 export type ChatInput = { body: string; mentions: { userId: string }[]; clientMessageId: string };
 
-type Sender = Pick<User, "id" | "displayName" | "avatarUrl" | "xp" | "chatBubbleId" | "avatarFrameId" | "staffRole"> & { svip: number | null };
+type Sender = Pick<User, "id" | "displayName" | "avatarUrl" | "xp" | "chatBubbleId" | "avatarFrameId" | "staffRole" | "vTag"> & { svip: number | null };
 // Badges and bubbles travel as ids; the app caches their artwork from /badges and /cosmetics.
 // userId -> display name for everyone mentioned in these messages, so a mention stays tappable for people who've
 // since left the room or gone offline (the app can't look them up among who's here).
@@ -45,6 +45,7 @@ const toWire = (m: typeof chatMessages.$inferSelect, sender: Sender | null, badg
     bubbleId: sender.chatBubbleId,
     frameId: sender.avatarFrameId,
     staffRole: sender.staffRole,
+    vTag: sender.vTag,
     svip: sender.svip ?? 0,
     badges,
   },
@@ -186,7 +187,7 @@ export async function history(viewer: User, roomId: string, cursor: number | und
   const rows = await db
     .select({
       m: chatMessages,
-      sender: { id: users.id, displayName: users.displayName, avatarUrl: users.avatarUrl, xp: users.xp, chatBubbleId: users.chatBubbleId, avatarFrameId: users.avatarFrameId, staffRole: users.staffRole, svip: sql<number | null>`case when ${users.id} is null then null else ${svipSql} end` },
+      sender: { id: users.id, displayName: users.displayName, avatarUrl: users.avatarUrl, xp: users.xp, chatBubbleId: users.chatBubbleId, avatarFrameId: users.avatarFrameId, staffRole: users.staffRole, vTag: users.vTag, svip: sql<number | null>`case when ${users.id} is null then null else ${svipSql} end` },
     })
     .from(chatMessages)
     .leftJoin(users, eq(users.id, chatMessages.senderUserId))
