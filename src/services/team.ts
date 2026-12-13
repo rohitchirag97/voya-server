@@ -76,7 +76,9 @@ export async function add(actor: User, target: User, role: TeamRole, agencyName?
     await db.insert(teamMembers).values({ userId: target.id, role, parentId: isOwner(actor) ? null : actor.id, agencyName: role === "AGENCY" ? agencyName!.trim() : null, addedBy: actor.id });
   } catch (e) {
     if (!isUniqueViolation(e)) throw e;
-    if (!isOwner(actor)) throw new AppError("ALREADY_IN_TEAM", 409, "They're already in the team or waiting for approval. Only the owner can change their role.");
+    // The owner changes anyone's role; a member only the people directly under them (to a role they may add).
+    if (!isOwner(actor) && (await memberOf(target.id))?.parentId !== actor.id)
+      throw new AppError("ALREADY_IN_TEAM", 409, "They're already in someone else's team. Only the person above them or the owner can change their role.");
     return changeRole(actor, target, role, agencyName);
   }
   if (isOwner(actor) || role !== "COIN_SELLER") return settle(actor, target.id);
@@ -120,14 +122,20 @@ async function settle(actor: User, userId: string) {
   return { userId, role: m.role, status: "APPROVED" as const };
 }
 
-// The owner moves someone already in the team to another role, at once: their place in the tree and the people under
-// them stay; the old role's frame and badge go, the new role's come. An agency or coin-seller account they already have stays.
+// Move someone already in the team to another role: at once, except a non-owner making them a Coin seller, which waits
+// for approval like a new one. Their place in the tree and the people under them stay; the old role's frame and badge
+// go, the new role's come. An agency or coin-seller account they already have stays.
 async function changeRole(actor: User, target: User, role: TeamRole, agencyName?: string) {
   const m = (await memberOf(target.id))!;
   if (m.role === role && m.status === "APPROVED") return { userId: target.id, role, status: "APPROVED" as const };
   if (role === "AGENCY") await createAgency(target, agencyName!.trim()).catch((e) => { if (!(e instanceof AppError && e.code === "ALREADY_OWNER")) throw e; });
-  if (role === "COIN_SELLER") await decideCoinSeller(target.id, true);
+  const wait = role === "COIN_SELLER" && !isOwner(actor);
+  if (role === "COIN_SELLER" && !wait) await decideCoinSeller(target.id, true);
   if (m.status === "APPROVED") await dropLook(target.id, m.role, role);
+  if (wait) {
+    await db.update(teamMembers).set({ role, status: "PENDING", addedBy: actor.id, decidedBy: null, decidedAt: null }).where(eq(teamMembers.userId, target.id));
+    return { userId: target.id, role, status: "PENDING" as const };
+  }
   await db
     .update(teamMembers)
     .set({ role, status: "APPROVED", agencyName: role === "AGENCY" ? agencyName!.trim() : m.agencyName, decidedBy: actor.id, decidedAt: new Date() })

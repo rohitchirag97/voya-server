@@ -3853,8 +3853,13 @@ describe("business team", () => {
     expect((await api("GET", "/agencies/me", bd.token)).body.owned).toMatchObject({ name: "BD Own" });
     expect((await api("GET", "/me", bd.token)).body.teamRole).toBe("BD");
 
-    // Only the owner changes an existing member's role; it takes effect at once and the BD frame comes off.
-    expect((await add(ad, bd, "AGENCY", "X")).body.error.code).toBe("ALREADY_IN_TEAM");
+    // The person above changes a member's role (only to roles they may add); others can't. A Coin seller change waits.
+    expect((await add(sa, bd, "AGENCY", "X")).body.error.code).toBe("ALREADY_IN_TEAM"); // bd is under ad, not sa
+    expect((await add(ad, bd, "ADMIN")).body.error.code).toBe("TEAM_CANNOT_ADD");
+    expect((await add(ad, ag, "BD")).body.error.code).toBe("ALREADY_IN_TEAM"); // ag is under bd
+    expect((await add(bd, ag, "COIN_SELLER")).body).toMatchObject({ role: "COIN_SELLER", status: "PENDING" });
+    expect((await add(bd, ag, "AGENCY", "BD Stars")).body).toMatchObject({ role: "AGENCY", status: "APPROVED" });
+    // The owner changes anyone's role at once, and the BD frame comes off.
     expect((await add(owner, bd, "ADMIN")).body).toMatchObject({ role: "ADMIN", status: "APPROVED" });
     expect((await api("GET", "/me", bd.token)).body.teamRole).toBe("ADMIN");
     const [{ f: after }] = (await db.execute(sql`select avatar_frame_id as f from users where id = ${bd.id}`)).rows as any;
