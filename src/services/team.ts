@@ -1,6 +1,6 @@
 import { aliasedTable, and, asc, eq, inArray } from "drizzle-orm";
 import { db, isUniqueViolation } from "../db";
-import { agencyHosts, directMessages, teamLooks, teamMembers, userCosmetics, users, type User } from "../db/schema";
+import { agencyHosts, directMessages, teamLooks, teamMembers, userBadges, userCosmetics, users, type User } from "../db/schema";
 import { AppError } from "../lib/errors";
 import { OWNER_ROLE } from "../lib/permissions";
 import { rateLimit } from "../lib/rateLimit";
@@ -75,7 +75,9 @@ export async function add(actor: User, target: User, role: TeamRole, agencyName?
   try {
     await db.insert(teamMembers).values({ userId: target.id, role, parentId: isOwner(actor) ? null : actor.id, agencyName: role === "AGENCY" ? agencyName!.trim() : null, addedBy: actor.id });
   } catch (e) {
-    throw isUniqueViolation(e) ? new AppError("ALREADY_IN_TEAM", 409, "They're already in the team or waiting for approval") : e;
+    if (!isUniqueViolation(e)) throw e;
+    if (!isOwner(actor)) throw new AppError("ALREADY_IN_TEAM", 409, "They're already in the team or waiting for approval. Only the owner can change their role.");
+    return changeRole(actor, target, role, agencyName);
   }
   if (isOwner(actor)) return approve(actor, target.id);
   return { userId: target.id, role, status: "PENDING" as const };
@@ -112,6 +114,22 @@ export async function approve(actor: User, userId: string) {
   return { userId, role: m.role, status: "APPROVED" as const };
 }
 
+// The owner moves someone already in the team to another role, at once: their place in the tree and the people under
+// them stay; the old role's frame and badge go, the new role's come. An agency or coin-seller account they already have stays.
+async function changeRole(actor: User, target: User, role: TeamRole, agencyName?: string) {
+  const m = (await memberOf(target.id))!;
+  if (m.role === role && m.status === "APPROVED") return { userId: target.id, role, status: "APPROVED" as const };
+  if (role === "AGENCY") await createAgency(target, agencyName!.trim()).catch((e) => { if (!(e instanceof AppError && e.code === "ALREADY_OWNER")) throw e; });
+  if (role === "COIN_SELLER") await decideCoinSeller(target.id, true);
+  if (m.status === "APPROVED") await dropLook(target.id, m.role, role);
+  await db
+    .update(teamMembers)
+    .set({ role, status: "APPROVED", agencyName: role === "AGENCY" ? agencyName!.trim() : m.agencyName, decidedBy: actor.id, decidedAt: new Date() })
+    .where(eq(teamMembers.userId, target.id));
+  await giveLook(target.id, role);
+  return { userId: target.id, role, status: "APPROVED" as const };
+}
+
 export async function reject(userId: string) {
   const [gone] = await db.delete(teamMembers).where(and(eq(teamMembers.userId, userId), eq(teamMembers.status, "PENDING"))).returning();
   if (!gone) throw new AppError("NOTHING_TO_APPROVE", 404, "Nothing waiting for this person");
@@ -129,6 +147,16 @@ async function giveLook(userId: string, role: TeamRole) {
     await db.insert(userCosmetics).values({ userId, cosmeticId: look.frameId, fromRole: lookTag(role) }).onConflictDoNothing();
     await db.update(users).set({ avatarFrameId: look.frameId }).where(eq(users.id, userId));
   }
+}
+
+// The old role's frame comes off (and out of their frames) and its badge goes, unless the new role uses the same one.
+async function dropLook(userId: string, from: TeamRole, to: TeamRole) {
+  const all = await db.select().from(teamLooks).where(inArray(teamLooks.role, [from, to]));
+  const old = all.find((l) => l.role === from);
+  const next = all.find((l) => l.role === to);
+  const gone = await db.delete(userCosmetics).where(and(eq(userCosmetics.userId, userId), eq(userCosmetics.fromRole, lookTag(from)))).returning({ id: userCosmetics.cosmeticId });
+  if (gone.length) await db.update(users).set({ avatarFrameId: null }).where(and(eq(users.id, userId), inArray(users.avatarFrameId, gone.map((g) => g.id))));
+  if (old?.badgeId && old.badgeId !== next?.badgeId) await db.delete(userBadges).where(and(eq(userBadges.userId, userId), eq(userBadges.badgeId, old.badgeId)));
 }
 
 export const looks = () => db.select().from(teamLooks);

@@ -3855,6 +3855,14 @@ describe("business team", () => {
     expect((await add(bd, bd, "AGENCY", "BD Own")).body.status).toBe("APPROVED");
     expect((await api("GET", "/agencies/me", bd.token)).body.owned).toMatchObject({ name: "BD Own" });
     expect((await api("GET", "/me", bd.token)).body.teamRole).toBe("BD");
+
+    // Only the owner changes an existing member's role; it takes effect at once and the BD frame comes off.
+    expect((await add(ad, bd, "AGENCY", "X")).body.error.code).toBe("ALREADY_IN_TEAM");
+    expect((await add(owner, bd, "ADMIN")).body).toMatchObject({ role: "ADMIN", status: "APPROVED" });
+    expect((await api("GET", "/me", bd.token)).body.teamRole).toBe("ADMIN");
+    const [{ f: after }] = (await db.execute(sql`select avatar_frame_id as f from users where id = ${bd.id}`)).rows as any;
+    expect(after).toBeNull();
+    expect((await api("GET", "/team", bd.token)).body.members.length).toBe(2); // the people under them stay
   });
 });
 
