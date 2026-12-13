@@ -3652,13 +3652,6 @@ describe("Families", () => {
     expect((await voice(owner)).status).toBe(200);
     expect((await voice(out)).status).toBe(403);
     expect((await api("GET", `/families/${fid}/messages`, mem.token)).body.messages.at(-1)).toMatchObject({ body: "🎤 Voice message", audioUrl: expect.stringMatching(/^\/v1\/uploads\//), audioMs: 4200 });
-    // Moments: posts by the family's members only.
-    for (const [u, caption] of [[mem, "family post"], [out, "outsider post"]] as const) {
-      const f = new FormData();
-      f.append("caption", caption);
-      expect((await fetch(`${base}/v1/posts`, { method: "POST", headers: { authorization: `Bearer ${u.token}` }, body: f })).status).toBe(201);
-    }
-    expect((await api("GET", `/families/${fid}/posts`, out.token)).body.posts.map((p: any) => p.caption)).toEqual(["family post"]);
   });
 
   test("family levels: this month's gifts set the level; it sets the member and admin limits and gives member rewards", async () => {

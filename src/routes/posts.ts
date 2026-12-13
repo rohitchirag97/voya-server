@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray, lt, sql } from "drizzle-orm";
+import { and, desc, eq, lt, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import { randomUUID } from "node:crypto";
 import { mkdir, unlink } from "node:fs/promises";
@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { z } from "zod";
 import { config } from "../config";
 import { db } from "../db";
-import { familyMembers, postComments, postLikes, posts, songs, users } from "../db/schema";
+import { postComments, postLikes, posts, songs, users } from "../db/schema";
 import { json, requireAuth, schemas, type Env } from "../http";
 import { AppError } from "../lib/errors";
 import { rateLimit } from "../lib/rateLimit";
@@ -18,7 +18,6 @@ export const postRoutes = new Hono<Env>();
 postRoutes.use("/posts", requireAuth);
 postRoutes.use("/posts/*", requireAuth);
 postRoutes.use("/users/:userId/posts", requireAuth);
-postRoutes.use("/families/:familyId/posts", requireAuth);
 
 // shortcut: media files live on this server's disk; move to object storage (S3/R2) + CDN before running more than one instance.
 const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
@@ -76,8 +75,8 @@ const url = (name: string | null) => (name ? `/v1/uploads/${name}` : null);
 const duetWith = sql<string | null>`(select u.display_name from posts d join users u on u.id = d.user_id where d.id = ${posts.duetOf})`;
 
 // Newest first; cursor is the last post's createdAt (ISO).
-// authorId: one person's posts, or { familyId }: posts by that family's current members (the family page's moments).
-async function listPosts(me: string, authorId: string | { familyId: string } | undefined, cursor: string | undefined, limit: number) {
+// authorId: one person's posts, or everyone's.
+async function listPosts(me: string, authorId: string | undefined, cursor: string | undefined, limit: number) {
   const before = cursor ? new Date(cursor) : null;
   if (before && Number.isNaN(before.getTime())) throw new AppError("BAD_CURSOR", 400);
   const rows = await db
@@ -107,7 +106,7 @@ async function listPosts(me: string, authorId: string | { familyId: string } | u
     .from(posts)
     .innerJoin(users, eq(users.id, posts.userId))
     .leftJoin(songs, eq(songs.id, posts.songId))
-    .where(and(typeof authorId === "string" ? eq(posts.userId, authorId) : authorId ? inArray(posts.userId, db.select({ id: familyMembers.userId }).from(familyMembers).where(eq(familyMembers.familyId, authorId.familyId))) : undefined, before ? lt(posts.createdAt, before) : undefined))
+    .where(and(authorId ? eq(posts.userId, authorId) : undefined, before ? lt(posts.createdAt, before) : undefined))
     .orderBy(desc(posts.createdAt))
     .limit(limit + 1);
   // imageUrl = the photo, or a video's poster frame.
@@ -124,11 +123,6 @@ async function listPosts(me: string, authorId: string | { familyId: string } | u
 postRoutes.get("/posts", async (c) => {
   const q = schemas.page.parse(c.req.query());
   return c.json(await listPosts(c.get("user").id, undefined, q.cursor, q.limit));
-});
-
-postRoutes.get("/families/:familyId/posts", async (c) => {
-  const q = schemas.page.parse(c.req.query());
-  return c.json(await listPosts(c.get("user").id, { familyId: schemas.uuid.parse(c.req.param("familyId")) }, q.cursor, q.limit));
 });
 
 postRoutes.get("/users/:userId/posts", async (c) => {
