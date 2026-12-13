@@ -1037,6 +1037,13 @@
       "when": 1797185947545,
       "tag": "0147_family_chat_media",
       "breakpoints": true
+    },
+    {
+      "idx": 148,
+      "version": "7",
+      "when": 1797188159295,
+      "tag": "0148_checkin",
+      "breakpoints": true
     }
   ]
 }

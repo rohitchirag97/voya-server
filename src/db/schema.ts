@@ -970,6 +970,24 @@ export const familyLevelGrants = pgTable(
   (t) => [primaryKey({ columns: [t.userId, t.month, t.level] })],
 );
 
+// New-user check-in: 7 days of rewards (admin panel > Check-in). Accounts under 14 days old claim one day per India
+// day, in order; a skipped day only waits (no streak reset).
+export const checkinDays = pgTable("checkin_days", {
+  day: integer("day").primaryKey(), // 1 to 7
+  rewards: jsonb("rewards").$type<RewardItem[]>().notNull().default(sql`'[]'::jsonb`),
+});
+
+export const checkinClaims = pgTable(
+  "checkin_claims",
+  {
+    userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    day: integer("day").notNull(),
+    claimedOn: text("claimed_on").notNull(), // 2026-12-14 (India): one claim a day
+    createdAt: createdAt(),
+  },
+  (t) => [primaryKey({ columns: [t.userId, t.day] }), uniqueIndex("checkin_claims_user_date").on(t.userId, t.claimedOn)],
+);
+
 // Family group chat. Text only; members read the latest page and poll for newer ids.
 export const familyMessages = pgTable(
   "family_messages",

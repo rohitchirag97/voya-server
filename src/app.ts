@@ -29,6 +29,7 @@ import { coinSellerRoutes } from "./routes/coinSellers";
 import { links } from "./routes/links";
 import { cpRoutes } from "./routes/cp";
 import { familyRoutes } from "./routes/families";
+import { checkinRoutes } from "./routes/checkin";
 import { agencyRoutes } from "./routes/agencies";
 import { teamRoutes } from "./routes/team";
 import { postRoutes } from "./routes/posts";
@@ -148,6 +149,7 @@ app.route("/v1", support);
 app.route("/v1", coinSellerRoutes);
 app.route("/v1", cpRoutes);
 app.route("/v1", familyRoutes);
+app.route("/v1", checkinRoutes);
 app.route("/v1", agencyRoutes);
 app.route("/v1", teamRoutes);
 

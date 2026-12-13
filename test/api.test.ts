@@ -3589,6 +3589,38 @@ describe("CP relationships", () => {
   });
 });
 
+describe("Check-in", () => {
+  test("new accounts claim 7 days in order, one per India day; coins land with a ledger row; old accounts can't", async () => {
+    const [u, old, adm] = [await signup("chk1"), await signup("chk2"), await signup("chkadm")];
+    await db.execute(sql`update users set staff_role = 'ADMIN' where id = ${adm.id}`);
+    const coins = async () => Number((await db.execute<{ b: number }>(sql`select balance as b from wallet_accounts where user_id = ${u.id}`)).rows[0]!.b);
+    const before = await coins();
+    const s = (await api("GET", "/checkin", u.token)).body;
+    expect(s).toMatchObject({ show: true, claimable: true, next: 1 });
+    expect(s.days).toHaveLength(7);
+    expect((await api("POST", "/checkin/claim", u.token)).body).toMatchObject({ day: 1 });
+    expect(await coins()).toBe(before + 100);
+    expect((await db.execute(sql`select 1 from wallet_ledger where user_id = ${u.id} and entry_type = 'CHECKIN_REWARD'`)).rows).toHaveLength(1);
+    // Same day: refused, nothing paid twice.
+    expect((await api("POST", "/checkin/claim", u.token)).body.error.code).toBe("CHECKIN_TODAY");
+    expect((await api("GET", "/checkin", u.token)).body).toMatchObject({ claimable: false, next: 2 });
+    // A day later (even after skipping some) day 2 opens.
+    await db.execute(sql`update checkin_claims set claimed_on = '2000-01-01' where user_id = ${u.id}`);
+    expect((await api("POST", "/checkin/claim", u.token)).body).toMatchObject({ day: 2 });
+    expect(await coins()).toBe(before + 300);
+    // Accounts older than 14 days never see it.
+    await db.execute(sql`update users set created_at = now() - interval '15 days' where id = ${old.id}`);
+    expect((await api("GET", "/checkin", old.token)).body.show).toBe(false);
+    expect((await api("POST", "/checkin/claim", old.token)).body.error.code).toBe("CHECKIN_CLOSED");
+    // The panel edits a day's rewards; non-staff can't.
+    const orig = (await api("GET", "/admin/checkin", adm.token)).body.days[2].rewards;
+    expect((await api("PATCH", "/admin/checkin/3", u.token, { rewards: [] })).status).toBe(403);
+    expect((await api("PATCH", "/admin/checkin/3", adm.token, { rewards: [{ type: "COINS", amount: 999 }] })).status).toBe(200);
+    expect((await api("GET", "/checkin", u.token)).body.days[2].rewards).toEqual([{ type: "COINS", amount: 999 }]);
+    await api("PATCH", "/admin/checkin/3", adm.token, { rewards: orig });
+  });
+});
+
 describe("Families", () => {
   test("the owner hands the family to a member, who becomes owner; the old owner stays as an admin", async () => {
     const [owner, member, outsider] = [await signup("hfown"), await signup("hfmem"), await signup("hfout")];
