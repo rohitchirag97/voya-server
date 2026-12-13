@@ -1,0 +1,1 @@
+ALTER TABLE "badges" ADD COLUMN "kind" text DEFAULT 'BADGE' NOT NULL;

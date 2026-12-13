@@ -17,7 +17,7 @@ import { normalizeSpecialId } from "./specialIds";
 // kind of item, direct grants by the owner, Special ID vouchers, and expiry.
 
 export const ITEM_FILES_DIR = () => join(config.uploadsDir, "items");
-export type ItemKind = "BADGE" | "AVATAR_FRAME" | "CARD_DECOR" | "CHAT_BUBBLE" | "ENTRY_EFFECT" | "SEAT_SKIN" | "ROOM_BACKGROUND";
+export type ItemKind = "BADGE" | "MEDAL" | "AVATAR_FRAME" | "CARD_DECOR" | "CHAT_BUBBLE" | "ENTRY_EFFECT" | "SEAT_SKIN" | "ROOM_BACKGROUND";
 const now = () => new Date();
 const until = (days: number | null) => (days === null ? null : new Date(Date.now() + days * 86_400_000));
 
@@ -171,7 +171,7 @@ export async function listItems() {
   ]);
   const flags = (x: { forPrize: boolean; forMall: boolean; internal: boolean; enabled: boolean }) => ({ forPrize: x.forPrize, forMall: x.forMall, internal: x.internal, enabled: x.enabled });
   return [
-    ...b.map((x) => ({ kind: "BADGE" as ItemKind, id: x.id, name: x.name, description: x.description, svg: x.svg, svga: x.svga, style: null, ...flags(x) })),
+    ...b.map((x) => ({ kind: x.kind as ItemKind, id: x.id, name: x.name, description: x.description, svg: x.svg, svga: x.svga, style: null, ...flags(x) })),
     ...c.map((x) => ({ kind: x.kind as ItemKind, id: x.id, name: x.name, description: "", svg: x.svg, svga: x.svga, style: x.style, mallPrice: x.mallPrice, mallDays: x.mallDays, exclusive: x.exclusive, minLevel: x.minLevel, minSvip: x.minSvip, isDefault: x.isDefault, ...flags(x) })),
   ];
 }
@@ -200,9 +200,9 @@ const placement = (i: Pick<ItemInput, "forPrize" | "forMall" | "internal">) =>
 export async function createItem(i: ItemInput) {
   const art = await artwork(i);
   const id = randomUUID();
-  if (i.kind === "BADGE") {
-    if (!art.svg && !art.svga) throw new AppError("FILE_REQUIRED", 400, "Upload the badge's image or animation");
-    await db.insert(badges).values({ id, name: i.name, description: i.description ?? "", svg: art.svg ?? "", svga: art.svga ?? null, ...placement(i), sortOrder: 1000 });
+  if (i.kind === "BADGE" || i.kind === "MEDAL") {
+    if (!art.svg && !art.svga) throw new AppError("FILE_REQUIRED", 400, `Upload the ${i.kind === "MEDAL" ? "medal" : "badge"}'s image or animation`);
+    await db.insert(badges).values({ id, kind: i.kind, name: i.name, description: i.description ?? "", svg: art.svg ?? "", svga: art.svga ?? null, ...placement(i), sortOrder: 1000 });
   } else {
     if (i.kind === "AVATAR_FRAME" && !art.svg && !art.svga) throw new AppError("FILE_REQUIRED", 400, "Upload the frame's image or animation");
     if ((i.kind === "CARD_DECOR" || i.kind === "ENTRY_EFFECT" || i.kind === "SEAT_SKIN") && !art.svg && !art.svga) throw new AppError("FILE_REQUIRED", 400, "Upload its artwork (SVGA, PNG or WebP)");
@@ -229,11 +229,11 @@ export async function updateItem(kind: ItemKind, id: string, i: Omit<ItemInput, 
   }
   const flags = i.forPrize !== undefined || i.forMall !== undefined || i.internal !== undefined ? placement(i) : {};
   const rows =
-    kind === "BADGE"
+    kind === "BADGE" || kind === "MEDAL"
       ? await db
           .update(badges)
           .set({ name: i.name, ...(i.description !== undefined && { description: i.description }), ...(i.enabled !== undefined && { enabled: i.enabled }), ...flags, ...files })
-          .where(eq(badges.id, id))
+          .where(and(eq(badges.id, id), eq(badges.kind, kind)))
           .returning({ id: badges.id })
       : await db
           .update(cosmetics)
@@ -270,9 +270,9 @@ async function artwork(i: ItemInput) {
     if (svga) throw new AppError("BAD_MEDIA", 400, "Room backgrounds are pictures (JPEG, PNG or WebP), not SVGA");
     return { svg: null, svga: image };
   }
-  const box = { AVATAR_FRAME: [200, 200], CARD_DECOR: [400, 160], CHAT_BUBBLE: [44, 26], BADGE: [100, 100], ENTRY_EFFECT: [100, 100], SEAT_SKIN: [100, 100] }[i.kind] as [number, number];
-  if (i.kind === "BADGE") {
-    // Badges keep their own shape (often wide): 100 high, as wide as the art; the picture is never cropped.
+  const box = { AVATAR_FRAME: [200, 200], CARD_DECOR: [400, 160], CHAT_BUBBLE: [44, 26], BADGE: [100, 100], MEDAL: [100, 100], ENTRY_EFFECT: [100, 100], SEAT_SKIN: [100, 100] }[i.kind] as [number, number];
+  if (i.kind === "BADGE" || i.kind === "MEDAL") {
+    // Badges and medals keep their own shape (often wide): 100 high, as wide as the art; the picture is never cropped.
     const size = (pic && (await artSize(pic))) || (anim && (await artSize(anim)));
     const w = badgeWidth(size);
     const svg = image
@@ -300,7 +300,7 @@ const lockedStyle = async (i: Pick<ItemInput, "kind" | "lockedArt">) =>
 // Names and art for the items prizes mention, for the event page and the panel (missing ones are skipped).
 export async function itemLabels(ids: { badges: string[]; items: string[] }) {
   const [b, c] = await Promise.all([
-    ids.badges.length ? db.select({ id: badges.id, name: badges.name, svg: badges.svg, svga: badges.svga }).from(badges).where(inArray(badges.id, ids.badges)) : [],
+    ids.badges.length ? db.select({ id: badges.id, name: badges.name, svg: badges.svg, svga: badges.svga, kind: badges.kind }).from(badges).where(inArray(badges.id, ids.badges)) : [],
     ids.items.length ? db.select({ id: cosmetics.id, kind: cosmetics.kind, name: cosmetics.name, svg: cosmetics.svg, svga: cosmetics.svga }).from(cosmetics).where(inArray(cosmetics.id, ids.items)) : [],
   ]);
   return { badges: Object.fromEntries(b.map((x) => [x.id, x])), items: Object.fromEntries(c.map((x) => [x.id, x])) };
@@ -486,7 +486,7 @@ export async function itemsText(items: RewardItem[]) {
       i.type === "COINS"
         ? `${i.amount.toLocaleString("en-IN")} coins`
         : i.type === "BADGE"
-          ? `${L.badges[i.id]?.name ?? "A"} badge${d(i.days)}`
+          ? `${L.badges[i.id]?.name ?? "A"} ${L.badges[i.id]?.kind === "MEDAL" ? "medal" : "badge"}${d(i.days)}`
           : i.type === "ITEM"
             ? `${L.items[i.id]?.name ?? "An"} ${KIND_NAME[L.items[i.id]?.kind ?? ""] ?? "item"}${d(i.days)}`
             : i.type === "SPECIAL_ID"

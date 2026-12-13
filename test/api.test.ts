@@ -708,13 +708,17 @@ describe("chat bubbles and chat badges", () => {
 });
 
 describe("direct messages", () => {
-  test("friends only, live delivery, history, retries, blocks", async () => {
+  test("anyone can message; SVIP4+ can switch on friends-only; live delivery, history, retries, blocks", async () => {
     const a = await signup("dma");
     const b = await signup("dmb");
     const send = (from: { token: string }, to: { id: string }, body: string, clientMessageId: string) =>
       api("POST", `/dm/${to.id}`, from.token, { body, clientMessageId });
 
-    // One-way follow isn't enough.
+    // Friends-only messages: an SVIP4 perk; then a one-way follow isn't enough. Strangers are fine otherwise.
+    expect((await api("PATCH", "/me/style", b.token, { dmFriendsOnly: true })).body.error.code).toBe("SVIP_REQUIRED");
+    await db.execute(sql`insert into svip_grants (user_id, tier, expires_at, source) values (${b.id}, 4, now() + interval '1 day', 'test')`);
+    expect((await api("PATCH", "/me/style", b.token, { dmFriendsOnly: true })).body.dmFriendsOnly).toBe(true);
+    expect((await api("GET", `/users/${b.id}`, a.token)).body.dmFriendsOnly).toBe(true);
     await api("POST", `/users/${b.id}/follow`, a.token);
     expect((await send(a, b, "hi", "m1")).body.error.code).toBe("NOT_FRIENDS");
     await api("POST", `/users/${a.id}/follow`, b.token);
@@ -740,6 +744,7 @@ describe("direct messages", () => {
 
     await api("POST", `/users/${a.id}/block`, b.token);
     expect((await send(a, b, "still there?", "m3")).body.error.code).toBe("BLOCKED");
+    expect((await send(await signup("dmc"), a, "a stranger can message", "m0")).status).toBe(201); // a has it off
   });
 
   test("friends send animated emotes: dice rolls once per message, unknown emotes refused", async () => {
@@ -754,7 +759,7 @@ describe("direct messages", () => {
     expect(dice.body.body).toBe(`🎲 rolled ${dice.body.payload.result}`);
     expect((await emote(a, b, "dice", "e2")).body.payload.result).toBe(dice.body.payload.result); // a retry keeps the roll
     expect((await emote(a, b, "nope", "e3")).status).toBe(400);
-    expect((await emote(c, b, "hug", "e4")).body.error.code).toBe("NOT_FRIENDS");
+    expect((await emote(c, b, "hug", "e4")).status).toBe(201); // strangers may message too
   });
 
   test("friends can send voice messages (M4A with its length); strangers and non-audio can't", async () => {
@@ -777,7 +782,7 @@ describe("direct messages", () => {
     expect(audioMs).toBe(4200);
     expect(audioUrl).toMatch(/^\/v1\/uploads\/.+\.m4a$/);
     expect((await fetch(`${base}${audioUrl}`)).headers.get("content-type")).toBe("audio/mp4");
-    expect((await sendVoice(a, c, "v2")).body.error.code).toBe("NOT_FRIENDS");
+    expect((await sendVoice(a, c, "v2")).body.error.code).toBe("NOT_FRIENDS"); // voice: friends only
     expect((await sendVoice(a, b, "v3", new Uint8Array(80))).status).toBe(400); // not audio
     expect((await sendVoice(a, b, "v4", m4a, "90000")).status).toBe(400); // over a minute
   });
@@ -818,7 +823,9 @@ describe("direct messages", () => {
     await api("POST", `/dm/${a.id}/read`, b.token);
     expect(await unread(b)).toBe(0);
 
-    expect((await sendPhoto(a, c, "p2")).body.error.code).toBe("NOT_FRIENDS");
+    expect((await sendPhoto(a, c, "p2")).body.error.code).toBe("NOT_FRIENDS"); // photos: friends only
+    expect((await api("POST", `/dm/${c.id}`, a.token, { body: "📷 Photo", clientMessageId: "p2f", forwarded: true, imageUrl: "/v1/uploads/x.jpg" })).body.error.code).toBe("NOT_FRIENDS"); // forwarding one too
+    expect((await api("POST", `/dm/${c.id}`, a.token, { body: "just text", clientMessageId: "p2t" })).status).toBe(201); // text is fine
     expect((await sendPhoto(a, b, "p3", new TextEncoder().encode("not an image at all"))).body.error.code).toBe("BAD_MEDIA");
   });
 });
@@ -5192,6 +5199,21 @@ describe("any artwork", () => {
     const movie = deflateSync(new Uint8Array([0x0a, 0x03, 0x32, 0x2e, 0x30, 0x12, params.length, ...params]));
     const wideAnim = (await send(adm.token, "POST", "/admin/items/BADGE", { name: "Wide anim", art: new File([movie], "w.svga") })).body.id;
     expect(await item(wideAnim)).toMatchObject({ svga: expect.stringMatching(/\.svga$/), svg: expect.stringContaining('viewBox="0 0 400 100"') });
+
+    // Medals: badges in their own tab. Listed as MEDAL, edited only as a medal, held and shown like badges.
+    const made = await send(adm.token, "POST", "/admin/items/MEDAL", { name: "Hero", description: "Top fan", art: png() });
+    expect(made.body.error).toBeUndefined();
+    const medal = made.body.id;
+    expect(await item(medal)).toMatchObject({ kind: "MEDAL", name: "Hero" });
+    expect((await send(adm.token, "PATCH", `/admin/items/BADGE/${medal}`, { name: "Not a badge" })).status).toBe(404);
+    expect((await send(adm.token, "PATCH", `/admin/items/MEDAL/${medal}`, { name: "Hero 2" })).status).toBe(200);
+    const { grantBadge } = await import("../src/services/badges");
+    await grantBadge(adm.id, medal, null);
+    await grantBadge(adm.id, wide, null);
+    const prof = (await api("GET", `/users/${adm.id}`, adm.token)).body;
+    expect(prof.badges.find((b: any) => b.id === medal)).toMatchObject({ kind: "MEDAL", name: "Hero 2" });
+    expect(prof.badges.find((b: any) => b.id === wide)).toMatchObject({ kind: "BADGE" });
+    expect((await api("GET", "/badges", adm.token)).body.find((b: any) => b.id === medal)).toMatchObject({ kind: "MEDAL" });
 
     // Gifts: an SVGA chosen as the icon is the effect; the icon must still be a picture; a picture can be the effect.
     expect((await send(adm.token, "POST", "/admin/gifts", { name: "Only anim", coinPrice: "10", icon: svga() })).body.error.message).toContain("gift box");

@@ -4,7 +4,7 @@ import { badges, userBadges } from "../db/schema";
 import { AppError } from "../lib/errors";
 import { roleBadgeIds } from "./roles";
 
-const badgeCols = { id: badges.id, name: badges.name, description: badges.description, svg: badges.svg, svga: badges.svga };
+const badgeCols = { id: badges.id, name: badges.name, description: badges.description, svg: badges.svg, svga: badges.svga, kind: badges.kind };
 
 // Badges a user currently holds: their staff role's badge first (shown while they have the role), then their own,
 // enabled and not expired, in display order.
@@ -22,22 +22,24 @@ export async function activeBadges(userId: string) {
 }
 
 export const badgeCatalog = () =>
-  db.select({ id: badges.id, name: badges.name, svg: badges.svg, svga: badges.svga }).from(badges).where(eq(badges.enabled, true)).orderBy(asc(badges.sortOrder));
+  db.select({ id: badges.id, name: badges.name, svg: badges.svg, svga: badges.svga, kind: badges.kind }).from(badges).where(eq(badges.enabled, true)).orderBy(asc(badges.sortOrder));
 
-// userId -> active badge ids (display order, at most `max` each) for many users in one query.
+// userId -> active badge and medal ids (display order, at most `max` of each kind) for many users in one query.
 export async function activeBadgeIds(userIds: string[], max = 3) {
   const out = new Map<string, string[]>();
   if (!userIds.length) return out;
   const rows = await db
-    .select({ userId: userBadges.userId, badgeId: badges.id })
+    .select({ userId: userBadges.userId, badgeId: badges.id, kind: badges.kind })
     .from(userBadges)
     .innerJoin(badges, eq(badges.id, userBadges.badgeId))
     .where(and(inArray(userBadges.userId, userIds), eq(badges.enabled, true), or(isNull(userBadges.expiresAt), gt(userBadges.expiresAt, new Date()))))
     .orderBy(asc(badges.sortOrder));
+  const kinds = new Map<string, string>(); // badge id -> BADGE / MEDAL, for the per-kind cap (role badges count as badges)
   for (const [userId, badgeId] of await roleBadgeIds(userIds)) out.set(userId, [badgeId]); // the role's badge first
   for (const r of rows) {
     const list = out.get(r.userId) ?? [];
-    if (list.length < max && !list.includes(r.badgeId)) list.push(r.badgeId);
+    if (!list.includes(r.badgeId) && list.filter((id) => (kinds.get(id) ?? "BADGE") === r.kind).length < max) list.push(r.badgeId);
+    kinds.set(r.badgeId, r.kind);
     out.set(r.userId, list);
   }
   return out;

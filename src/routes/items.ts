@@ -18,7 +18,7 @@ export const itemRoutes = new Hono<Env>();
 itemRoutes.use("/admin/items", requireAuth, requirePerm("items.manage"));
 itemRoutes.use("/admin/items/*", requireAuth, requirePerm("items.manage"));
 
-const KINDS = ["BADGE", "AVATAR_FRAME", "CARD_DECOR", "CHAT_BUBBLE", "ENTRY_EFFECT", "SEAT_SKIN", "ROOM_BACKGROUND"] as const;
+const KINDS = ["BADGE", "MEDAL", "AVATAR_FRAME", "CARD_DECOR", "CHAT_BUBBLE", "ENTRY_EFFECT", "SEAT_SKIN", "ROOM_BACKGROUND"] as const;
 const colour = z.string().regex(/^#[0-9a-fA-F]{6}$/, "Colour as #RRGGBB");
 const fields = z.object({
   name: z.string().trim().min(1).max(40),
@@ -73,7 +73,7 @@ export async function itemForm(c: { req: { formData: () => Promise<FormData> } }
 
 itemRoutes.get("/admin/items", async (c) => c.json({ items: await listItems() }));
 
-itemRoutes.post("/admin/items/:kind{BADGE|AVATAR_FRAME|CARD_DECOR|CHAT_BUBBLE|ENTRY_EFFECT|SEAT_SKIN|ROOM_BACKGROUND}", async (c) => {
+itemRoutes.post("/admin/items/:kind{BADGE|MEDAL|AVATAR_FRAME|CARD_DECOR|CHAT_BUBBLE|ENTRY_EFFECT|SEAT_SKIN|ROOM_BACKGROUND}", async (c) => {
   const id = await createItem({ kind: c.req.param("kind") as ItemKind, ...(await itemForm(c)) });
   return c.json({ id }, 201);
 });
@@ -84,7 +84,7 @@ itemRoutes.delete("/admin/items/ROOM_BACKGROUND/:id", async (c) => {
   return c.json({ ok: true });
 });
 
-itemRoutes.patch("/admin/items/:kind{BADGE|AVATAR_FRAME|CARD_DECOR|CHAT_BUBBLE|ENTRY_EFFECT|SEAT_SKIN|ROOM_BACKGROUND}/:id", async (c) => {
+itemRoutes.patch("/admin/items/:kind{BADGE|MEDAL|AVATAR_FRAME|CARD_DECOR|CHAT_BUBBLE|ENTRY_EFFECT|SEAT_SKIN|ROOM_BACKGROUND}/:id", async (c) => {
   const kind = c.req.param("kind") as (typeof KINDS)[number];
   await updateItem(kind, c.req.param("id").slice(0, 64), await itemForm(c));
   return c.json({ ok: true });

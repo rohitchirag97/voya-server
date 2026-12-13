@@ -126,6 +126,7 @@ export const users = pgTable(
     // last-seen status.
     showFollows: boolean("show_follows").notNull().default(true),
     showLastSeen: boolean("show_last_seen").notNull().default(true),
+    dmFriendsOnly: boolean("dm_friends_only").notNull().default(false), // SVIP4: only mutual follows may message me (off: anyone can)
     hideRank: boolean("hide_rank").notNull().default(false), // SVIP: no name or picture on leaderboards
     hideIdentity: boolean("hide_identity").notNull().default(false), // SVIP6: shown to others as "Mystery User" (lib/mystery.ts)
     songUploader: boolean("song_uploader").notNull().default(false), // may add karaoke songs on the website's Add songs page (no staff role needed)
@@ -623,6 +624,7 @@ export const badges = pgTable("badges", {
   description: text("description").notNull(),
   svg: text("svg").notNull(),
   svga: text("svga"), // animated version (games/items/<file>.svga), played instead of the svg
+  kind: text("kind").$type<"BADGE" | "MEDAL">().notNull().default("BADGE"), // medals: their own tab and profile section
   forPrize: boolean("for_prize").notNull().default(false), // offered as an event prize (admin panel > Items)
   forMall: boolean("for_mall").notNull().default(false),
   internal: boolean("internal").notNull().default(false), // never a prize or in the Mall; only given by staff

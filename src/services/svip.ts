@@ -33,6 +33,7 @@ export const SVIP_PERKS = {
   specialId: 3, // a free 30-day Special ID, once for each month the recharges reach this tier
   hideRank: 4, // "Hidden user" to others on leaderboards (Settings > Privacy)
   invisibleVisits: 4, // opening a profile doesn't add you to its Visitors
+  dmFriendsOnly: 4, // only friends (mutual follows) can message you (Settings > Privacy)
   privacy: 4, // hide your followers/following lists and your online/last seen (Settings > Privacy)
   nameDecor: 4, // an animated shimmer on your name (profile, profile card, seat)
   antiKick: 5, // no room owner or admin (whatever their tier) can kick, mute or unseat you; VoyaLive staff still can
@@ -53,6 +54,7 @@ export const SVIP_PERK_TEXT: { key: keyof typeof SVIP_PERKS; title: string; deta
   { key: "hideRank", title: "Hidden on leaderboards", detail: "Others see your rank, but not your name or picture" },
   { key: "invisibleVisits", title: "Invisible visits", detail: "Visit profiles without showing in their Visitors" },
   { key: "privacy", title: "Privacy", detail: "Hide your followers, following and last seen from others" },
+  { key: "dmFriendsOnly", title: "Friends-only messages", detail: "Only friends (you follow each other) can message you" },
   { key: "antiKick", title: "Kick protection", detail: "No room owner or admin can kick, mute or unseat you" },
   { key: "hideIdentity", title: "Hide my identity", detail: "Show as a Mystery User: no name, picture, level, badges or charisma, and your profile stays closed" },
 ];

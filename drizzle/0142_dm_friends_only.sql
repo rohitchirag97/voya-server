@@ -1,0 +1,1 @@
+ALTER TABLE "users" ADD COLUMN "dm_friends_only" boolean DEFAULT false NOT NULL;

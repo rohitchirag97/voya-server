@@ -10,6 +10,7 @@ import { rateLimit } from "../lib/rateLimit";
 import { assertCanParticipate } from "../services/auth";
 import { assertMayEmote, drawEmote, emoteSchema } from "../services/chat";
 import { awardDm, cardsFor, relationshipsOf } from "../services/cp";
+import { SVIP_PERKS, svipOf } from "../services/svip";
 import { ackDms, pushDm } from "../services/dmPush";
 import { store, storeAudio } from "./posts";
 import { userSummary } from "../services/rooms";
@@ -200,8 +201,9 @@ dm.post("/dm/:userId/read", async (c) => {
   return c.json({ ok: true });
 });
 
-// Friends only (both follow each other), and never across a block in either direction.
-async function assertCanMessage(user: User, them: string) {
+// Anyone can text anyone, never across a block in either direction. Photos and voice messages need friends (mutual
+// follows), and so does anything to an SVIP4+ person who switched on friends-only messages (Settings > Privacy).
+async function assertCanMessage(user: User, them: string, media = false) {
   assertCanParticipate(user);
   rateLimit(`dm:${user.id}`, 20, 10_000);
   // Block first: a block also removes the follows, and "blocked" is the reason that matters.
@@ -210,11 +212,15 @@ async function assertCanMessage(user: User, them: string) {
     .from(blocks)
     .where(or(and(eq(blocks.blockerId, user.id), eq(blocks.blockedId, them)), and(eq(blocks.blockerId, them), eq(blocks.blockedId, user.id))));
   if (blocked) throw new AppError("BLOCKED", 403, "You can't message this person");
+  const [to] = await db.select({ dmFriendsOnly: users.dmFriendsOnly }).from(users).where(eq(users.id, them));
+  const friendsOnly = !!to?.dmFriendsOnly && (await svipOf(them)) >= SVIP_PERKS.dmFriendsOnly; // the setting lapses with the tier
+  if (!media && !friendsOnly) return;
   const pairs = await db
     .select({ a: follows.followerId })
     .from(follows)
     .where(or(and(eq(follows.followerId, user.id), eq(follows.followedId, them)), and(eq(follows.followerId, them), eq(follows.followedId, user.id))));
-  if (pairs.length < 2) throw new AppError("NOT_FRIENDS", 403, "You can only message friends (you follow each other)");
+  if (pairs.length < 2)
+    throw new AppError("NOT_FRIENDS", 403, friendsOnly ? "They only take messages from friends (you follow each other)" : "Photos and voice messages are for friends (you follow each other)");
 }
 
 const upload = z.string().regex(/^\/v1\/uploads\/[\w.-]+$/, "Not one of our files");
@@ -236,7 +242,7 @@ dm.post("/dm/:userId", async (c) => {
       audioMs: z.number().int().min(300).max(65_000).optional(),
     }),
   );
-  await assertCanMessage(user, them);
+  await assertCanMessage(user, them, !!(b.imageUrl || b.audioUrl)); // a forwarded photo or voice message counts as media
   const payload = b.replyTo || b.forwarded ? { ...(b.replyTo && { reply: b.replyTo }), ...(b.forwarded && { forwarded: true as const }) } : null;
   const media = b.imageUrl ? { imageUrl: b.imageUrl } : b.audioUrl ? { audioUrl: b.audioUrl, audioMs: b.audioMs ?? null } : {};
   return deliver(c, { senderId: user.id, recipientId: them, body: b.body, clientMessageId: b.clientMessageId, payload, ...media });
@@ -263,7 +269,7 @@ dm.post("/dm/:userId/image", async (c) => {
   const file = form?.get("file");
   const clientMessageId = z.string().min(1).max(64).parse(form?.get("clientMessageId"));
   if (!(file instanceof File)) throw new AppError("FILE_REQUIRED", 400, "Choose a photo");
-  await assertCanMessage(user, them);
+  await assertCanMessage(user, them, true);
   const prior = await priorMessage(user.id, clientMessageId);
   if (prior) return c.json(prior, 200); // retry: don't store the photo twice
   const { name } = await store(file, ["image"]);
@@ -280,7 +286,7 @@ dm.post("/dm/:userId/voice", async (c) => {
   const audioMs = z.coerce.number().int().min(300).max(65_000).parse(form?.get("durationMs"));
   if (!(file instanceof File)) throw new AppError("FILE_REQUIRED", 400, "Record a voice message");
   if (file.size > 3 * 1024 * 1024) throw new AppError("MEDIA_TOO_LARGE", 413, "Voice message is too long");
-  await assertCanMessage(user, them);
+  await assertCanMessage(user, them, true);
   const prior = await priorMessage(user.id, clientMessageId);
   if (prior) return c.json(prior, 200); // retry: don't store it twice
   const name = await storeAudio(file);
