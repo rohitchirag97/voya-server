@@ -2627,6 +2627,9 @@ describe("light-up", () => {
     const all = await api("POST", `/rooms/${roomId}/gifts/all-seated`, pal.token, { giftId: "star", quantity: 1 }, { "Idempotency-Key": "l-4" });
     expect(all.status).toBe(200);
     expect(await wall()).toEqual([["star", pal.id], ["chai", fan.id]]);
+    // Gift details: everyone who sent Chai, most first; the host's gift to themselves isn't listed.
+    const senders = (await api("GET", `/users/${host.id}/lightups/chai`, fan.token)).body.senders;
+    expect(senders.map((x: any) => [x.userId, x.count])).toEqual([[fan.id, 4], [pal.id, 3]]);
 
     const said = await notices();
     expect(said).toHaveLength(4); // chai lit, pal took it, fan took it back, star lit

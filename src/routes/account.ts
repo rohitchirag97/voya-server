@@ -15,7 +15,7 @@ import { levelInfo } from "../lib/levels";
 import { rateLimit } from "../lib/rateLimit";
 import { changePhone, linkGoogle, linkPhone, refresh, requestOtp, revokeSession, verifyCurrentPhone, verifyGoogle, verifyOtp } from "../services/auth";
 import { activeBadges, badgeCatalog } from "../services/badges";
-import { lightupsOf, weeklyGiftPeople, weeklyGiftStats } from "../services/gifts";
+import { giftSenders, lightupsOf, weeklyGiftPeople, weeklyGiftStats } from "../services/gifts";
 import { onBlock, relationshipsOf } from "../services/cp";
 import { myFamily } from "../services/families";
 import { pushDm } from "../services/dmPush";
@@ -489,6 +489,13 @@ const page = <T extends { at: Date }>(rows: T[], limit: number) => ({
 account.get("/users/:userId/lightups", async (c) => {
   const id = schemas.uuid.parse(c.req.param("userId"));
   return c.json({ lightups: await maskHidden(await lightupsOf(id), c.get("user").id) });
+});
+
+// One Gift Wall gift: everyone who sent it to this person, ranked. Hidden (SVIP) senders stay hidden.
+account.get("/users/:userId/lightups/:giftId", async (c) => {
+  const id = schemas.uuid.parse(c.req.param("userId"));
+  const giftId = z.string().min(1).max(100).parse(c.req.param("giftId"));
+  return c.json({ senders: await maskHidden(await giftSenders(id, giftId), c.get("user").id) });
 });
 
 // Who made up a profile's weekly charisma (gifts received) or contribution (gifts sent), top 50, from Monday (India time).

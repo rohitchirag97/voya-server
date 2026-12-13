@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, lt, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, lt, ne, or, sql } from "drizzle-orm";
 import { db, isUniqueViolation, type Tx } from "../db";
 import { blocks, giftBag, giftCatalog, giftCategories, giftLightups, giftTransactions, roomParticipants, rooms, roomSeats, users, walletAccounts, walletLedger, type User } from "../db/schema";
 import { emitToRoom } from "../io";
@@ -382,6 +382,20 @@ export async function lightupsOf(userId: string) {
     .innerJoin(users, eq(users.id, giftLightups.senderId))
     .where(eq(giftLightups.recipientId, userId))
     .orderBy(desc(giftLightups.litAt));
+}
+
+// Gift Wall details: everyone who has sent this gift to the person, most sent first (ties: whoever got there first, as on the wall). Self-gifts don't count.
+export async function giftSenders(recipientId: string, giftId: string, limit = 100) {
+  const count = sql<number>`sum(${giftTransactions.quantity})`.mapWith(Number);
+  const lastAt = sql<Date>`max(${giftTransactions.createdAt})`;
+  return db
+    .select({ ...userSummary, count, lastAt })
+    .from(giftTransactions)
+    .innerJoin(users, eq(users.id, giftTransactions.senderId))
+    .where(and(eq(giftTransactions.recipientId, recipientId), eq(giftTransactions.giftId, giftId), eq(giftTransactions.status, "SETTLED"), ne(giftTransactions.senderId, recipientId)))
+    .groupBy(users.id)
+    .orderBy(desc(count), lastAt)
+    .limit(limit);
 }
 
 // A room's top gifters: who sent the most gift coins in this room this week (from Monday) or this month (from the 1st), India time.
