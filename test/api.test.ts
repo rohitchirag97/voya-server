@@ -2981,6 +2981,33 @@ describe("top gifters", () => {
     const outsider = await signup("tgout");
     expect((await api("GET", `/rooms/${roomId}/top-gifters`, outsider.token)).status).toBe(403);
   });
+
+  test("rankings: senders and receivers, today/week/month, global or one room, with my own place", async () => {
+    const a = await liveRoom();
+    const b = await liveRoom();
+    const s1 = await joined(a.roomId, "rk1");
+    const s2 = await joined(b.roomId, "rk2");
+    for (const u of [s1, s2]) await setCoins(u.id, 100_000);
+    const price = async (id: string) => Number((await db.execute<{ p: number }>(sql`select coin_price as p from gift_catalog where id = ${id}`)).rows[0]!.p);
+    const [chai, star] = [await price("chai"), await price("star")];
+    expect(star).toBeGreaterThan(chai);
+    const gift = (roomId: string, u: { token: string }, to: string, giftId: string) =>
+      api("POST", `/rooms/${roomId}/gifts`, u.token, { recipientUserId: to, giftId, quantity: 1 }, { "Idempotency-Key": crypto.randomUUID() });
+    expect((await gift(a.roomId, s1, a.host.id, "chai")).status).toBe(200); // room A
+    expect((await gift(b.roomId, s2, b.host.id, "star")).status).toBe(200); // room B, more coins
+    const rk = async (q: string, who = s1) => (await api("GET", `/rankings?${q}`, who.token)).body;
+    // Room A only sees its own gift; global sees both (other tests' gifts too, so check order of these two).
+    expect((await rk(`by=senders&period=day&roomId=${a.roomId}`)).rows.map((r: any) => [r.userId, r.coins])).toEqual([[s1.id, chai]]);
+    const global = (await rk("by=senders&period=day")).rows.map((r: any) => r.userId);
+    expect(global.indexOf(s2.id)).toBeLessThan(global.indexOf(s1.id));
+    expect((await rk(`by=receivers&period=week&roomId=${b.roomId}`, s2)).rows.map((r: any) => [r.userId, r.coins])).toEqual([[b.host.id, star]]);
+    // My place: in room A I'm first; a host who received nothing has no sender place.
+    expect((await rk(`by=senders&period=month&roomId=${a.roomId}`)).me).toEqual({ rank: 1, coins: chai });
+    expect((await rk(`by=senders&period=month&roomId=${a.roomId}`, a.host)).me).toBeNull();
+    // Someone outside a room can't read its list; a bad period is refused.
+    expect((await api("GET", `/rankings?by=senders&roomId=${a.roomId}`, s2.token)).status).toBe(403);
+    expect((await api("GET", "/rankings?by=senders&period=year", s1.token)).status).toBe(400);
+  });
 });
 
 describe("about me, friends and the badge wall", () => {

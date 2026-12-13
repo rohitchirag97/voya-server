@@ -246,6 +246,16 @@ roomRoutes.get("/rooms/:roomId/top-gifters", async (c) => {
   return c.json(await maskHidden(await gifts.topGifters(id, period), c.get("user").id));
 });
 
+// Rankings sheet (the room's No.X chip): top senders or receivers, today / this week / this month, everywhere or in one
+// room (members only). `me`: my own place.
+roomRoutes.get("/rankings", async (c) => {
+  const q = z.object({ by: z.enum(["senders", "receivers"]), period: z.enum(["day", "week", "month"]).default("week"), roomId: z.string().uuid().optional() }).parse(c.req.query());
+  const me = c.get("user").id;
+  if (q.roomId) await rooms.assertMember(q.roomId, me);
+  const r = await gifts.rankings({ ...q, meId: me });
+  return c.json({ rows: await maskHidden(r.rows, me), me: r.me });
+});
+
 // Weekly rank among all rooms and the heart level (room members).
 roomRoutes.get("/rooms/:roomId/stats", async (c) => {
   const id = roomId(c);

@@ -401,16 +401,29 @@ export async function giftSenders(recipientId: string, giftId: string, limit = 1
     .limit(limit);
 }
 
-// A room's top gifters: who sent the most gift coins in this room this week (from Monday) or this month (from the 1st), India time.
-export async function topGifters(roomId: string, period: "week" | "month", limit = 20) {
-  const since = sql`(date_trunc(${period}, now() at time zone ${IST}) at time zone ${IST})`;
+// Rankings: who sent (or received) the most gift coins today, this week (from Monday) or this month (from the 1st),
+// India time; everywhere, or in one room. `me`: the viewer's own place and coins (null with no gifts in the period).
+// shortcut: global lists sum the period's gifts on every request; cache them for a minute if gift volume gets large.
+export type RankPeriod = "day" | "week" | "month";
+export async function rankings(o: { by: "senders" | "receivers"; period: RankPeriod; roomId?: string; meId?: string; limit?: number }) {
+  const since = sql`(date_trunc(${o.period}, now() at time zone ${IST}) at time zone ${IST})`;
+  const who = o.by === "senders" ? giftTransactions.senderId : giftTransactions.recipientId;
   const coins = sql<number>`sum(${giftTransactions.coinsDebited})`.mapWith(Number);
-  return db
+  const where = and(o.roomId ? eq(giftTransactions.roomId, o.roomId) : undefined, eq(giftTransactions.status, "SETTLED"), gte(giftTransactions.createdAt, since));
+  const rows = await db
     .select({ ...userSummary, coins })
     .from(giftTransactions)
-    .innerJoin(users, eq(users.id, giftTransactions.senderId))
-    .where(and(eq(giftTransactions.roomId, roomId), eq(giftTransactions.status, "SETTLED"), gte(giftTransactions.createdAt, since)))
+    .innerJoin(users, eq(users.id, who))
+    .where(where)
     .groupBy(users.id)
     .orderBy(desc(coins))
-    .limit(limit);
+    .limit(o.limit ?? 50);
+  if (!o.meId) return { rows, me: null };
+  const { rows: [mine] } = await db.execute<{ coins: number; rank: number }>(sql`
+    with t as (select ${who} as id, sum(${giftTransactions.coinsDebited}) as coins from ${giftTransactions} where ${where} group by ${who})
+    select coins::float8 as coins, (select count(*) + 1 from t t2 where t2.coins > t.coins)::int as rank from t where id = ${o.meId}`);
+  return { rows, me: mine ? { coins: Number(mine.coins), rank: Number(mine.rank) } : null };
 }
+
+// A room's top gifters this week or this month (the room's crown chip).
+export const topGifters = async (roomId: string, period: "week" | "month", limit = 20) => (await rankings({ by: "senders", period, roomId, limit })).rows;
