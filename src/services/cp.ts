@@ -1,6 +1,6 @@
-import { and, asc, desc, eq, gte, inArray, isNull, lt, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, isNull, lt, lte, or, sql } from "drizzle-orm";
 import { db, type Tx } from "../db";
-import { blocks, cpEntryEffects, giftTransactions, follows, cpPairs, cpPointsDaily, cpProposals, directMessages, roomParticipants, rooms, roomSeats, users, walletAccounts, walletLedger, type User } from "../db/schema";
+import { blocks, cpBackdrops, cpEntryEffects, giftTransactions, follows, cpPairs, cpPointsDaily, cpProposals, directMessages, roomParticipants, rooms, roomSeats, users, walletAccounts, walletLedger, type User } from "../db/schema";
 import { CP_POINTS, cpLevel } from "../lib/cpLevels";
 import { io, userChannel } from "../io";
 import { AppError } from "../lib/errors";
@@ -289,7 +289,13 @@ export async function onBlock(a: string, b: string) {
   }
 }
 
-// Active relationships for a profile, oldest first, with the other person.
+// The Love CP card's backdrop for a CP level: the row with the highest starting level at or below it (null: none).
+export async function backdropFor(level: number) {
+  const [b] = await db.select({ svga: cpBackdrops.svga }).from(cpBackdrops).where(lte(cpBackdrops.fromLevel, level)).orderBy(desc(cpBackdrops.fromLevel)).limit(1);
+  return b?.svga ?? null;
+}
+
+// Active relationships for a profile, oldest first, with the other person. The Love CP also carries its card backdrop.
 export async function relationshipsOf(userId: string) {
   const partner = sql`case when ${cpPairs.userA} = ${userId} then ${cpPairs.userB} else ${cpPairs.userA} end`;
   return db
@@ -303,7 +309,14 @@ export async function relationshipsOf(userId: string) {
       sql`(select coalesce(sum(${giftTransactions.coinsDebited}), 0) from ${giftTransactions} where ${giftTransactions.recipientId} = ${userId} and ${giftTransactions.senderId} = ${partner}) desc`,
       asc(cpPairs.createdAt),
     )
-    .then((rows) => rows.map(({ intimacy, ...r }) => ({ ...r, level: cpLevel(intimacy) })));
+    .then((rows) =>
+      Promise.all(
+        rows.map(async ({ intimacy, ...r }) => {
+          const level = cpLevel(intimacy);
+          return { ...r, level, ...(r.type === "LOVE" && { backdrop: await backdropFor(level.level) }) };
+        }),
+      ),
+    );
 }
 
 // Love CP entrance: `user` just entered a room their Love CP partner is already in. The animation for the pair's

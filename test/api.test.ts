@@ -4173,6 +4173,30 @@ describe("CP levels", () => {
     await db.execute(sql`delete from cp_entry_effects where level = 2`);
   });
 
+  test("Love CP backdrop: the seeded one for the pair's level; the panel replaces, moves and removes them", async () => {
+    const [her, him, adm] = [await signup("cpbdher"), await signup("cpbdhim"), await signup("cpbdadm")];
+    await db.execute(sql`update users set staff_role = 'ADMIN' where id = ${adm.id}`);
+    const [a, b] = [her.id, him.id].sort();
+    const { rows } = await db.execute<{ id: string }>(sql`insert into cp_proposals (from_id, to_id, type, price, status, expires_at) values (${a}, ${b}, 'LOVE', 0, 'ACCEPTED', now()) returning id`);
+    await db.execute(sql`insert into cp_pairs (user_a, user_b, type, proposal_id, intimacy) values (${a}, ${b}, 'LOVE', ${rows[0]!.id}, 3000)`); // level 5
+    const backdrop = async () => (await api("GET", `/users/${her.id}`, him.token)).body.relationships[0].backdrop;
+    expect(await backdrop()).toBe("games/fx/cp/backdrop-2.svga"); // seeded: 1, 5, 10, 15
+
+    // Move the Lv.5 one up to 6: a level-5 pair falls back to the Lv.1 backdrop; a taken level is refused.
+    expect((await api("POST", "/admin/svip/cp-backdrop/5/move", adm.token, { to: 10 })).body.error.code).toBe("LEVEL_TAKEN");
+    expect((await api("POST", "/admin/svip/cp-backdrop/5/move", him.token, { to: 6 })).status).toBe(403);
+    await api("POST", "/admin/svip/cp-backdrop/5/move", adm.token, { to: 6 });
+    expect(await backdrop()).toBe("games/fx/cp/backdrop-1.svga");
+    await api("POST", "/admin/svip/cp-backdrop/6/move", adm.token, { to: 5 });
+
+    // Removing Lv.1 leaves low levels with none; put it back as seeded.
+    await api("DELETE", "/admin/svip/cp-backdrop/1", adm.token);
+    await db.execute(sql`update cp_pairs set intimacy = 0 where proposal_id = ${rows[0]!.id}`);
+    expect(await backdrop()).toBeNull();
+    await db.execute(sql`insert into cp_backdrops (from_level, svga) values (1, 'games/fx/cp/backdrop-1.svga')`);
+    expect((await api("GET", `/users/${her.id}`, him.token)).body.relationships.every((r: any) => r.type === "LOVE" || r.backdrop === undefined)).toBe(true);
+  });
+
   test("partners earn points from gifts, inbox messages (capped daily) and time together in a room", async () => {
     const { awardTogether } = await import("../src/services/cp");
     const { host, roomId } = await liveRoom();

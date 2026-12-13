@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import { and, asc, eq, gt, ne } from "drizzle-orm";
 import { db } from "../db";
-import { cosmetics, cpEntryEffects, svipAssets, type SvipFxKind } from "../db/schema";
+import { cosmetics, cpBackdrops, cpEntryEffects, svipAssets, type SvipFxKind } from "../db/schema";
 import { CP_MAX_LEVEL } from "../lib/cpLevels";
 import { requireAuth, type Env } from "../http";
 import { AppError } from "../lib/errors";
@@ -41,6 +41,7 @@ svipRoutes.get("/admin/svip", async (c) =>
     assets: await db.select().from(svipAssets).orderBy(asc(svipAssets.kind), asc(svipAssets.tier)),
     items: await db.select().from(cosmetics).where(and(gt(cosmetics.minSvip, 0), ne(cosmetics.kind, "ROOM_BACKGROUND"))).orderBy(asc(cosmetics.minSvip), asc(cosmetics.kind)), // SVIP backgrounds live in Items
     cpEntry: await db.select().from(cpEntryEffects).orderBy(asc(cpEntryEffects.level)),
+    cpBackdrops: await db.select().from(cpBackdrops).orderBy(asc(cpBackdrops.fromLevel)),
     cpMaxLevel: CP_MAX_LEVEL,
   }),
 );
@@ -61,6 +62,30 @@ svipRoutes.post("/admin/svip/cp-entry/:level", async (c) => {
 });
 svipRoutes.delete("/admin/svip/cp-entry/:level", async (c) => {
   await db.delete(cpEntryEffects).where(eq(cpEntryEffects.level, cpLevelOf(c.req.param("level"))));
+  return c.json({ ok: true });
+});
+
+// Love CP card backdrops: each plays from its starting level until the next one starts. Add or replace the animation
+// at a level, move a backdrop to another starting level, or remove it.
+svipRoutes.post("/admin/svip/cp-backdrop/:level", async (c) => {
+  const fromLevel = cpLevelOf(c.req.param("level"));
+  const file = (await c.req.formData().catch(() => null))?.get("svga");
+  if (!(file instanceof File) || !file.size) throw new AppError("FILE_REQUIRED", 400, "Choose an SVGA, PNG or WebP file");
+  const svga = await saveItemFile(file, (await fileType(file)) === "svga" ? "svga" : "image");
+  await db.insert(cpBackdrops).values({ fromLevel, svga }).onConflictDoUpdate({ target: cpBackdrops.fromLevel, set: { svga, updatedAt: new Date() } });
+  return c.json({ fromLevel, svga });
+});
+svipRoutes.post("/admin/svip/cp-backdrop/:level/move", async (c) => {
+  const from = cpLevelOf(c.req.param("level"));
+  const to = cpLevelOf(String((await c.req.json().catch(() => ({}))).to));
+  if (from === to) return c.json({ fromLevel: to });
+  if ((await db.select().from(cpBackdrops).where(eq(cpBackdrops.fromLevel, to))).length) throw new AppError("LEVEL_TAKEN", 409, `Level ${to} already has a backdrop. Remove or move that one first.`);
+  const [row] = await db.update(cpBackdrops).set({ fromLevel: to, updatedAt: new Date() }).where(eq(cpBackdrops.fromLevel, from)).returning();
+  if (!row) throw new AppError("NOT_FOUND", 404, "No backdrop starts at that level");
+  return c.json({ fromLevel: to });
+});
+svipRoutes.delete("/admin/svip/cp-backdrop/:level", async (c) => {
+  await db.delete(cpBackdrops).where(eq(cpBackdrops.fromLevel, cpLevelOf(c.req.param("level"))));
   return c.json({ ok: true });
 });
 

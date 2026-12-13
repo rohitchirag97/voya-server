@@ -1436,6 +1436,16 @@ export const svipAssets = pgTable(
 
 // Love CP entrances by CP level (admin panel > SVIP): plays full screen for the room when one Love CP partner enters
 // a room the other is already in. No row: that level has none.
+// Love CP card backdrops (admin panel > SVIP > Love CP): each row plays from its level up to the next row's level.
+export const cpBackdrops = pgTable(
+  "cp_backdrops",
+  {
+    fromLevel: integer("from_level").primaryKey(),
+    svga: text("svga").notNull(), // games/fx/cp/<file> as shipped, or games/items/<file> once replaced in the panel
+    updatedAt: ts("updated_at").notNull().defaultNow(),
+  },
+  (t) => [check("cp_backdrop_level", sql`${t.fromLevel} between 1 and 15`)],
+);
 export const cpEntryEffects = pgTable(
   "cp_entry_effects",
   {
