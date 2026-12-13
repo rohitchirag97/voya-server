@@ -3803,7 +3803,7 @@ describe("Daily and weekly tasks", () => {
 });
 
 describe("business team", () => {
-  test("owner → Super Admin → Admin → BD → Agency / Coin seller: adds wait for someone else's approval, then the look is given", async () => {
+  test("owner → Super Admin → Admin → BD → Agency / Coin seller: only coin sellers wait for approval; the look is given", async () => {
     const [owner, sa, ad, bd, ag, cs, approver, nobody] = [await signup("tmown"), await signup("tmsa"), await signup("tmad"), await signup("tmbd"), await signup("tmag"), await signup("tmcs"), await signup("tmapp"), await signup("tmno")];
     await db.execute(sql`update users set staff_role = null where staff_role = 'OWNER'`);
     await db.execute(sql`update users set staff_role = 'OWNER' where id = ${owner.id}`);
@@ -3818,24 +3818,21 @@ describe("business team", () => {
     // The owner's own add needs no approval; nobody else may add at all.
     expect((await add(nobody, sa, "SUPER_ADMIN")).body.error.code).toBe("TEAM_CANNOT_ADD");
     expect((await add(owner, sa, "SUPER_ADMIN")).body).toMatchObject({ status: "APPROVED" });
-    // Each level adds only below itself; adds wait, and the adder can't approve their own.
+    // Each level adds only below itself; Admin, BD and Agency start at once, only a coin seller waits for someone else.
     expect((await add(sa, ad, "SUPER_ADMIN")).body.error.code).toBe("TEAM_CANNOT_ADD");
-    expect((await add(sa, ad, "ADMIN")).body).toMatchObject({ status: "PENDING" });
-    expect((await add(ad, bd, "BD")).body.error.code).toBe("TEAM_CANNOT_ADD"); // not approved yet
-    expect((await api("POST", `/team/${ad.id}/approve`, nobody.token)).status).toBe(403);
-    expect((await api("GET", "/team/pending", approver.token)).body.pending.map((p: any) => p.userId)).toContain(ad.id);
-    expect((await approve(ad)).body).toMatchObject({ status: "APPROVED" });
-    expect((await add(ad, bd, "BD")).body.status).toBe("PENDING");
-    await approve(bd);
+    expect((await add(sa, ad, "ADMIN")).body).toMatchObject({ status: "APPROVED" });
+    expect((await add(ad, bd, "BD")).body.status).toBe("APPROVED");
     expect((await add(bd, ad, "ADMIN")).body.error.code).toBe("TEAM_CANNOT_ADD");
     expect((await add(bd, ag, "AGENCY")).body.error.code).toBe("AGENCY_NAME_REQUIRED");
-    expect((await add(bd, ag, "AGENCY", "BD Stars")).body.status).toBe("PENDING");
+    expect((await add(bd, ag, "AGENCY", "BD Stars")).body.status).toBe("APPROVED");
+    expect((await api("GET", "/agencies/me", ag.token)).body.owned).toMatchObject({ name: "BD Stars" });
     expect((await add(bd, cs, "COIN_SELLER")).body.status).toBe("PENDING");
     expect((await add(ad, cs, "COIN_SELLER")).body.error.code).toBe("ALREADY_IN_TEAM");
+    expect((await approve(cs, bd)).status).toBe(403); // not their own add
+    expect((await api("POST", `/team/${cs.id}/approve`, nobody.token)).status).toBe(403);
+    expect((await api("GET", "/team/pending", approver.token)).body.pending.map((p: any) => p.userId)).toEqual([cs.id]);
 
-    // Approving opens the agency and makes the coin seller; a rejected add can be made again.
-    await approve(ag);
-    expect((await api("GET", "/agencies/me", ag.token)).body.owned).toMatchObject({ name: "BD Stars" });
+    // A rejected add can be made again; approving makes the coin seller.
     expect((await api("POST", `/team/${cs.id}/reject`, approver.token)).body.rejected).toBe(true);
     await add(bd, cs, "COIN_SELLER");
     await approve(cs);

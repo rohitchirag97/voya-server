@@ -56,7 +56,7 @@ export async function myTeam(user: User) {
   };
 }
 
-// Add someone under me. They wait for approval unless I'm the owner.
+// Add someone under me. Only a coin seller waits for approval (unless I'm the owner); every other role starts at once.
 export async function add(actor: User, target: User, role: TeamRole, agencyName?: string) {
   rateLimit(`teamAdd:${actor.id}`, 20, 60_000);
   if (!(await addable(actor)).includes(role)) throw new AppError("TEAM_CANNOT_ADD", 403, `You can't add a ${ROLE_NAMES[role]}`);
@@ -79,7 +79,7 @@ export async function add(actor: User, target: User, role: TeamRole, agencyName?
     if (!isOwner(actor)) throw new AppError("ALREADY_IN_TEAM", 409, "They're already in the team or waiting for approval. Only the owner can change their role.");
     return changeRole(actor, target, role, agencyName);
   }
-  if (isOwner(actor)) return approve(actor, target.id);
+  if (isOwner(actor) || role !== "COIN_SELLER") return settle(actor, target.id);
   return { userId: target.id, role, status: "PENDING" as const };
 }
 
@@ -100,6 +100,12 @@ export async function approve(actor: User, userId: string) {
   const m = await memberOf(userId);
   if (!m || m.status !== "PENDING") throw new AppError("NOTHING_TO_APPROVE", 404, "Nothing waiting for this person");
   if (m.addedBy === actor.id && !isOwner(actor)) throw new AppError("CANNOT_APPROVE_OWN", 403, "Someone else must approve your add");
+  return settle(actor, userId);
+}
+
+// Start the waiting member in their role.
+async function settle(actor: User, userId: string) {
+  const m = (await memberOf(userId))!;
   const [target] = await db.select().from(users).where(eq(users.id, userId));
   if (m.role === "AGENCY") await createAgency(target!, m.agencyName!);
   if (m.role === "COIN_SELLER") await decideCoinSeller(userId, true);
