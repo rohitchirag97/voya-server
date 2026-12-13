@@ -944,6 +944,45 @@ export const families = pgTable("families", {
   createdAt: createdAt(),
 });
 
+// Family levels (admin panel > Family levels): 4 tiers × 5 steps, level 1 to 20 in order. A family's level is the
+// highest step whose points it has reached; points = coins its members gifted this India month (since joining), so
+// levels start again every month. Each step sets the family's member and admin limits, its badge, and what every
+// member gets on reaching it (family_level_grants: once per person, step and month).
+export const familyLevels = pgTable("family_levels", {
+  level: integer("level").primaryKey(),
+  tier: text("tier").$type<"BRONZE" | "SILVER" | "GOLD" | "PLATINUM">().notNull(),
+  step: integer("step").notNull(), // 1 to 5 within the tier
+  minPoints: bigint("min_points", { mode: "number" }).notNull(),
+  maxMembers: integer("max_members").notNull(),
+  maxAdmins: integer("max_admins").notNull(),
+  art: text("art"), // games/items/<file>: the step's badge, an SVGA or a picture
+  rewards: jsonb("rewards").$type<RewardItem[]>().notNull().default(sql`'[]'::jsonb`),
+});
+
+export const familyLevelGrants = pgTable(
+  "family_level_grants",
+  {
+    userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    month: text("month").notNull(), // 2026-12 (India)
+    level: integer("level").notNull(),
+    grantedAt: ts("granted_at").notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.userId, t.month, t.level] })],
+);
+
+// Family group chat. Text only; members read the latest page and poll for newer ids.
+export const familyMessages = pgTable(
+  "family_messages",
+  {
+    id: bigserial("id", { mode: "number" }).primaryKey(),
+    familyId: uuid("family_id").notNull().references(() => families.id, { onDelete: "cascade" }),
+    userId: uuid("user_id").notNull().references(() => users.id),
+    body: text("body").notNull(),
+    createdAt: ts("created_at").notNull().defaultNow(),
+  },
+  (t) => [index("family_messages_family").on(t.familyId, t.id)],
+);
+
 // Waiting join requests (families with joinApproval on). Gone once approved, rejected, cancelled, or the user joins any family.
 export const familyJoinRequests = pgTable(
   "family_join_requests",

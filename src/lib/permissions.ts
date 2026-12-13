@@ -25,6 +25,7 @@ export const PERMISSIONS = [
   { key: "notices.manage", group: "Content", label: "Notices" },
   { key: "items.manage", group: "Content", label: "Items" },
   { key: "svip.manage", group: "Content", label: "SVIP designs" },
+  { key: "families.manage", group: "Content", label: "Family levels" },
   { key: "splash.manage", group: "Content", label: "Splash screens" },
   { key: "agencies.manage", group: "Content", label: "Agencies" },
   { key: "team.approve", group: "Users", label: "Approve business team adds (Super Admin, Admin, BD, Agency, Coin seller)" },

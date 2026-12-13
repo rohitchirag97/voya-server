@@ -1,11 +1,12 @@
 import { and, asc, desc, eq, gte, ilike, ne, or, sql } from "drizzle-orm";
 import { db, isUniqueViolation, type Tx } from "../db";
-import { blocks, directMessages, families, familyJoinRequests, familyMembers, follows, giftTransactions, users, walletAccounts, walletLedger, type User } from "../db/schema";
+import { blocks, directMessages, families, familyJoinRequests, familyMembers, familyMessages, follows, giftTransactions, users, walletAccounts, walletLedger, type User } from "../db/schema";
 import { AppError } from "../lib/errors";
 import { rateLimit } from "../lib/rateLimit";
 import { assertCanParticipate } from "./auth";
 import { pushDm } from "./dmPush";
 import { userSummary } from "./rooms";
+import { familyStanding, syncFamilyRewards } from "./familyLevels";
 
 export const FAMILY_PRICE = 50_000; // coins to create a family; not refunded on disband
 
@@ -27,11 +28,12 @@ export const FAMILY_MAX_MEMBERS = 500;
 
 export async function myFamily(userId: string) {
   const [row] = await db
-    .select({ familyId: families.id, code: families.code, name: families.name, imageUrl: families.imageUrl, members: memberCount, maxMembers: sql<number>`${FAMILY_MAX_MEMBERS}`.mapWith(Number), role: familyMembers.role })
+    .select({ familyId: families.id, code: families.code, name: families.name, imageUrl: families.imageUrl, members: memberCount, role: familyMembers.role })
     .from(familyMembers)
     .innerJoin(families, eq(families.id, familyMembers.familyId))
     .where(eq(familyMembers.userId, userId));
-  return { family: row ?? null, createPrice: FAMILY_PRICE };
+  const family = row ? { ...row, maxMembers: (await familyStanding(row.familyId)).level.maxMembers } : null;
+  return { family, createPrice: FAMILY_PRICE };
 }
 
 // Pay once, become owner. The member row's primary key stops anyone already in a family.
@@ -87,8 +89,11 @@ export async function detail(viewerId: string, familyId: string) {
     .innerJoin(users, eq(users.id, familyJoinRequests.userId))
     .where(eq(familyJoinRequests.familyId, familyId))
     .orderBy(asc(familyJoinRequests.createdAt));
+  const { level, next, rank, points } = await familyStanding(familyId);
   return {
-    family: { familyId: f.id, name: f.name, imageUrl: f.imageUrl, ownerId: f.ownerId, createdAt: f.createdAt, joinApproval: f.joinApproval, monthTotal: members.reduce((s, m) => s + m.contribution, 0) },
+    family: { familyId: f.id, code: f.code, name: f.name, imageUrl: f.imageUrl, ownerId: f.ownerId, createdAt: f.createdAt, joinApproval: f.joinApproval, monthTotal: members.reduce((s, m) => s + m.contribution, 0) },
+    // This month's level (points = monthTotal), the next step to reach (null at the top), and the rank among all families.
+    standing: { points, rank, level: { level: level.level, tier: level.tier, step: level.step, minPoints: level.minPoints, maxMembers: level.maxMembers, maxAdmins: level.maxAdmins, art: level.art }, next: next && { level: next.level, tier: next.tier, step: next.step, minPoints: next.minPoints } },
     members,
     myRole,
     // Managers see who is waiting; everyone else only whether they themselves asked.
@@ -97,12 +102,14 @@ export async function detail(viewerId: string, familyId: string) {
   };
 }
 
-// The family row is locked while counting, so two people joining at once can't pass the limit.
+// The family row is locked while counting, so two people joining at once can't pass the limit. The limit comes from
+// this month's family level (never above FAMILY_MAX_MEMBERS); members already in stay when it drops.
 async function addMember(tx: Tx, familyId: string, userId: string) {
   const [f] = await tx.select({ id: families.id }).from(families).where(eq(families.id, familyId)).for("update");
   if (!f) throw new AppError("FAMILY_NOT_FOUND", 404);
+  const max = Math.min(FAMILY_MAX_MEMBERS, (await familyStanding(familyId)).level.maxMembers);
   const [c] = await tx.select({ n: sql<number>`count(*)::int` }).from(familyMembers).where(eq(familyMembers.familyId, familyId));
-  if ((c?.n ?? 0) >= FAMILY_MAX_MEMBERS) throw new AppError("FAMILY_FULL", 409, `This family is full (${FAMILY_MAX_MEMBERS} members)`);
+  if ((c?.n ?? 0) >= max) throw new AppError("FAMILY_FULL", 409, `This family is full (${max} members at its level)`);
   await tx.insert(familyMembers).values({ userId, familyId });
   await tx.delete(familyJoinRequests).where(eq(familyJoinRequests.userId, userId)); // in a family now: other requests are moot
 }
@@ -131,6 +138,7 @@ export async function join(user: User, familyId: string): Promise<{ joined: true
   } catch (e) {
     throw isUniqueViolation(e) ? inFamily() : e;
   }
+  await syncFamilyRewards(familyId); // this month's level rewards for the newcomer
   return { joined: true };
 }
 
@@ -167,9 +175,31 @@ export async function answerRequest(user: User, familyId: string, userId: string
     await db.delete(familyJoinRequests).where(mine); // they joined another family meanwhile
     throw new AppError("ALREADY_IN_FAMILY", 409, "They already joined a family");
   }
+  await syncFamilyRewards(familyId);
 }
 
 // The owner can't leave; they disband instead.
+// Family chat: members only. `after` returns just the newer messages (the app polls with the last id it has).
+export async function messages(viewerId: string, familyId: string, after?: number) {
+  if (!(await roleIn(familyId, viewerId))) throw new AppError("NOT_IN_FAMILY", 403, "Only family members can see the chat");
+  const rows = await db
+    .select({ id: familyMessages.id, body: familyMessages.body, createdAt: familyMessages.createdAt, sender: userSummary })
+    .from(familyMessages)
+    .innerJoin(users, eq(users.id, familyMessages.userId))
+    .where(and(eq(familyMessages.familyId, familyId), after ? sql`${familyMessages.id} > ${after}` : undefined))
+    .orderBy(desc(familyMessages.id))
+    .limit(50);
+  return rows.reverse();
+}
+
+export async function postMessage(user: User, familyId: string, body: string) {
+  assertCanParticipate(user);
+  if (!(await roleIn(familyId, user.id))) throw new AppError("NOT_IN_FAMILY", 403, "Only family members can chat");
+  rateLimit(`familyChat:${user.id}`, 20, 60_000);
+  const [m] = await db.insert(familyMessages).values({ familyId, userId: user.id, body }).returning({ id: familyMessages.id });
+  return m;
+}
+
 export async function leave(user: User, familyId: string) {
   const [gone] = await db
     .delete(familyMembers)
@@ -224,6 +254,11 @@ export async function setImage(user: User, familyId: string, imageUrl: string) {
 // Owner only: make a member an admin, or back to member.
 export async function setRole(user: User, familyId: string, userId: string, role: "ADMIN" | "MEMBER") {
   if ((await roleIn(familyId, user.id)) !== "OWNER") throw new AppError("NOT_FAMILY_OWNER", 403, "Only the owner can do that");
+  if (role === "ADMIN") {
+    const { maxAdmins } = (await familyStanding(familyId)).level;
+    const [c] = await db.select({ n: sql<number>`count(*)::int` }).from(familyMembers).where(and(eq(familyMembers.familyId, familyId), eq(familyMembers.role, "ADMIN"), ne(familyMembers.userId, userId)));
+    if ((c?.n ?? 0) >= maxAdmins) throw new AppError("ADMINS_FULL", 409, `This family can have ${maxAdmins} admins at its level`);
+  }
   const [m] = await db
     .update(familyMembers)
     .set({ role })

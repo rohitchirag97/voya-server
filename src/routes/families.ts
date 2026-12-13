@@ -3,6 +3,13 @@ import { z } from "zod";
 import { json, requireAuth, schemas, type Env } from "../http";
 import { AppError } from "../lib/errors";
 import * as families from "../services/families";
+import { db } from "../db";
+import { familyLevels } from "../db/schema";
+import { eq } from "drizzle-orm";
+import { allLevels, familyLeaderboard, levelsWithLabels } from "../services/familyLevels";
+import { fileType, listItems, saveItemFile } from "../services/items";
+import { requirePerm } from "../services/roles";
+import { rewardItem } from "./events";
 import { store } from "./posts";
 
 export const familyRoutes = new Hono<Env>();
@@ -25,6 +32,10 @@ familyRoutes.post("/families", async (c) => {
   return c.json(await families.create(c.get("user"), b.name), 201);
 });
 
+// Every family level step with its rewards (the app's level page), and this month's top families. Before /:id.
+familyRoutes.get("/families/levels", async (c) => c.json(await levelsWithLabels()));
+familyRoutes.get("/families/leaderboard", async (c) => c.json({ families: await familyLeaderboard() }));
+
 familyRoutes.get("/families/:id", async (c) => c.json(await families.detail(c.get("user").id, id(c))));
 familyRoutes.delete("/families/:id", async (c) => (await families.disband(c.get("user"), id(c)), c.json({ disbanded: true })));
 familyRoutes.post("/families/:id/join", async (c) => c.json(await families.join(c.get("user"), id(c))));
@@ -41,6 +52,8 @@ familyRoutes.post("/families/:id/requests/:userId", async (c) => {
   return c.json({ accepted: b.accept });
 });
 familyRoutes.post("/families/:id/handover", async (c) => c.json(await families.handover(c.get("user"), id(c), (await json(c, z.object({ userId: schemas.uuid }))).userId)));
+familyRoutes.get("/families/:id/messages", async (c) => c.json({ messages: await families.messages(c.get("user").id, id(c), Number(c.req.query("after")) || undefined) }));
+familyRoutes.post("/families/:id/messages", async (c) => c.json(await families.postMessage(c.get("user"), id(c), (await json(c, z.object({ body: z.string().trim().min(1).max(300) }))).body)));
 familyRoutes.post("/families/:id/leave", async (c) => (await families.leave(c.get("user"), id(c)), c.json({ left: true })));
 
 // Family image: JPEG/PNG (multipart "file"), owner or admin. Checked before storing, so refused uploads leave no file.
@@ -63,3 +76,47 @@ familyRoutes.post("/families/:id/members/:userId/role", async (c) => {
   return c.json({ role: b.role });
 });
 familyRoutes.delete("/families/:id/members/:userId", async (c) => (await families.kick(c.get("user"), id(c), member(c)), c.json({ removed: true })));
+
+// ---------- admin panel > Family levels ----------
+familyRoutes.use("/admin/family-levels", requireAuth, requirePerm("families.manage"));
+familyRoutes.use("/admin/family-levels/*", requireAuth, requirePerm("families.manage"));
+familyRoutes.get("/admin/family-levels", async (c) => c.json({ ...(await levelsWithLabels()), items: await listItems() }));
+
+// One step (multipart): points needed, member and admin limits, member rewards (JSON), and optionally its badge art
+// (an SVGA or picture; clearArt=true removes it). Points must stay in order: above the step before, below the next.
+const levelFields = z.object({
+  minPoints: z.coerce.number().int().min(0).max(1e13),
+  maxMembers: z.coerce.number().int().min(1).max(families.FAMILY_MAX_MEMBERS),
+  maxAdmins: z.coerce.number().int().min(0).max(100),
+  rewards: z.string().max(5000).transform((v, ctx) => {
+    try {
+      return z.array(rewardItem).max(10).parse(JSON.parse(v || "[]"));
+    } catch {
+      ctx.addIssue({ code: "custom", message: "Check the rewards" });
+      return z.NEVER;
+    }
+  }),
+});
+familyRoutes.patch("/admin/family-levels/:level{[0-9]+}", async (c) => {
+  const level = Number(c.req.param("level"));
+  const form = await c.req.formData().catch(() => null);
+  if (!form) throw new AppError("VALIDATION_ERROR", 400, "Send the step as a form");
+  const str = (k: string) => (typeof form.get(k) === "string" ? (form.get(k) as string) : undefined);
+  const parsed = levelFields.safeParse({ minPoints: str("minPoints"), maxMembers: str("maxMembers"), maxAdmins: str("maxAdmins"), rewards: str("rewards") ?? "[]" });
+  if (!parsed.success) throw new AppError("VALIDATION_ERROR", 400, parsed.error.issues[0]?.message ?? "Check the step");
+  const b = parsed.data;
+  if (b.rewards.some((r) => r.type === "COINS")) throw new AppError("VALIDATION_ERROR", 400, "Coins can't be a member reward");
+  const levels = await allLevels();
+  const at = levels.findIndex((l) => l.level === level);
+  if (at < 0) throw new AppError("NOT_FOUND", 404, "No such step");
+  if (at === 0 && b.minPoints !== 0) throw new AppError("VALIDATION_ERROR", 400, "The first step always starts at 0 points");
+  if (at > 0 && b.minPoints <= levels[at - 1]!.minPoints) throw new AppError("VALIDATION_ERROR", 400, `Needs more points than the step before (${levels[at - 1]!.minPoints.toLocaleString("en-IN")})`);
+  if (levels[at + 1] && b.minPoints >= levels[at + 1]!.minPoints) throw new AppError("VALIDATION_ERROR", 400, `Needs fewer points than the next step (${levels[at + 1]!.minPoints.toLocaleString("en-IN")})`);
+  const file = form.get("art");
+  const art = file instanceof File && file.size ? await saveItemFile(file, (await fileType(file)) === "svga" ? "svga" : "image") : undefined;
+  await db
+    .update(familyLevels)
+    .set({ ...b, ...(art ? { art } : str("clearArt") === "true" ? { art: null } : {}) })
+    .where(eq(familyLevels.level, level));
+  return c.json({ ok: true });
+});

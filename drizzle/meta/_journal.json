@@ -1009,6 +1009,20 @@
       "when": 1797164185360,
       "tag": "0143_badge_medal_kind",
       "breakpoints": true
+    },
+    {
+      "idx": 144,
+      "version": "7",
+      "when": 1797165874566,
+      "tag": "0144_family_levels",
+      "breakpoints": true
+    },
+    {
+      "idx": 145,
+      "version": "7",
+      "when": 1797166331343,
+      "tag": "0145_family_chat",
+      "breakpoints": true
     }
   ]
 }

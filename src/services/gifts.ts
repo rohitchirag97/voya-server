@@ -9,6 +9,7 @@ import { assertCanParticipate } from "./auth";
 import { refreshCharisma, refreshPk, systemMessage, userSummary } from "./rooms";
 import { refreshLivePk } from "./live";
 import { awardGift } from "./cp";
+import { afterMemberGift } from "./familyLevels";
 import { creditGifts } from "./diamonds";
 
 export type GiftInput = { recipientUserId: string; giftId: string; quantity: number; fromBag?: boolean }; // fromBag: free, out of the sender's Bag
@@ -246,6 +247,7 @@ export async function sendGiftToAllSeated(sender: User, roomId: string, input: G
   await refreshPk(roomId).catch(() => {});
   await refreshLivePk(roomId).catch(() => {});
   for (const t of result.transactions) await awardGift(sender.id, t.recipientId, t.coinsDebited).catch(() => {});
+  await afterMemberGift(sender.id); // family level rewards; never throws
   return { transactions: result.transactions, balance: result.balance, replayed: false };
 }
 
@@ -340,6 +342,7 @@ export async function sendGift(sender: User, roomId: string, input: GiftInput, i
   await refreshPk(roomId).catch(() => {});
   await refreshLivePk(roomId).catch(() => {});
   await awardGift(sender.id, t.recipientId, t.coinsDebited).catch(() => {}); // CP level points; never fails the gift
+  await afterMemberGift(sender.id); // family level rewards; never throws
   return { transaction: t, balance: result.balance, replayed: false };
 }
 

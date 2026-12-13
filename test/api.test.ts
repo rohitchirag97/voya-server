@@ -3622,6 +3622,66 @@ describe("Families", () => {
     expect((await api("GET", "/families", host.token)).status).toBe(200);
   });
 
+  test("family chat: members post and read, newer-than polling works, outsiders are refused", async () => {
+    const [owner, mem, out] = [await signup("fch1"), await signup("fch2"), await signup("fch3")];
+    await setCoins(owner.id, 60_000);
+    const fid = (await api("POST", "/families", owner.token, { name: "Chatters" })).body.familyId;
+    expect((await api("POST", `/families/${fid}/join`, mem.token)).status).toBe(200);
+    const first = (await api("POST", `/families/${fid}/messages`, owner.token, { body: " hello " })).body.id;
+    await api("POST", `/families/${fid}/messages`, mem.token, { body: "hi back" });
+    const all = (await api("GET", `/families/${fid}/messages`, mem.token)).body.messages;
+    expect(all.map((m: any) => [m.body, m.sender.userId])).toEqual([["hello", owner.id], ["hi back", mem.id]]);
+    expect((await api("GET", `/families/${fid}/messages?after=${first}`, owner.token)).body.messages.map((m: any) => m.body)).toEqual(["hi back"]);
+    expect((await api("POST", `/families/${fid}/messages`, owner.token, { body: "  " })).status).toBe(400);
+    expect((await api("GET", `/families/${fid}/messages`, out.token)).status).toBe(403);
+    expect((await api("POST", `/families/${fid}/messages`, out.token, { body: "let me in" })).status).toBe(403);
+  });
+
+  test("family levels: this month's gifts set the level; it sets the member and admin limits and gives member rewards", async () => {
+    const { roomId, host: owner } = await liveRoom();
+    const [a, b, c, adm] = [await signup("flv1"), await signup("flv2"), await signup("flv3"), await signup("flvadm")];
+    await db.execute(sql`update users set staff_role = 'ADMIN' where id = ${adm.id}`);
+    await setCoins(owner.id, 60_000);
+    const fid = (await api("POST", "/families", owner.token, { name: "Climbers" })).body.familyId;
+    for (const u of [a, b]) expect((await api("POST", `/families/${fid}/join`, u.token)).status).toBe(200);
+    const step = (level: number, f: Record<string, string>) => {
+      const form = new FormData();
+      for (const [k, v] of Object.entries(f)) form.append(k, v);
+      return fetch(`${base}/v1/admin/family-levels/${level}`, { method: "PATCH", headers: { authorization: `Bearer ${adm.token}` }, body: form }).then(async (r) => ({ status: r.status, body: (await r.json()) as any }));
+    };
+    const { rows: [orig1, orig2] } = await db.execute<any>(sql`select min_points as "minPoints", max_members as "maxMembers", max_admins as "maxAdmins" from family_levels where level in (1, 2) order by level`);
+    await db.execute(sql`insert into badges (id, name, description, svg) values ('flv_badge', 'Climber', '', '<svg/>') on conflict do nothing`);
+    try {
+      // Limits come from the level: 3 members and 1 admin at level 1.
+      expect((await step(1, { minPoints: "0", maxMembers: "3", maxAdmins: "1" })).status).toBe(200);
+      expect((await api("POST", `/families/${fid}/join`, c.token)).body.error.code).toBe("FAMILY_FULL");
+      expect((await api("POST", `/families/${fid}/members/${a.id}/role`, owner.token, { role: "ADMIN" })).status).toBe(200);
+      expect((await api("POST", `/families/${fid}/members/${b.id}/role`, owner.token, { role: "ADMIN" })).body.error.code).toBe("ADMINS_FULL");
+      // Points out of order, a first step above 0, coins as a reward, and non-staff are all refused.
+      expect((await step(1, { minPoints: "5", maxMembers: "3", maxAdmins: "1" })).status).toBe(400);
+      expect((await step(2, { minPoints: "100", maxMembers: "60", maxAdmins: "2", rewards: JSON.stringify([{ type: "COINS", amount: 5 }]) })).status).toBe(400);
+      expect((await api("GET", "/admin/family-levels", a.token)).status).toBe(403);
+      // Level 2 at 100 points gives every member a badge for 7 days.
+      expect((await step(2, { minPoints: "100", maxMembers: "60", maxAdmins: "2", rewards: JSON.stringify([{ type: "BADGE", id: "flv_badge", days: 7 }]) })).status).toBe(200);
+      expect((await step(3, { minPoints: "50", maxMembers: "70", maxAdmins: "2" })).status).toBe(400); // below level 2
+      await db.execute(sql`insert into gift_transactions (sender_id, recipient_id, gift_id, room_id, recipient_seat_index, quantity, coins_debited, idempotency_key)
+        values (${owner.id}, ${owner.id}, 'chai', ${roomId}, 0, 1, 150, 'flv-gift')`);
+      const { afterMemberGift } = await import("../src/services/familyLevels");
+      await afterMemberGift(owner.id);
+      await afterMemberGift(owner.id); // once per person, step and month
+      const { rows: got } = await db.execute<{ n: number }>(sql`select count(*)::int as n from user_badges where badge_id = 'flv_badge'`);
+      expect(Number(got[0]!.n)).toBe(3);
+      const fam = (await api("GET", `/families/${fid}`, a.token)).body;
+      expect(fam.standing).toMatchObject({ points: 150, level: { level: 2, tier: "BRONZE", step: 2 }, next: { level: 3 } });
+      expect(fam.standing.rank).toBeGreaterThanOrEqual(1);
+      expect((await api("GET", "/families/leaderboard", a.token)).body.families.find((f: any) => f.familyId === fid)).toMatchObject({ points: 150, level: 2 });
+      expect((await api("GET", "/families/levels", a.token)).body.levels).toHaveLength(20);
+    } finally {
+      await db.execute(sql`update family_levels set min_points = ${orig1.minPoints}, max_members = ${orig1.maxMembers}, max_admins = ${orig1.maxAdmins} where level = 1`);
+      await db.execute(sql`update family_levels set min_points = ${orig2.minPoints}, max_members = ${orig2.maxMembers}, max_admins = ${orig2.maxAdmins}, rewards = '[]' where level = 2`);
+    }
+  });
+
   test("with join approval on, people ask and an owner/admin approves; invited people join straight away", async () => {
     const [owner, asker, nope, friend] = [await signup("fja1"), await signup("fja2"), await signup("fja3"), await signup("fja4")];
     await setCoins(owner.id, 60_000);
