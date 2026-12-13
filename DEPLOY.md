@@ -39,8 +39,9 @@ DC="docker compose -f docker-compose.prod.yml --env-file .env.production"
 
 # Backup first when the deploy has a new file in drizzle/ (a migration). Safe to always run.
 mkdir -p /root/backups
-$DC exec -T postgres pg_dump -U voya voya > /root/backups/voya-$(date +%F-%H%M).sql
-ls -lh /root/backups | tail -3     # newest file must be well over 0 bytes
+set -o pipefail                    # a failed dump must fail here, not leave an empty file
+$DC exec -T postgres pg_dump -U voya voya | gzip > /root/backups/voya-$(date +%F-%H%M).sql.gz && echo BACKUP OK
+ls -lh /root/backups | tail -3     # newest .sql.gz must be ~30 MB (Dec 2026), never a few bytes
 
 git pull
 $DC up -d --build                  # migrations run automatically on start
@@ -87,7 +88,7 @@ To restore the database from a backup (wipes current data):
 
 ```sh
 $DC exec -T postgres psql -U voya -d postgres -c 'drop database voya with (force)' -c 'create database voya owner voya'
-$DC exec -T postgres psql -U voya voya < /root/backups/<file>.sql
+gunzip -c /root/backups/<file>.sql.gz | $DC exec -T postgres psql -U voya voya   # older plain .sql: psql ... < <file>.sql
 $DC restart api
 ```
 
@@ -132,7 +133,8 @@ APK file: `app/android/app/build/outputs/apk/release/app-release.apk`. It's sign
 ## Rules
 
 - Run git commands for the server on the **PC**, never on the VPS (the VPS only runs `git pull`).
-- Keep backups in `/root/backups`, outside the repo folder, so they can't be committed.
+- Keep backups in `/root/backups`, outside the repo folder, so they can't be committed. Clean up now and then, keeping
+  the newest 5: `ls -t /root/backups/*.sql* | tail -n +6 | xargs -r rm --`
 - Never `git add .` on the VPS.
 - Coins can't be changed by hand with SQL any more (since migration 0083): a balance change without a ledger row, or an
   edit/delete of a ledger row, is refused. Give coins with the panel's **Give to user**. If a correction is ever needed in
