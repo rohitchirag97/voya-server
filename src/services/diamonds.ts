@@ -1,6 +1,6 @@
 import { and, asc, desc, eq, gte, isNull, sql } from "drizzle-orm";
 import { db, isUniqueViolation, type Tx } from "../db";
-import { agencyHosts, diamondAccounts, diamondLedger, hostMonths, walletAccounts, walletLedger, type User } from "../db/schema";
+import { agencies, agencyHosts, diamondAccounts, diamondLedger, hostMonths, walletAccounts, walletLedger, type User } from "../db/schema";
 import { AppError } from "../lib/errors";
 import { rateLimit } from "../lib/rateLimit";
 import { assertCanParticipate } from "./auth";
@@ -28,20 +28,22 @@ export async function diamondBalance(userId: string) {
 // Inside the gift transaction, after the sender's coin wallet is debited. A host's gift goes to this month's pool for
 // their agency; anyone else's to their account. Lock order everywhere: coin wallets, then pools, then diamond accounts,
 // recipients in user-id order, so crossing gifts can't deadlock.
-export async function creditGifts(tx: Tx, gifts: { id: string; recipientId: string; coinsDebited: number }[]) {
+export async function creditGifts(tx: Tx, gifts: { id: string; recipientId: string; coinsDebited: number }[], source: "AUDIO" | "LIVE") {
   for (const g of [...gifts].sort((a, b) => (a.recipientId < b.recipientId ? -1 : a.recipientId > b.recipientId ? 1 : 0))) {
     const amount = diamondsFor(g.coinsDebited);
-    if (amount > 0) await creditDiamonds(tx, g.recipientId, amount, "GIFT_RECEIVED", "GIFT", g.id);
+    if (amount > 0) await creditDiamonds(tx, g.recipientId, amount, "GIFT_RECEIVED", "GIFT", g.id, source);
   }
 }
 
 // Diamonds to someone: an agency host's go to this month's salary pool (so they count toward the salary), anyone
-// else's to their account. The ledger row says which (HOST_<entryType> for a pool).
-export async function creditDiamonds(tx: Tx, userId: string, amount: number, entryType: string, referenceType: string, referenceId: string) {
+// else's to their account. The ledger row says which (HOST_<entryType> for a pool). source: where they were earned;
+// a live agency's pool takes only live-stream gifts, an audio agency's everything else.
+export async function creditDiamonds(tx: Tx, userId: string, amount: number, entryType: string, referenceType: string, referenceId: string, source: "AUDIO" | "LIVE" = "AUDIO") {
   const [host] = await tx
     .select({ agencyId: agencyHosts.agencyId })
     .from(agencyHosts)
-    .where(and(eq(agencyHosts.userId, userId), sql`${agencyHosts.status} in ('ACTIVE', 'LEAVING')`));
+    .innerJoin(agencies, eq(agencies.id, agencyHosts.agencyId))
+    .where(and(eq(agencyHosts.userId, userId), sql`${agencyHosts.status} in ('ACTIVE', 'LEAVING')`, eq(agencies.kind, source)));
   if (host) {
     await tx
       .insert(hostMonths)

@@ -16,7 +16,7 @@ export const INACTIVE_MONTHS = 3;
 const BADGE = "agency_owner";
 
 type Agency = typeof agencies.$inferSelect;
-const publicAgency = (a: Agency) => ({ agencyId: a.id, code: a.code, name: a.name, imageUrl: a.imageUrl, status: a.status });
+const publicAgency = (a: Agency) => ({ agencyId: a.id, code: a.code, name: a.name, imageUrl: a.imageUrl, status: a.status, kind: a.kind });
 const busy = () => new AppError("ALREADY_IN_AGENCY", 409, "Already in an agency or has a pending request");
 
 // Release LEAVING hosts who have been inactive for INACTIVE_MONTHS. Run before anything reads memberships.
@@ -65,14 +65,14 @@ export async function listAgencies() {
   await expireLeaves();
   const hosts = sql<number>`(select count(*)::int from ${agencyHosts} h where h.agency_id = ${agencies.id} and h.status in ('ACTIVE', 'LEAVING'))`;
   return db
-    .select({ agencyId: agencies.id, code: agencies.code, name: agencies.name, imageUrl: agencies.imageUrl, status: agencies.status, createdAt: agencies.createdAt, hosts, owner: { ...userSummary, publicId: users.publicId } })
+    .select({ agencyId: agencies.id, code: agencies.code, name: agencies.name, imageUrl: agencies.imageUrl, status: agencies.status, kind: agencies.kind, createdAt: agencies.createdAt, hosts, owner: { ...userSummary, publicId: users.publicId } })
     .from(agencies)
     .innerJoin(users, eq(users.id, agencies.ownerId))
     .orderBy(asc(agencies.status), asc(agencies.code));
 }
 
 // Rename, suspend, reactivate or close. The badge shows only while the agency is active; closing lets every host go.
-export async function updateAgency(agencyId: string, patch: { name?: string; status?: Agency["status"] }) {
+export async function updateAgency(agencyId: string, patch: { name?: string; status?: Agency["status"]; kind?: Agency["kind"] }) {
   const [cur] = await db.select().from(agencies).where(eq(agencies.id, agencyId));
   if (!cur) throw new AppError("AGENCY_NOT_FOUND", 404);
   if (cur.status === "CLOSED") throw new AppError("AGENCY_CLOSED", 409, "This agency is closed");

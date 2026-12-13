@@ -1,7 +1,7 @@
 import { sql, type SQL } from "drizzle-orm";
 import { db } from "../db";
-import { agencyHosts, hostMonths, micSessions, roomParticipants, rooms, roomSeats } from "../db/schema";
-import { MIC, standing } from "../lib/salaryLevels";
+import { agencies, agencyHosts, hostMonths, micSessions, roomParticipants, rooms, roomSeats } from "../db/schema";
+import { LIVE_VALID_DAY_MINUTES, MIC, standing } from "../lib/salaryLevels";
 
 // ---------- mic time ----------
 
@@ -38,9 +38,10 @@ const IST = sql.raw(`'Asia/Kolkata'`);
 export const currentMonth = sql<string>`date_trunc('month', now() at time zone ${IST})::date`;
 
 // Counted mic minutes per (host, agency) in the India month starting `month` (a date): sessions of 10+ minutes, split
-// at India midnight, each day capped at 2 hours.
-async function micMinutes(month: SQL, scope: SQL) {
-  const { rows } = await db.execute<{ user_id: string; agency_id: string; minutes: number }>(sql`
+// at India midnight, each day capped at 2 hours. live: only time on a live stream's seats, no daily cap, and the days
+// with an hour or more counted as valid days.
+async function micMinutes(month: SQL, scope: SQL, live = false) {
+  const { rows } = await db.execute<{ user_id: string; agency_id: string; minutes: number; days: number }>(sql`
     with b as (select (${month})::timestamp at time zone ${IST} as s, ((${month})::timestamp + interval '1 month') at time zone ${IST} as e),
     pieces as (
       select m.user_id, m.agency_id, d.day,
@@ -50,29 +51,36 @@ async function micMinutes(month: SQL, scope: SQL) {
       cross join lateral generate_series((m.started_at at time zone ${IST})::date, (m.last_at at time zone ${IST})::date, interval '1 day') as d(day)
       where m.last_at > b.s and m.started_at < b.e and m.agency_id is not null
         and m.last_at - m.started_at >= ${`${MIC.minSessionMinutes} minutes`}::interval and ${scope}
+        and ${live ? sql`exists (select 1 from ${rooms} r where r.id = m.room_id and r.kind = 'LIVE')` : sql`true`}
     ), days as (
-      select user_id, agency_id, least(sum(greatest(minutes, 0)), ${MIC.maxMinutesPerDay}) as minutes from pieces group by user_id, agency_id, day
+      select user_id, agency_id, ${live ? sql`sum(greatest(minutes, 0))` : sql`least(sum(greatest(minutes, 0)), ${MIC.maxMinutesPerDay})`} as minutes from pieces group by user_id, agency_id, day
     )
-    select user_id, agency_id, floor(sum(minutes))::int as minutes from days group by user_id, agency_id`);
-  return new Map(rows.map((r) => [`${r.user_id}|${r.agency_id}`, Number(r.minutes)]));
+    select user_id, agency_id, floor(sum(minutes))::int as minutes, count(*) filter (where minutes >= ${LIVE_VALID_DAY_MINUTES})::int as days
+    from days group by user_id, agency_id`);
+  return new Map(rows.map((r) => [`${r.user_id}|${r.agency_id}`, { minutes: Number(r.minutes), days: Number(r.days) }]));
 }
 
-// Every salary pool of a month (in `scope`), with its mic time and the level it reaches.
+// Every salary pool of a month (in `scope`), with its mic (or live) time and the level it reaches on its agency's sheet.
 export async function poolsOf(month: SQL, scope: { pool: SQL; mic: SQL }) {
-  const [pools, mic] = await Promise.all([
+  const [pools, mic, live, kinds] = await Promise.all([
     db.execute<{ user_id: string; agency_id: string; earned: number; converted: number; settled: boolean }>(
       sql`select user_id, agency_id, earned, converted, settled_at is not null as settled from ${hostMonths} where month = ${month} and ${scope.pool}`,
     ),
     micMinutes(month, scope.mic),
+    micMinutes(month, scope.mic, true),
+    db.select({ id: agencies.id, kind: agencies.kind }).from(agencies),
   ]);
-  const keys = new Set([...pools.rows.map((p) => `${p.user_id}|${p.agency_id}`), ...mic.keys()]);
+  const kindOf = new Map(kinds.map((a) => [a.id, a.kind]));
+  const keys = new Set([...pools.rows.map((p) => `${p.user_id}|${p.agency_id}`), ...mic.keys(), ...live.keys()]);
   const byKey = new Map(pools.rows.map((p) => [`${p.user_id}|${p.agency_id}`, p]));
   return [...keys].map((k) => {
     const [userId, agencyId] = k.split("|") as [string, string];
     const p = byKey.get(k);
     const diamonds = Number(p?.earned ?? 0);
-    const micM = mic.get(k) ?? 0;
-    return { userId, agencyId, diamonds, converted: Number(p?.converted ?? 0), settled: !!p?.settled, micMinutes: micM, ...standing(diamonds, micM) };
+    const sheet = kindOf.get(agencyId) ?? "AUDIO";
+    const t = (sheet === "LIVE" ? live : mic).get(k) ?? { minutes: 0, days: 0 };
+    const validDays = sheet === "LIVE" ? t.days : 0;
+    return { userId, agencyId, diamonds, converted: Number(p?.converted ?? 0), settled: !!p?.settled, micMinutes: t.minutes, validDays, ...standing(diamonds, t.minutes, sheet, validDays) };
   });
 }
 
@@ -83,5 +91,7 @@ export async function monthForAgency(agencyId: string) {
 }
 export async function monthForHost(userId: string, agencyId: string) {
   const [row] = await poolsOf(currentMonth, { pool: sql`user_id = ${userId} and agency_id = ${agencyId}`, mic: sql`m.user_id = ${userId} and m.agency_id = ${agencyId}` });
-  return row ?? { userId, agencyId, diamonds: 0, converted: 0, settled: false, micMinutes: 0, ...standing(0, 0) };
+  if (row) return row;
+  const [a] = await db.select({ kind: agencies.kind }).from(agencies).where(sql`${agencies.id} = ${agencyId}`);
+  return { userId, agencyId, diamonds: 0, converted: 0, settled: false, micMinutes: 0, validDays: 0, ...standing(0, 0, a?.kind ?? "AUDIO") };
 }

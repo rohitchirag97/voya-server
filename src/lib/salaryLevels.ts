@@ -18,6 +18,19 @@ const TARGETS: [number, number][] = [
 export const LEVELS = TARGETS.map(([diamonds, hours], i) => ({ level: i + 1, diamonds, hours }));
 type Level = (typeof LEVELS)[number];
 
+// ---------- Live agencies (LIVE_SALARY_SHEET.md) ----------
+// 70% of gift value: host 56% (₹0.008 a diamond) + agency 25% of that. 20 levels: L1 ₹8,000, each level +30% (to ₹100).
+// A level also needs live hours and valid days (a day with an hour live) this month. Only live-stream gifts count.
+export type Sheet = "AUDIO" | "LIVE";
+export const LIVE_RUPEES_PER_DIAMOND = 0.008;
+export const LIVE_VALID_DAY_MINUTES = 60;
+const liveActivity = (l: number): [number, number] => (l === 1 ? [20, 10] : l === 2 ? [25, 12] : l === 3 ? [30, 15] : l <= 6 ? [40, 18] : l <= 12 ? [50, 20] : [60, 22]);
+export const LIVE_LEVELS = Array.from({ length: 20 }, (_, i) => {
+  const salary = Math.round((8000 * 1.3 ** i) / 100) * 100;
+  const [hours, days] = liveActivity(i + 1);
+  return { level: i + 1, diamonds: Math.round(salary / LIVE_RUPEES_PER_DIAMOND), hours, days, salary };
+});
+
 export const salaryOf = (l: Level) => Math.round(l.diamonds * RUPEES_PER_DIAMOND);
 // Coins for a salary paid as coins (₹0.01 a coin, plus the bonus).
 export const salaryCoins = (paise: number) => Math.floor(paise * (1 + COIN_BONUS));
@@ -30,17 +43,21 @@ export const levelTable = () => ({
   coinBonus: COIN_BONUS,
   agencyMinHosts: AGENCY_MIN_HOSTS,
   rupeesPerDiamond: RUPEES_PER_DIAMOND,
+  live: { levels: LIVE_LEVELS, rupeesPerDiamond: LIVE_RUPEES_PER_DIAMOND, validDayMinutes: LIVE_VALID_DAY_MINUTES },
 });
 
 // Where a host stands this month: level reached, its salary, and what the next level still needs.
-export function standing(diamonds: number, micMinutes: number) {
-  const level = LEVELS.findLast((l) => diamonds >= l.diamonds && micMinutes >= l.hours * 60) ?? null;
-  const next = LEVELS.find((l) => l.level === (level?.level ?? 0) + 1) ?? null;
-  const salary = level ? salaryOf(level) : 0;
+// micMinutes: mic time (audio) or live time (live). validDays: live only.
+export function standing(diamonds: number, micMinutes: number, sheet: Sheet = "AUDIO", validDays = 0) {
+  const table = sheet === "LIVE" ? LIVE_LEVELS : LEVELS.map((l) => ({ ...l, days: 0, salary: salaryOf(l) }));
+  const level = table.findLast((l) => diamonds >= l.diamonds && micMinutes >= l.hours * 60 && validDays >= l.days) ?? null;
+  const next = table.find((l) => l.level === (level?.level ?? 0) + 1) ?? null;
+  const salary = level?.salary ?? 0;
   return {
+    sheet,
     level: level?.level ?? 0,
     salary, // ₹
     agencyBonus: Math.round(salary * AGENCY_SHARE * 100) / 100, // ₹
-    next: next && { level: next.level, diamonds: next.diamonds, minutes: next.hours * 60, salary: salaryOf(next) },
+    next: next && { level: next.level, diamonds: next.diamonds, minutes: next.hours * 60, days: next.days, salary: next.salary },
   };
 }

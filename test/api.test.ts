@@ -4119,19 +4119,20 @@ describe("Salaries and withdrawals", () => {
   test("a host's gifts go to the month's salary pool; converting uses the pool first", async () => {
     const { h, agencyId } = await agencyWithHost("pool");
     const { host, roomId } = await liveRoom();
+    await setCoins(host.id, 10_000);
     await api("POST", `/rooms/${roomId}/join`, h.token);
     await api("POST", `/rooms/${roomId}/seats/1/claim`, h.token);
     await db.execute(sql`update diamond_accounts set balance = 0 where user_id = ${h.id}`);
     await db.execute(sql`insert into diamond_accounts (user_id, balance) values (${h.id}, 100) on conflict (user_id) do update set balance = 100`); // from before joining
     expect((await api("POST", `/rooms/${roomId}/gifts`, host.token, { recipientUserId: h.id, giftId: "star", quantity: 1 }, { "Idempotency-Key": crypto.randomUUID() })).status).toBe(200);
-    expect((await api("GET", "/wallet/diamonds", h.token)).body).toMatchObject({ balance: 450, pool: 350 }); // 500 coins -> 350 to the pool
+    expect((await api("GET", "/wallet/diamonds", h.token)).body).toMatchObject({ balance: 3600, pool: 3500 }); // 5,000 coins -> 3,500 to the pool
     const { rows } = await db.execute<{ earned: number }>(sql`select earned from host_months where user_id = ${h.id} and agency_id = ${agencyId}`);
-    expect(rows[0]!.earned).toBe(350);
+    expect(Number(rows[0]!.earned)).toBe(3500);
 
-    const r = await api("POST", "/wallet/diamonds/convert", h.token, { diamonds: 400, idempotencyKey: crypto.randomUUID() });
-    expect(r.body).toMatchObject({ diamonds: 50, fromPool: 350 }); // pool first, then 50 from the account
+    const r = await api("POST", "/wallet/diamonds/convert", h.token, { diamonds: 3550, idempotencyKey: crypto.randomUUID() });
+    expect(r.body).toMatchObject({ diamonds: 50, fromPool: 3500 }); // pool first, then 50 from the account
     const { rows: after } = await db.execute<{ converted: number }>(sql`select converted from host_months where user_id = ${h.id}`);
-    expect(after[0]!.converted).toBe(350);
+    expect(Number(after[0]!.converted)).toBe(3500);
   });
 
   test("staff pay a finished month once: salary minus early conversions, cash or coins +20% as chosen, 25% to the owner", async () => {
@@ -4173,6 +4174,36 @@ describe("Salaries and withdrawals", () => {
     const { rows } = await db.execute<{ n: number }>(sql`select count(*)::int as n from host_months where agency_id = ${agencyId} and settled_at is null`);
     expect(rows[0]!.n).toBe(0); // pools settled: what's left lapses
     expect((await api("GET", "/wallet/diamonds", h.token)).body.pool).toBe(0);
+  });
+
+  test("live agencies: only live-stream gifts fill the pool; live hours and valid days unlock the live sheet's levels", async () => {
+    const { adm, owner, h, agencyId } = await agencyWithHost("lvag");
+    expect((await api("PATCH", `/admin/agencies/${agencyId}`, adm.token, { kind: "LIVE" })).body.kind).toBe("LIVE");
+    const { host, roomId } = await liveRoom();
+    await setCoins(host.id, 10_000);
+    await api("POST", `/rooms/${roomId}/join`, h.token);
+    await api("POST", `/rooms/${roomId}/seats/1/claim`, h.token);
+    const gift = () => api("POST", `/rooms/${roomId}/gifts`, host.token, { recipientUserId: h.id, giftId: "star", quantity: 1 }, { "Idempotency-Key": crypto.randomUUID() });
+    expect((await gift()).status).toBe(200); // voice room: plain diamonds, not salary
+    expect((await api("GET", "/wallet/diamonds", h.token)).body).toMatchObject({ pool: 0 });
+    await db.execute(sql`update rooms set kind = 'LIVE' where id = ${roomId}`);
+    expect((await gift()).status).toBe(200); // live stream: the pool
+    expect((await api("GET", "/wallet/diamonds", h.token)).body).toMatchObject({ pool: 3500 });
+
+    // Last month: 1,000,000 diamonds, 2 h live on 10 days (L1 needs 20 h and 10 days), plus voice-room time that doesn't count.
+    const month = await lastMonth();
+    const { roomId: voice } = await liveRoom();
+    await db.execute(sql`insert into host_months (user_id, agency_id, month, earned, converted) values (${h.id}, ${agencyId}, ${month + "-01"}, 1000000, 0)`);
+    const session = (room: string, d: number) => db.execute(sql`insert into mic_sessions (user_id, room_id, agency_id, started_at, last_at) values (${h.id}, ${room}, ${agencyId},
+      (${month + "-01"}::timestamp + ${`${d} days 18:00`}::interval) at time zone 'Asia/Kolkata', (${month + "-01"}::timestamp + ${`${d} days 20:00`}::interval) at time zone 'Asia/Kolkata')`);
+    for (let d = 1; d <= 10; d++) await session(roomId, d);
+    await session(voice, 15);
+    const sheet = (await api("GET", `/admin/salaries/${month}`, adm.token)).body;
+    expect(sheet.hosts.find((x: any) => x.user.userId === h.id)).toMatchObject({ sheet: "LIVE", level: 1, micMinutes: 1200, validDays: 10, grossPaise: 800000 });
+    expect(sheet.owners.find((o: any) => o.agency.agencyId === agencyId)).toMatchObject({ user: { userId: owner.id }, payPaise: 200000 });
+    await db.execute(sql`delete from mic_sessions where user_id = ${h.id} and room_id = ${roomId} and started_at = (select min(started_at) from mic_sessions where user_id = ${h.id} and room_id = ${roomId})`);
+    expect((await api("GET", `/admin/salaries/${month}`, adm.token)).body.hosts.find((x: any) => x.user.userId === h.id)).toMatchObject({ level: 0, validDays: 9 });
+    expect((await api("GET", "/agencies/levels", h.token)).body.live.levels[19]).toMatchObject({ level: 20, salary: 1169500, diamonds: 146187500, hours: 60, days: 22 });
   });
 
   test("room owners get 15% of last week's room gift coins on Monday as diamonds, once", async () => {

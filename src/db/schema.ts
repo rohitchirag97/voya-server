@@ -1059,6 +1059,7 @@ export const agencies = pgTable(
     imageUrl: text("image_url"),
     ownerId: uuid("owner_id").notNull().references(() => users.id),
     status: agencyStatus("status").notNull().default("ACTIVE"),
+    kind: text("kind").$type<"AUDIO" | "LIVE">().notNull().default("AUDIO"), // which salary sheet its hosts are paid on
     createdAt: createdAt(),
   },
   (t) => [uniqueIndex("agencies_one_open_per_owner").on(t.ownerId).where(sql`${t.status} <> 'CLOSED'`)],

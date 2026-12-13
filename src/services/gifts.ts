@@ -209,7 +209,7 @@ export async function sendGiftToAllSeated(sender: User, roomId: string, input: G
         await tx
           .insert(walletLedger)
           .values(txs.map((t) => ({ userId: sender.id, entryType: "GIFT_DEBIT", amount: -each, referenceType: "GIFT", referenceId: t.id })));
-      await creditGifts(tx, txs);
+      await creditGifts(tx, txs, room.kind);
       const lit = [];
       for (const t of gift.lightup ? txs : []) {
         const l = await lightUp(tx, sender.id, t.recipientId, gift.id);
@@ -308,7 +308,7 @@ export async function sendGift(sender: User, roomId: string, input: GiftInput, i
         })
         .returning();
       if (!input.fromBag) await tx.insert(walletLedger).values({ userId: sender.id, entryType: "GIFT_DEBIT", amount: -cost, referenceType: "GIFT", referenceId: g!.id });
-      await creditGifts(tx, [g!]); // the recipient's diamonds
+      await creditGifts(tx, [g!], room.kind); // the recipient's diamonds
       const lit = gift.lightup ? await lightUp(tx, sender.id, input.recipientUserId, gift.id) : null; // only light-up gifts
       return { transaction: g!, balance, gift, lit };
     });

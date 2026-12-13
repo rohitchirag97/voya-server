@@ -1,0 +1,1 @@
+ALTER TABLE "agencies" ADD COLUMN "kind" text DEFAULT 'AUDIO' NOT NULL;

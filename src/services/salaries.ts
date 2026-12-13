@@ -49,9 +49,11 @@ export async function salarySheet(month: string) {
       return {
         user,
         agency: agencyOf.get(p.agencyId)!,
+        sheet: p.sheet,
         level: line?.level ?? p.level,
         diamonds: p.diamonds,
         micMinutes: p.micMinutes,
+        validDays: p.validDays,
         converted: line?.convertedDiamonds ?? p.converted,
         ...pay,
         coins: pay.paidIn === "COINS" ? salaryCoins(pay.payPaise) : 0,
@@ -90,7 +92,7 @@ export async function payMonth(staff: User, month: string) {
       const key = and(eq(hostMonths.userId, p.userId), eq(hostMonths.agencyId, p.agencyId), eq(hostMonths.month, day1(month)));
       const [pool] = await tx.select().from(hostMonths).where(key).for("update");
       if (!pool || pool.settledAt) return;
-      const s = standing(pool.earned, p.micMinutes);
+      const s = standing(pool.earned, p.micMinutes, p.sheet, p.validDays);
       const [u] = await tx.select({ inCoins: users.salaryInCoins }).from(users).where(eq(users.id, p.userId));
       const pay = hostPay(s.level, s.salary, pool.converted, !!u?.inCoins);
       const [line] = await tx

@@ -175,7 +175,7 @@ admin.post("/admin/agencies", requirePerm("agencies.manage"), async (c) => {
 });
 
 admin.patch("/admin/agencies/:agencyId", requirePerm("agencies.manage"), async (c) => {
-  const b = await json(c, z.object({ name: z.string().trim().min(2).max(30).optional(), status: z.enum(["ACTIVE", "SUSPENDED", "CLOSED"]).optional() }));
+  const b = await json(c, z.object({ name: z.string().trim().min(2).max(30).optional(), status: z.enum(["ACTIVE", "SUSPENDED", "CLOSED"]).optional(), kind: z.enum(["AUDIO", "LIVE"]).optional() }));
   return c.json(await agencies.updateAgency(schemas.uuid.parse(c.req.param("agencyId")), b));
 });
 
