@@ -46,13 +46,13 @@ async function ownedActive(owner: User) {
 
 // ---------- staff ----------
 
-export async function createAgency(owner: User, name: string) {
+export async function createAgency(owner: User, name: string, kind: Agency["kind"]) {
   const [host] = await db.select({ status: agencyHosts.status }).from(agencyHosts).where(eq(agencyHosts.userId, owner.id));
   if (host?.status === "ACTIVE" || host?.status === "LEAVING") throw new AppError("OWNER_IS_HOST", 409, "They're a host in an agency. They must leave it first.");
   try {
     const a = await db.transaction(async (tx) => {
       if (host) await tx.delete(agencyHosts).where(eq(agencyHosts.userId, owner.id)); // a pending application or invite lapses
-      return (await tx.insert(agencies).values({ name, ownerId: owner.id }).returning())[0]!;
+      return (await tx.insert(agencies).values({ name, kind, ownerId: owner.id }).returning())[0]!;
     });
     await grantBadge(owner.id, BADGE, null);
     return publicAgency(a);

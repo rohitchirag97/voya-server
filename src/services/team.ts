@@ -1,10 +1,12 @@
-import { aliasedTable, and, asc, eq, inArray } from "drizzle-orm";
+import { aliasedTable, and, asc, eq, inArray, ne } from "drizzle-orm";
 import { db, isUniqueViolation } from "../db";
-import { agencyHosts, directMessages, teamLooks, teamMembers, userBadges, userCosmetics, users, type User } from "../db/schema";
+import { agencies, agencyHosts, directMessages, teamLooks, teamMembers, userBadges, userCosmetics, users, type User } from "../db/schema";
 import { AppError } from "../lib/errors";
 import { OWNER_ROLE } from "../lib/permissions";
 import { rateLimit } from "../lib/rateLimit";
 import { createAgency } from "./agencies";
+
+type AgencyKind = "AUDIO" | "LIVE";
 import { grantBadge } from "./badges";
 import { pushDm } from "./dmPush";
 import { userSummary } from "./rooms";
@@ -57,20 +59,26 @@ export async function myTeam(user: User) {
 }
 
 // Add someone under me. Only a coin seller waits for approval (unless I'm the owner); every other role starts at once.
-export async function add(actor: User, target: User, role: TeamRole, agencyName?: string) {
+// agencyKind (AUDIO | LIVE): which salary sheet the new agency's hosts are paid on; asked when adding an Agency.
+export async function add(actor: User, target: User, role: TeamRole, agencyName?: string, agencyKind?: AgencyKind) {
   rateLimit(`teamAdd:${actor.id}`, 20, 60_000);
   if (!(await addable(actor)).includes(role)) throw new AppError("TEAM_CANNOT_ADD", 403, `You can't add a ${ROLE_NAMES[role]}`);
   if (target.id === actor.id && role !== "AGENCY") throw new AppError("CANNOT_TARGET_SELF", 400, "You can't add yourself");
   if (target.status !== "ACTIVE") throw new AppError("USER_NOT_FOUND", 404);
   if (role === "AGENCY" && !agencyName?.trim()) throw new AppError("AGENCY_NAME_REQUIRED", 400, "Give the agency a name");
+  if (role === "AGENCY" && !agencyKind) throw new AppError("AGENCY_KIND_REQUIRED", 400, "Choose the agency type: Audio or Live");
   // Their own agency: they're already an approved member (or the owner), so it opens now; their team role stays as is.
   if (target.id === actor.id) {
-    await createAgency(actor, agencyName!.trim());
+    await createAgency(actor, agencyName!.trim(), agencyKind!);
     return { userId: actor.id, role, status: "APPROVED" as const };
   }
   if (role === "AGENCY") {
     const [host] = await db.select({ status: agencyHosts.status }).from(agencyHosts).where(eq(agencyHosts.userId, target.id));
     if (host?.status === "ACTIVE" || host?.status === "LEAVING") throw new AppError("OWNER_IS_HOST", 409, "They're a host in an agency. They must leave it first.");
+    // One agency per person: a newcomer who already runs one is refused before joining, so nothing is left half done.
+    // (A team member moved to Agency keeps the agency they have: changeRole.)
+    const [owned] = await db.select({ id: agencies.id }).from(agencies).where(and(eq(agencies.ownerId, target.id), ne(agencies.status, "CLOSED")));
+    if (owned && !(await memberOf(target.id))) throw new AppError("ALREADY_OWNER", 409, "They already run an agency. One person can have only one agency.");
   }
   try {
     await db.insert(teamMembers).values({ userId: target.id, role, parentId: isOwner(actor) ? null : actor.id, agencyName: role === "AGENCY" ? agencyName!.trim() : null, addedBy: actor.id });
@@ -79,9 +87,9 @@ export async function add(actor: User, target: User, role: TeamRole, agencyName?
     // The owner changes anyone's role; a member only the people directly under them (to a role they may add).
     if (!isOwner(actor) && (await memberOf(target.id))?.parentId !== actor.id)
       throw new AppError("ALREADY_IN_TEAM", 409, "They're already in someone else's team. Only the person above them or the owner can change their role.");
-    return changeRole(actor, target, role, agencyName);
+    return changeRole(actor, target, role, agencyName, agencyKind);
   }
-  if (isOwner(actor) || role !== "COIN_SELLER") return settle(actor, target.id);
+  if (isOwner(actor) || role !== "COIN_SELLER") return settle(actor, target.id, agencyKind);
   return { userId: target.id, role, status: "PENDING" as const };
 }
 
@@ -106,10 +114,10 @@ export async function approve(actor: User, userId: string) {
 }
 
 // Start the waiting member in their role.
-async function settle(actor: User, userId: string) {
+async function settle(actor: User, userId: string, agencyKind?: AgencyKind) {
   const m = (await memberOf(userId))!;
   const [target] = await db.select().from(users).where(eq(users.id, userId));
-  if (m.role === "AGENCY") await createAgency(target!, m.agencyName!);
+  if (m.role === "AGENCY") await createAgency(target!, m.agencyName!, agencyKind ?? "AUDIO"); // agencies never wait for approval, so the kind is always passed
   if (m.role === "COIN_SELLER") await decideCoinSeller(userId, true);
   await db.update(teamMembers).set({ status: "APPROVED", decidedBy: actor.id, decidedAt: new Date() }).where(eq(teamMembers.userId, userId));
   await giveLook(userId, m.role);
@@ -125,10 +133,10 @@ async function settle(actor: User, userId: string) {
 // Move someone already in the team to another role: at once, except a non-owner making them a Coin seller, which waits
 // for approval like a new one. Their place in the tree and the people under them stay; the old role's frame and badge
 // go, the new role's come. An agency or coin-seller account they already have stays.
-async function changeRole(actor: User, target: User, role: TeamRole, agencyName?: string) {
+async function changeRole(actor: User, target: User, role: TeamRole, agencyName?: string, agencyKind?: AgencyKind) {
   const m = (await memberOf(target.id))!;
   if (m.role === role && m.status === "APPROVED") return { userId: target.id, role, status: "APPROVED" as const };
-  if (role === "AGENCY") await createAgency(target, agencyName!.trim()).catch((e) => { if (!(e instanceof AppError && e.code === "ALREADY_OWNER")) throw e; });
+  if (role === "AGENCY") await createAgency(target, agencyName!.trim(), agencyKind!).catch((e) => { if (!(e instanceof AppError && e.code === "ALREADY_OWNER")) throw e; });
   const wait = role === "COIN_SELLER" && !isOwner(actor);
   if (role === "COIN_SELLER" && !wait) await decideCoinSeller(target.id, true);
   if (m.status === "APPROVED") await dropLook(target.id, m.role, role);

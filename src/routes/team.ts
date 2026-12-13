@@ -17,8 +17,8 @@ const userId = (c: { req: { param: (k: "userId") => string } }) => schemas.uuid.
 teamRoutes.get("/team", async (c) => c.json(await team.myTeam(c.get("user"))));
 // user: their profile ID or special ID (the app checks the name first).
 teamRoutes.post("/team", async (c) => {
-  const b = await json(c, z.object({ user: z.string().trim().min(1).max(40), role, agencyName: z.string().trim().min(1).max(40).optional() }));
-  return c.json(await team.add(c.get("user"), await findUserByRef(b.user), b.role, b.agencyName));
+  const b = await json(c, z.object({ user: z.string().trim().min(1).max(40), role, agencyName: z.string().trim().min(1).max(40).optional(), agencyKind: z.enum(["AUDIO", "LIVE"]).optional() }));
+  return c.json(await team.add(c.get("user"), await findUserByRef(b.user), b.role, b.agencyName, b.agencyKind));
 });
 
 teamRoutes.get("/team/pending", requirePerm("team.approve"), async (c) => c.json({ pending: await team.pending() }));

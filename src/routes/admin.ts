@@ -168,10 +168,10 @@ admin.post("/admin/coin-sellers/:userId/decision", requirePerm("sellers.manage")
 
 admin.get("/admin/agencies", requirePerm("agencies.manage"), async (c) => c.json({ agencies: await agencies.listAgencies() }));
 
-// Create an agency for a user (profile ID, special ID or name); they become its owner.
+// Create an agency for a user (profile ID, special ID or name); they become its owner. kind: its salary sheet.
 admin.post("/admin/agencies", requirePerm("agencies.manage"), async (c) => {
-  const b = await json(c, z.object({ owner: z.string().trim().min(1).max(40), name: z.string().trim().min(2).max(30) }));
-  return c.json(await agencies.createAgency(await findUserByRef(b.owner), b.name), 201);
+  const b = await json(c, z.object({ owner: z.string().trim().min(1).max(40), name: z.string().trim().min(2).max(30), kind: z.enum(["AUDIO", "LIVE"], { message: "Choose the agency type: Audio or Live" }) }));
+  return c.json(await agencies.createAgency(await findUserByRef(b.owner), b.name, b.kind), 201);
 });
 
 admin.patch("/admin/agencies/:agencyId", requirePerm("agencies.manage"), async (c) => {
