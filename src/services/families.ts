@@ -5,6 +5,7 @@ import { AppError } from "../lib/errors";
 import { rateLimit } from "../lib/rateLimit";
 import { assertCanParticipate } from "./auth";
 import { pushDm } from "./dmPush";
+import { io, userChannel } from "../io";
 import { userSummary } from "./rooms";
 import { familyStanding, syncFamilyRewards } from "./familyLevels";
 
@@ -183,7 +184,7 @@ export async function answerRequest(user: User, familyId: string, userId: string
 export async function messages(viewerId: string, familyId: string, after?: number) {
   if (!(await roleIn(familyId, viewerId))) throw new AppError("NOT_IN_FAMILY", 403, "Only family members can see the chat");
   const rows = await db
-    .select({ id: familyMessages.id, body: familyMessages.body, createdAt: familyMessages.createdAt, sender: userSummary })
+    .select({ id: familyMessages.id, body: familyMessages.body, imageUrl: familyMessages.imageUrl, audioUrl: familyMessages.audioUrl, audioMs: familyMessages.audioMs, createdAt: familyMessages.createdAt, sender: userSummary })
     .from(familyMessages)
     .innerJoin(users, eq(users.id, familyMessages.userId))
     .where(and(eq(familyMessages.familyId, familyId), after ? sql`${familyMessages.id} > ${after}` : undefined))
@@ -192,12 +193,22 @@ export async function messages(viewerId: string, familyId: string, after?: numbe
   return rows.reverse();
 }
 
-export async function postMessage(user: User, familyId: string, body: string) {
+export async function canPost(user: User, familyId: string) {
   assertCanParticipate(user);
   if (!(await roleIn(familyId, user.id))) throw new AppError("NOT_IN_FAMILY", 403, "Only family members can chat");
   rateLimit(`familyChat:${user.id}`, 20, 60_000);
-  const [m] = await db.insert(familyMessages).values({ familyId, userId: user.id, body }).returning({ id: familyMessages.id });
-  return m;
+}
+
+// Saves a message (after canPost) and pushes it to every member's phone ("family:msg": the open chat shows it, a
+// backgrounded app notifies).
+export async function postMessage(user: User, familyId: string, m: { body: string; imageUrl?: string; audioUrl?: string; audioMs?: number }) {
+  const [row] = await db.insert(familyMessages).values({ familyId, userId: user.id, ...m }).returning();
+  const [[f], members] = await Promise.all([
+    db.select({ name: families.name }).from(families).where(eq(families.id, familyId)),
+    db.select({ userId: familyMembers.userId }).from(familyMembers).where(eq(familyMembers.familyId, familyId)),
+  ]);
+  io.to(members.map((x) => userChannel(x.userId))).emit("family:msg", { familyId, familyName: f?.name, id: row!.id, senderId: user.id, senderName: user.displayName, body: row!.body });
+  return { id: row!.id };
 }
 
 export async function leave(user: User, familyId: string) {

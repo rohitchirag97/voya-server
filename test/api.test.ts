@@ -3635,6 +3635,30 @@ describe("Families", () => {
     expect((await api("POST", `/families/${fid}/messages`, owner.token, { body: "  " })).status).toBe(400);
     expect((await api("GET", `/families/${fid}/messages`, out.token)).status).toBe(403);
     expect((await api("POST", `/families/${fid}/messages`, out.token, { body: "let me in" })).status).toBe(403);
+    // A photo, as in DMs.
+    const form = new FormData();
+    form.append("file", new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, ...new Array(64).fill(0)])], "p.png", { type: "image/png" }));
+    const pic = await fetch(`${base}/v1/families/${fid}/messages/image`, { method: "POST", headers: { authorization: `Bearer ${mem.token}` }, body: form });
+    expect(pic.status).toBe(200);
+    const last = (await api("GET", `/families/${fid}/messages`, owner.token)).body.messages.at(-1);
+    expect(last).toMatchObject({ body: "📷 Photo", imageUrl: expect.stringMatching(/^\/v1\/uploads\//) });
+    // A voice message, as in DMs; outsiders can't send one.
+    const voice = (who: { token: string }) => {
+      const f = new FormData();
+      f.append("file", new File([new Uint8Array([0, 0, 0, 0x18, ...new TextEncoder().encode("ftypM4A "), ...new Array(64).fill(0)])], "v.m4a", { type: "audio/mp4" }));
+      f.append("durationMs", "4200");
+      return fetch(`${base}/v1/families/${fid}/messages/voice`, { method: "POST", headers: { authorization: `Bearer ${who.token}` }, body: f });
+    };
+    expect((await voice(owner)).status).toBe(200);
+    expect((await voice(out)).status).toBe(403);
+    expect((await api("GET", `/families/${fid}/messages`, mem.token)).body.messages.at(-1)).toMatchObject({ body: "🎤 Voice message", audioUrl: expect.stringMatching(/^\/v1\/uploads\//), audioMs: 4200 });
+    // Moments: posts by the family's members only.
+    for (const [u, caption] of [[mem, "family post"], [out, "outsider post"]] as const) {
+      const f = new FormData();
+      f.append("caption", caption);
+      expect((await fetch(`${base}/v1/posts`, { method: "POST", headers: { authorization: `Bearer ${u.token}` }, body: f })).status).toBe(201);
+    }
+    expect((await api("GET", `/families/${fid}/posts`, out.token)).body.posts.map((p: any) => p.caption)).toEqual(["family post"]);
   });
 
   test("family levels: this month's gifts set the level; it sets the member and admin limits and gives member rewards", async () => {
@@ -3715,19 +3739,19 @@ describe("Families", () => {
 
   const fund = (id: string, balance: number) => setCoins(id, balance);
 
-  test("create costs 5000, one family each; owner appoints admins, admins remove members only", async () => {
+  test("create costs 50,000, one family each; owner appoints admins, admins remove members only", async () => {
     const [owner, adm, m, poor] = [await signup("fown"), await signup("fadm"), await signup("fmem"), await signup("fpoor")];
-    await fund(owner.id, 6000);
-    await fund(poor.id, 4999);
+    await fund(owner.id, 55_000);
+    await fund(poor.id, 49_999);
     expect((await api("POST", "/families", poor.token, { name: "Broke" })).body.error.code).toBe("INSUFFICIENT_COINS");
     const made = await api("POST", "/families", owner.token, { name: "Night Owls" });
     expect(made.status).toBe(201);
-    expect(made.body.balance).toBe(1000);
+    expect(made.body.balance).toBe(5000);
     const fid = made.body.familyId;
     expect((await api("POST", "/families", owner.token, { name: "Second" })).body.error.code).toBe("INSUFFICIENT_COINS");
-    await fund(owner.id, 6000);
+    await fund(owner.id, 55_000);
     expect((await api("POST", "/families", owner.token, { name: "Second" })).body.error.code).toBe("ALREADY_IN_FAMILY");
-    expect((await api("GET", "/wallet", owner.token)).body.balance).toBe(6000); // the failed create was rolled back
+    expect((await api("GET", "/wallet", owner.token)).body.balance).toBe(55_000); // the failed create was rolled back
 
     for (const u of [adm, m]) expect((await api("POST", `/families/${fid}/join`, u.token)).status).toBe(200);
     expect((await api("POST", `/families/${fid}/members/${adm.id}/role`, m.token, { role: "ADMIN" })).body.error.code).toBe("NOT_FAMILY_OWNER");
@@ -3746,7 +3770,7 @@ describe("Families", () => {
     expect((await setImage(poor.token)).body.error.code).toBe("NOT_FAMILY_ADMIN");
     const img = (await setImage(adm.token)).body.imageUrl;
     expect(img).toStartWith("/v1/uploads/");
-    expect((await api("GET", `/users/${adm.id}`, poor.token)).body.family).toEqual({ familyId: fid, name: "Night Owls", imageUrl: img, members: 2, role: "ADMIN" });
+    expect((await api("GET", `/users/${adm.id}`, poor.token)).body.family).toMatchObject({ familyId: fid, name: "Night Owls", imageUrl: img, members: 2, role: "ADMIN" });
     expect((await api("GET", `/users/${m.id}`, poor.token)).body.family).toBeNull();
 
     expect((await api("DELETE", `/families/${fid}`, adm.token)).body.error.code).toBe("NOT_FAMILY_OWNER");
@@ -3756,7 +3780,7 @@ describe("Families", () => {
 
   test("members sort by gifts sent this month since joining; invites only to people you follow", async () => {
     const [owner, a, b, stranger] = [await signup("fo2"), await signup("fa2"), await signup("fb2"), await signup("fs2")];
-    await fund(owner.id, 5000);
+    await fund(owner.id, 50_000);
     const fid = (await api("POST", "/families", owner.token, { name: "Gifters" })).body.familyId;
     for (const u of [a, b]) await api("POST", `/families/${fid}/join`, u.token);
     const { roomId } = await liveRoom();

@@ -10,7 +10,7 @@ import { allLevels, familyLeaderboard, levelsWithLabels } from "../services/fami
 import { fileType, listItems, saveItemFile } from "../services/items";
 import { requirePerm } from "../services/roles";
 import { rewardItem } from "./events";
-import { store } from "./posts";
+import { store, storeAudio } from "./posts";
 
 export const familyRoutes = new Hono<Env>();
 familyRoutes.use("/families", requireAuth);
@@ -53,7 +53,30 @@ familyRoutes.post("/families/:id/requests/:userId", async (c) => {
 });
 familyRoutes.post("/families/:id/handover", async (c) => c.json(await families.handover(c.get("user"), id(c), (await json(c, z.object({ userId: schemas.uuid }))).userId)));
 familyRoutes.get("/families/:id/messages", async (c) => c.json({ messages: await families.messages(c.get("user").id, id(c), Number(c.req.query("after")) || undefined) }));
-familyRoutes.post("/families/:id/messages", async (c) => c.json(await families.postMessage(c.get("user"), id(c), (await json(c, z.object({ body: z.string().trim().min(1).max(300) }))).body)));
+familyRoutes.post("/families/:id/messages", async (c) => {
+  const { body } = await json(c, z.object({ body: z.string().trim().min(1).max(300) }));
+  await families.canPost(c.get("user"), id(c));
+  return c.json(await families.postMessage(c.get("user"), id(c), { body }));
+});
+// A photo or a voice message (M4A up to a minute, with its length), as in DMs.
+familyRoutes.post("/families/:id/messages/image", async (c) => {
+  const user = c.get("user");
+  await families.canPost(user, id(c));
+  const file = (await c.req.formData().catch(() => null))?.get("file");
+  if (!(file instanceof File)) throw new AppError("FILE_REQUIRED", 400, "Choose a photo");
+  const { name } = await store(file, ["image"]);
+  return c.json(await families.postMessage(user, id(c), { body: "📷 Photo", imageUrl: `/v1/uploads/${name}` }));
+});
+familyRoutes.post("/families/:id/messages/voice", async (c) => {
+  const user = c.get("user");
+  await families.canPost(user, id(c));
+  const form = await c.req.formData().catch(() => null);
+  const file = form?.get("file");
+  const audioMs = z.coerce.number().int().min(300).max(65_000).parse(form?.get("durationMs"));
+  if (!(file instanceof File)) throw new AppError("FILE_REQUIRED", 400, "Record a voice message");
+  if (file.size > 3 * 1024 * 1024) throw new AppError("MEDIA_TOO_LARGE", 413, "Voice message is too long");
+  return c.json(await families.postMessage(user, id(c), { body: "🎤 Voice message", audioUrl: `/v1/uploads/${await storeAudio(file)}`, audioMs }));
+});
 familyRoutes.post("/families/:id/leave", async (c) => (await families.leave(c.get("user"), id(c)), c.json({ left: true })));
 
 // Family image: JPEG/PNG (multipart "file"), owner or admin. Checked before storing, so refused uploads leave no file.
