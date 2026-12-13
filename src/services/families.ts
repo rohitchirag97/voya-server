@@ -139,6 +139,12 @@ export async function cancelRequest(user: User, familyId: string) {
 }
 
 // Owner or admin.
+// Owner or admin renames the family (same rule as creating one: 2 to 20 characters).
+export async function rename(user: User, familyId: string, name: string) {
+  await assertManager(user, familyId);
+  await db.update(families).set({ name }).where(eq(families.id, familyId));
+}
+
 export async function setJoinApproval(user: User, familyId: string, on: boolean) {
   await assertManager(user, familyId);
   await db.update(families).set({ joinApproval: on }).where(eq(families.id, familyId));

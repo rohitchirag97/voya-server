@@ -4,7 +4,7 @@ import { and, asc, count, desc, eq, inArray, isNull, lt, lte, ne, or, sql } from
 import { Hono, type Context, type Next } from "hono";
 import { z } from "zod";
 import { db, isUniqueViolation, pgCode } from "../db";
-import { agencies, blocks, coinSellers, cosmetics, cpPairs, directMessages, dmReads, families, familyMembers, follows, payoutDetails, postComments, postLikes, posts, profileLikes, profileVisits, reports, roomParticipants, rooms, SYSTEM_PHONE, userSessions, users } from "../db/schema";
+import { agencies, blocks, coinSellers, cosmetics, cpPairs, directMessages, dmReads, families, familyMembers, follows, payoutDetails, postComments, postLikes, posts, profileLikes, profileVisits, reports, roomAdmins, roomParticipants, rooms, SYSTEM_PHONE, userSessions, users } from "../db/schema";
 import { json, requireAuth, schemas, type Env } from "../http";
 import { io, isOnline, userChannel } from "../io";
 import { AppError } from "../lib/errors";
@@ -457,6 +457,7 @@ async function profileOf(u: typeof users.$inferSelect, me: string) {
     svip,
     inRoom: await currentRoom(u.id), // the live room they're in right now, so visitors can join them
     ownRoom: await ownRoom(u.id), // their own room, open or not, so visitors can enter it from the profile
+    adminRooms: await adminRooms(u.id), // rooms they're an admin in (profile > Rooms)
     online: (isMe || u.showLastSeen || svip < SVIP_PERKS.privacy) && isOnline(u.id), // app open right now (hidden if they chose so, while SVIP4+)
     lastSeenAt: isMe || u.showLastSeen || svip < SVIP_PERKS.privacy ? u.lastSeenAt : null, // when they were last around (shown when not online)
     week: await weeklyGiftStats(u.id), // gift contribution / charisma since Monday
@@ -748,6 +749,17 @@ async function ownRoom(userId: string) {
     .where(and(eq(rooms.hostUserId, userId), eq(rooms.status, "LIVE"), eq(rooms.kind, "AUDIO"), ne(rooms.privacy, "PRIVATE")))
     .limit(1);
   return r ?? null;
+}
+
+// Rooms the person is an admin in; private ones never show on profiles.
+function adminRooms(userId: string) {
+  return db
+    .select({ roomId: rooms.id, title: rooms.title, coverUrl: rooms.coverUrl, listeners: rooms.listenerCount, privacy: rooms.privacy, kind: rooms.kind })
+    .from(roomAdmins)
+    .innerJoin(rooms, eq(rooms.id, roomAdmins.roomId))
+    .where(and(eq(roomAdmins.userId, userId), eq(rooms.status, "LIVE"), eq(rooms.kind, "AUDIO"), ne(rooms.privacy, "PRIVATE")))
+    .orderBy(desc(rooms.listenerCount))
+    .limit(50);
 }
 
 // All the person's current badges, plus the pinned ones still owned (expired ones fall off the wall).

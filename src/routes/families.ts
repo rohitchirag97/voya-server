@@ -30,8 +30,10 @@ familyRoutes.delete("/families/:id", async (c) => (await families.disband(c.get(
 familyRoutes.post("/families/:id/join", async (c) => c.json(await families.join(c.get("user"), id(c))));
 familyRoutes.delete("/families/:id/join", async (c) => (await families.cancelRequest(c.get("user"), id(c)), c.json({ cancelled: true })));
 familyRoutes.patch("/families/:id", async (c) => {
-  const b = await json(c, z.object({ joinApproval: z.boolean() }));
-  return c.json(await families.setJoinApproval(c.get("user"), id(c), b.joinApproval));
+  const b = await json(c, z.object({ joinApproval: z.boolean().optional(), name: z.string().trim().min(2, "At least 2 characters").max(20).optional() }));
+  if (b.name !== undefined) await families.rename(c.get("user"), id(c), b.name);
+  if (b.joinApproval !== undefined) await families.setJoinApproval(c.get("user"), id(c), b.joinApproval);
+  return c.json({ name: b.name, joinApproval: b.joinApproval });
 });
 familyRoutes.post("/families/:id/requests/:userId", async (c) => {
   const b = await json(c, z.object({ accept: z.boolean() }));

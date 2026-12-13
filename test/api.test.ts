@@ -3618,6 +3618,11 @@ describe("Families", () => {
     const fid = (await api("POST", "/families", owner.token, { name: "Gated" })).body.familyId;
     expect((await api("PATCH", `/families/${fid}`, asker.token, { joinApproval: true })).body.error.code).toBe("NOT_FAMILY_ADMIN");
     expect((await api("PATCH", `/families/${fid}`, owner.token, { joinApproval: true })).body).toEqual({ joinApproval: true });
+    // Renaming: owner and admins only, 2 to 20 characters.
+    expect((await api("PATCH", `/families/${fid}`, asker.token, { name: "Taken Over" })).body.error.code).toBe("NOT_FAMILY_ADMIN");
+    expect((await api("PATCH", `/families/${fid}`, owner.token, { name: "x" })).status).toBe(400);
+    expect((await api("PATCH", `/families/${fid}`, owner.token, { name: "  New Name  " })).body).toEqual({ name: "New Name" });
+    expect((await api("GET", `/families/${fid}`, owner.token)).body.family.name).toBe("New Name");
 
     for (const u of [asker, nope]) expect((await api("POST", `/families/${fid}/join`, u.token)).body).toEqual({ requested: true });
     expect((await api("GET", `/families/${fid}`, asker.token)).body).toMatchObject({ myRole: null, requested: true, requests: [] });
