@@ -26,7 +26,7 @@ import { userSummary } from "../services/rooms";
 import { store } from "./posts";
 import { decideCoinSeller, listSellers, mint } from "../services/sellers";
 import { setOfficialId, setSpecialId } from "../services/specialIds";
-import { createVTag, deleteVTag, listVTags, orderVTags, updateVTag } from "../services/vTags";
+import { createVTag, deleteVTag, listVTags, orderVTags, setVTagOrder, updateVTag } from "../services/vTags";
 
 // Staff console API. OWNER and ADMIN get in; only the OWNER changes staff roles.
 export const admin = new Hono<Env>();
@@ -136,6 +136,7 @@ admin.post("/admin/users/:userId/v-tags", requirePerm("users.vTag"), async (c) =
 const vTagBody = z.object({ label: z.string().trim().min(1).max(30), color: z.string().max(7), description: z.string().trim().max(300).default(""), sortOrder: z.number().int().min(0).max(9999).optional() }); // sortOrder: rank, lowest first
 admin.get("/admin/v-tags", requirePerm("users.vTag"), async (c) => c.json({ vTags: await listVTags() }));
 admin.post("/admin/v-tags", requirePerm("vTags.manage"), async (c) => c.json(await createVTag(await json(c, vTagBody)), 201));
+admin.put("/admin/v-tags/order", requirePerm("vTags.manage"), async (c) => c.json(await setVTagOrder((await json(c, z.object({ ids: z.array(z.string().max(40)).max(200) }))).ids)));
 admin.patch("/admin/v-tags/:id", requirePerm("vTags.manage"), async (c) => c.json(await updateVTag(c.req.param("id").slice(0, 40), await json(c, vTagBody))));
 admin.delete("/admin/v-tags/:id", requirePerm("vTags.manage"), async (c) => c.json(await deleteVTag(c.req.param("id").slice(0, 40))));
 

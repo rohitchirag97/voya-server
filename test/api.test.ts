@@ -1791,11 +1791,14 @@ describe("staff console and seller wallets", () => {
     expect((await api("GET", "/v-tags", u.token)).body.vTags.find((t: any) => t.key === dj.id)).toMatchObject({ label: "Verified DJ", color: "#445566", description: "Plays at our parties" });
     await api("DELETE", `/admin/v-tags/${dj.id}`, adm.token);
     expect((await api("GET", `/users/${u.id}`, adm.token)).body.vTags).toEqual(["SINGER"]);
-    // Rank: moving Star above Singer reorders everyone's tags.
+    // Order (dragged in the panel): moving Star to the top reorders everyone's tags; a stale list is refused.
     await set(["SINGER", "STAR"]);
-    await api("PATCH", "/admin/v-tags/STAR", adm.token, { label: "Verified Star", color: "#F5A623", sortOrder: 15 });
+    const seeded: string[] = (await api("GET", "/admin/v-tags", adm.token)).body.vTags.map((t: any) => t.key);
+    expect((await api("PUT", "/admin/v-tags/order", adm.token, { ids: seeded.slice(1) })).body.error.code).toBe("ORDER_OUT_OF_DATE");
+    expect((await api("PUT", "/admin/v-tags/order", u.token, { ids: seeded })).status).toBe(403);
+    await api("PUT", "/admin/v-tags/order", adm.token, { ids: ["STAR", ...seeded.filter((k) => k !== "STAR")] });
     expect((await api("GET", `/users/${u.id}`, adm.token)).body).toMatchObject({ vTag: "STAR", vTags: ["STAR", "SINGER"] });
-    await api("PATCH", "/admin/v-tags/STAR", adm.token, { label: "Verified Star", color: "#F5A623", sortOrder: 50 }); // as seeded
+    await api("PUT", "/admin/v-tags/order", adm.token, { ids: seeded }); // as seeded
     expect((await set([])).body.vTags).toEqual([]);
     expect((await api("GET", `/users/${u.id}`, adm.token)).body.vTag).toBeNull();
   });

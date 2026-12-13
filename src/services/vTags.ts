@@ -15,9 +15,11 @@ function check(t: VTagInput) {
   if (!HEX.test(t.color)) throw new AppError("BAD_COLOR", 400, "Pick a colour like #2F9BFF");
 }
 
+// A new type goes to the bottom of the order.
 export async function createVTag(t: VTagInput) {
   check(t);
-  const [row] = await db.insert(vTags).values({ id: `V${randomUUID().replace(/-/g, "").slice(0, 10).toUpperCase()}`, ...t }).returning();
+  const last = (await db.select({ n: sql<number>`coalesce(max(${vTags.sortOrder}), 0)::int` }).from(vTags))[0]!.n;
+  const [row] = await db.insert(vTags).values({ id: `V${randomUUID().replace(/-/g, "").slice(0, 10).toUpperCase()}`, ...t, sortOrder: t.sortOrder ?? last + 10 }).returning();
   return row!;
 }
 
@@ -27,6 +29,18 @@ export async function updateVTag(id: string, t: VTagInput) {
   if (!row) throw new AppError("NOT_FOUND", 404, "No such V tag");
   if (t.sortOrder !== undefined) await reorderHolders();
   return row;
+}
+
+// The whole order at once (dragged in the panel): every type, top first.
+export async function setVTagOrder(ids: string[]) {
+  const all = await listVTags();
+  if (ids.length !== all.length || new Set(ids).size !== ids.length || !all.every((t) => ids.includes(t.key)))
+    throw new AppError("ORDER_OUT_OF_DATE", 409, "The list changed. Reload the page and try again.");
+  await db.transaction(async (tx) => {
+    for (const [i, id] of ids.entries()) await tx.update(vTags).set({ sortOrder: (i + 1) * 10 }).where(eq(vTags.id, id));
+  });
+  await reorderHolders();
+  return { order: ids };
 }
 
 // The order changed: put everyone's tags back in order (the first is the one on pictures and names).
