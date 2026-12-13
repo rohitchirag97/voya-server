@@ -4190,20 +4190,21 @@ describe("Salaries and withdrawals", () => {
     expect((await gift()).status).toBe(200); // live stream: the pool
     expect((await api("GET", "/wallet/diamonds", h.token)).body).toMatchObject({ pool: 3500 });
 
-    // Last month: 1,000,000 diamonds, 2 h live on 10 days (L1 needs 20 h and 10 days), plus voice-room time that doesn't count.
+    // Last month: 1,000,000 diamonds, 2 h live on 20 days (L1 needs 40 h and 20 days), plus voice-room time that doesn't count.
     const month = await lastMonth();
     const { roomId: voice } = await liveRoom();
     await db.execute(sql`insert into host_months (user_id, agency_id, month, earned, converted) values (${h.id}, ${agencyId}, ${month + "-01"}, 1000000, 0)`);
     const session = (room: string, d: number) => db.execute(sql`insert into mic_sessions (user_id, room_id, agency_id, started_at, last_at) values (${h.id}, ${room}, ${agencyId},
       (${month + "-01"}::timestamp + ${`${d} days 18:00`}::interval) at time zone 'Asia/Kolkata', (${month + "-01"}::timestamp + ${`${d} days 20:00`}::interval) at time zone 'Asia/Kolkata')`);
-    for (let d = 1; d <= 10; d++) await session(roomId, d);
-    await session(voice, 15);
+    for (let d = 1; d <= 20; d++) await session(roomId, d);
+    await session(voice, 25);
     const sheet = (await api("GET", `/admin/salaries/${month}`, adm.token)).body;
-    expect(sheet.hosts.find((x: any) => x.user.userId === h.id)).toMatchObject({ sheet: "LIVE", level: 1, micMinutes: 1200, validDays: 10, grossPaise: 800000 });
+    expect(sheet.hosts.find((x: any) => x.user.userId === h.id)).toMatchObject({ sheet: "LIVE", level: 1, micMinutes: 2400, validDays: 20, grossPaise: 800000 });
     expect(sheet.owners.find((o: any) => o.agency.agencyId === agencyId)).toMatchObject({ user: { userId: owner.id }, payPaise: 200000 });
     await db.execute(sql`delete from mic_sessions where user_id = ${h.id} and room_id = ${roomId} and started_at = (select min(started_at) from mic_sessions where user_id = ${h.id} and room_id = ${roomId})`);
-    expect((await api("GET", `/admin/salaries/${month}`, adm.token)).body.hosts.find((x: any) => x.user.userId === h.id)).toMatchObject({ level: 0, validDays: 9 });
-    expect((await api("GET", "/agencies/levels", h.token)).body.live.levels[19]).toMatchObject({ level: 20, salary: 1169500, diamonds: 146187500, hours: 60, days: 22 });
+    expect((await api("GET", `/admin/salaries/${month}`, adm.token)).body.hosts.find((x: any) => x.user.userId === h.id)).toMatchObject({ level: 0, validDays: 19 });
+    expect((await api("GET", "/agencies/levels", h.token)).body.live.levels[19]).toMatchObject({ level: 20, salary: 1169500, diamonds: 146187500, hours: 0, days: 0 });
+    expect((await api("GET", "/agencies/levels", h.token)).body.live.levels.slice(0, 5).map((l: any) => [l.hours, l.days])).toEqual([[40, 20], [30, 15], [20, 10], [10, 5], [0, 0]]);
   });
 
   test("room owners get 15% of last week's room gift coins on Monday as diamonds, once", async () => {

@@ -20,11 +20,12 @@ type Level = (typeof LEVELS)[number];
 
 // ---------- Live agencies (LIVE_SALARY_SHEET.md) ----------
 // 70% of gift value: host 56% (₹0.008 a diamond) + agency 25% of that. 20 levels: L1 ₹8,000, each level +30% (to ₹100).
-// A level also needs live hours and valid days (a day with an hour live) this month. Only live-stream gifts count.
+// L1–L4 also need live hours and valid days (a day with an hour live) this month, fewer as the level rises; L5+ need
+// none. Only live-stream gifts count.
 export type Sheet = "AUDIO" | "LIVE";
 export const LIVE_RUPEES_PER_DIAMOND = 0.008;
 export const LIVE_VALID_DAY_MINUTES = 60;
-const liveActivity = (l: number): [number, number] => (l === 1 ? [20, 10] : l === 2 ? [25, 12] : l === 3 ? [30, 15] : l <= 6 ? [40, 18] : l <= 12 ? [50, 20] : [60, 22]);
+const liveActivity = (l: number): [number, number] => ([[40, 20], [30, 15], [20, 10], [10, 5]][l - 1] ?? [0, 0]) as [number, number];
 export const LIVE_LEVELS = Array.from({ length: 20 }, (_, i) => {
   const salary = Math.round((8000 * 1.3 ** i) / 100) * 100;
   const [hours, days] = liveActivity(i + 1);
