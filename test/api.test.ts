@@ -179,6 +179,32 @@ describe("one phone per account", () => {
     return (await api("POST", "/auth/otp/verify", undefined, { phone, code: otp.devCode }, headers)).body;
   };
 
+  test("logout keeps a one-tap sign-in: once, until another phone signs in; banned accounts can't use it", async () => {
+    const phone = `+9196${String(Date.now() % 1e8).padStart(8, "0")}`;
+    const first = await login(phone);
+    const out = (await api("POST", "/auth/logout", first.accessToken, { remember: true })).body;
+    expect(out.quickToken).toEqual(expect.any(String));
+    expect((await api("GET", "/me", first.accessToken)).status).toBe(401); // the old session is over
+    expect((await api("POST", "/auth/refresh", undefined, { refreshToken: first.refreshToken })).status).toBe(401);
+    // One tap: a fresh session for the same account; the token can't be used twice.
+    const back = await api("POST", "/auth/quick", undefined, { quickToken: out.quickToken });
+    expect(back.body.user.userId).toBe(first.user.userId);
+    expect((await api("GET", "/me", back.body.accessToken)).status).toBe(200);
+    expect((await api("POST", "/auth/quick", undefined, { quickToken: out.quickToken })).body.error.code).toBe("QUICK_SIGN_IN_EXPIRED");
+    // A plain logout gives none.
+    expect((await api("POST", "/auth/logout", back.body.accessToken)).body.quickToken).toBeUndefined();
+    // Signed in on another phone after logging out: the one tap is refused.
+    const again = await login(phone);
+    const t2 = (await api("POST", "/auth/logout", again.accessToken, { remember: true })).body.quickToken;
+    await login(phone); // the other phone
+    expect((await api("POST", "/auth/quick", undefined, { quickToken: t2 })).body.error.code).toBe("SIGNED_IN_ELSEWHERE");
+    // Banned (or deleted) accounts are refused too.
+    const third = await login(phone);
+    const t3 = (await api("POST", "/auth/logout", third.accessToken, { remember: true })).body.quickToken;
+    await db.execute(sql`update users set status = 'BANNED', banned_until = null, ban_reason = 'test' where id = ${first.user.userId}`);
+    expect((await api("POST", "/auth/quick", undefined, { quickToken: t3 })).body.error.code).toBe("ACCOUNT_BANNED");
+  });
+
   test("a sign-in on another phone signs the first out; the website and official accounts don't count", async () => {
     const phone = `+9197${String(Date.now() % 1e8).padStart(8, "0")}`;
     const first = await login(phone);

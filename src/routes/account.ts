@@ -13,7 +13,7 @@ import { ageOn, INTERESTS, MAX_COVERS, MAX_INTERESTS, MAX_PINNED_BADGES, MIN_AGE
 import { mediaExt, store } from "./posts";
 import { levelInfo } from "../lib/levels";
 import { rateLimit } from "../lib/rateLimit";
-import { changePhone, linkGoogle, linkPhone, refresh, requestOtp, revokeSession, verifyCurrentPhone, verifyGoogle, verifyOtp } from "../services/auth";
+import { changePhone, linkGoogle, linkPhone, logoutKeepingQuickSignIn, quickSignIn, refresh, requestOtp, revokeSession, verifyCurrentPhone, verifyGoogle, verifyOtp } from "../services/auth";
 import { activeBadges, badgeCatalog } from "../services/badges";
 import { giftSenders, lightupsOf, weeklyGiftPeople, weeklyGiftStats } from "../services/gifts";
 import { onBlock, relationshipsOf } from "../services/cp";
@@ -80,11 +80,19 @@ account.post("/auth/google", async (c) => {
 
 account.post("/auth/refresh", async (c) => c.json(await refresh((await json(c, z.object({ refreshToken: z.string().min(1) }))).refreshToken)));
 
+// One-tap sign-in on the phone that logged out (the token from /auth/logout with remember).
+account.post("/auth/quick", async (c) => {
+  const { user, ...tokens } = await quickSignIn((await json(c, z.object({ quickToken: z.string().min(20).max(100) }))).quickToken);
+  return c.json({ user: publicUser(user), ...tokens });
+});
+
 account.use("/auth/logout", requireAuth);
+// remember: the phone keeps a one-tap sign-in token (not when deleting the account or on the website).
 account.post("/auth/logout", async (c) => {
-  await revokeSession(c.get("sessionId"));
+  const { remember } = z.object({ remember: z.boolean().optional() }).parse(await c.req.json().catch(() => ({})));
+  const quickToken = remember ? await logoutKeepingQuickSignIn(c.get("sessionId")) : (await revokeSession(c.get("sessionId")), undefined);
   io.in(userChannel(c.get("user").id)).disconnectSockets();
-  return c.json({ ok: true });
+  return c.json({ ok: true, quickToken });
 });
 
 account.use("/me/*", requireAuth);

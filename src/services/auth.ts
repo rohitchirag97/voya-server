@@ -212,6 +212,39 @@ export async function revokeSession(sessionId: string) {
   await db.update(userSessions).set({ revokedAt: new Date() }).where(eq(userSessions.id, sessionId));
 }
 
+// Logging out on a phone: the session ends, and the phone gets a token to sign back in with one tap (quickSignIn).
+export const QUICK_TTL_MS = 90 * 24 * 3600_000;
+export async function logoutKeepingQuickSignIn(sessionId: string) {
+  const quickToken = randomBytes(32).toString("base64url");
+  await db.update(userSessions).set({ revokedAt: new Date(), quickTokenHash: sha256(quickToken) }).where(eq(userSessions.id, sessionId));
+  return quickToken;
+}
+
+// One tap: works once, within 90 days of the logout, and only if the account hasn't signed in on another phone since
+// (one phone per account). Banned or deleted accounts are refused like any sign-in. A fresh session on the same client.
+export async function quickSignIn(quickToken: string) {
+  const expired = () => new AppError("QUICK_SIGN_IN_EXPIRED", 401, "Please sign in again");
+  // Taking the token in the same statement that checks it: two taps can't both use it.
+  const [s] = await db
+    .update(userSessions)
+    .set({ quickTokenHash: null })
+    .where(and(eq(userSessions.quickTokenHash, sha256(quickToken)), gt(userSessions.revokedAt, new Date(Date.now() - QUICK_TTL_MS))))
+    .returning();
+  if (!s) throw expired();
+  if (s.client === "app") {
+    const [newer] = await db
+      .select({ id: userSessions.id })
+      .from(userSessions)
+      .where(and(eq(userSessions.userId, s.userId), eq(userSessions.client, "app"), gt(userSessions.createdAt, s.revokedAt!)))
+      .limit(1);
+    if (newer) throw new AppError("SIGNED_IN_ELSEWHERE", 401, "Your account was signed in on another phone. Please sign in again.");
+  }
+  const [user] = await db.select().from(users).where(eq(users.id, s.userId));
+  if (!user) throw expired();
+  await assertNotBanned(user);
+  return { user, ...(await createSession(user.id, s.client as Client)) };
+}
+
 // Verifies the access JWT and that its session is still live; used by REST and Socket.IO.
 export async function authenticate(token: string | undefined): Promise<{ user: User; sessionId: string }> {
   if (!token) throw new AppError("UNAUTHORIZED", 401);

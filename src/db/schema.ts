@@ -168,6 +168,8 @@ export const userSessions = pgTable("user_sessions", {
   // "app": a phone. One per account: signing in on another phone ends it (replacedAt set). "web": the website.
   client: text("client").notNull().default("app"),
   replacedAt: ts("replaced_at"),
+  // One-tap sign-in after a logout (services/auth.ts quickSignIn): the hash of the token the phone keeps. Single use.
+  quickTokenHash: text("quick_token_hash").unique(),
   createdAt: createdAt(),
 });
 

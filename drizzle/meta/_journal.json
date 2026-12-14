@@ -1044,6 +1044,13 @@
       "when": 1797188159295,
       "tag": "0148_checkin",
       "breakpoints": true
+    },
+    {
+      "idx": 149,
+      "version": "7",
+      "when": 1797220720725,
+      "tag": "0149_quick_sign_in",
+      "breakpoints": true
     }
   ]
 }
