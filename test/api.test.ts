@@ -417,8 +417,8 @@ describe("svip", () => {
     await new Promise<void>((r) => s.once("connect", () => r()));
     const got: any[] = [];
     s.on("app:announce", (a) => got.push(a));
-    await paid(u.id, 4_700, "this"); // 4,70,000 coins so far; the ₹499 package (39,920 coins) crosses 5,00,000 → SVIP1
-    expect((await api("POST", "/wallet/recharge", u.token, { packageId: "coins_49900" }, { "Idempotency-Key": crypto.randomUUID() })).status).toBe(200);
+    await paid(u.id, 4_700, "this"); // 4,70,000 coins so far; the ₹700 package (56,000 coins) crosses 5,00,000 → SVIP1
+    expect((await api("POST", "/wallet/recharge", u.token, { packageId: "coins_70000" }, { "Idempotency-Key": crypto.randomUUID() })).status).toBe(200);
     await Bun.sleep(300);
     expect(got).toEqual(
       expect.arrayContaining([
@@ -427,7 +427,7 @@ describe("svip", () => {
       ]),
     );
     got.length = 0;
-    expect((await api("POST", "/wallet/recharge", u.token, { packageId: "coins_1000" }, { "Idempotency-Key": crypto.randomUUID() })).status).toBe(200);
+    expect((await api("POST", "/wallet/recharge", u.token, { packageId: "coins_2000" }, { "Idempotency-Key": crypto.randomUUID() })).status).toBe(200);
     await Bun.sleep(300);
     expect(got.filter((a) => a.kind === "SVIP_UP")).toEqual([]); // still SVIP1: no repeat
     expect(got).toEqual([expect.objectContaining({ kind: "RECHARGE", userId: u.id })]); // every recharge is announced
@@ -506,7 +506,7 @@ describe("svip privacy perks", () => {
   test("SVIP3 gives one Special ID voucher a month, not one per recharge", async () => {
     const u = await signup("pvid");
     await coins(u.id, 30_00_000);
-    const buy = () => api("POST", "/wallet/recharge", u.token, { packageId: "coins_1000" }, { "Idempotency-Key": crypto.randomUUID() });
+    const buy = () => api("POST", "/wallet/recharge", u.token, { packageId: "coins_2000" }, { "Idempotency-Key": crypto.randomUUID() });
     await buy();
     await Bun.sleep(200);
     await buy();
@@ -658,21 +658,21 @@ describe("levels and recharge", () => {
     const me = async () => (await api("GET", "/me", u.token)).body;
     expect((await me()).level).toMatchObject({ level: 0, xp: 0 });
     const packages = (await api("GET", "/wallet/packages", u.token)).body;
-    expect(packages.map((p: any) => [p.coins, p.pricePaise])).toEqual([[800, 1000], [4000, 5000], [7920, 9900], [23920, 29900], [39920, 49900], [63920, 79900], [79920, 99900]]); // ₹1 = 80 coins in the app, no bonus; ₹999 is the largest
+    expect(packages.map((p: any) => [p.coins, p.pricePaise])).toEqual([[1600, 2000], [4000, 5000], [9600, 12000], [20000, 25000], [56000, 70000], [80000, 100000]]); // ₹1 = 80 coins in the app, no bonus; ₹1,000 is the largest
 
     const buy = (packageId: string, key: string) => api("POST", "/wallet/recharge", u.token, { packageId }, { "Idempotency-Key": key });
     const before = (await api("GET", "/wallet", u.token)).body.balance;
-    // ₹99 for 7,920 coins → 7,920 XP: level 0 → Lv 1 (Lv 2 needs 10,000).
-    const r1 = await buy("coins_9900", "r1");
-    expect(r1.body).toMatchObject({ balance: before + 7920, leveledUp: true, level: { level: 1, xp: 7920 } });
+    // ₹120 for 9,600 coins → 9,600 XP: level 0 → Lv 1 (Lv 2 needs 10,000).
+    const r1 = await buy("coins_12000", "r1");
+    expect(r1.body).toMatchObject({ balance: before + 9600, leveledUp: true, level: { level: 1, xp: 9600 } });
     // Retry: no second credit.
-    expect((await buy("coins_9900", "r1")).body.replayed).toBe(true);
+    expect((await buy("coins_12000", "r1")).body.replayed).toBe(true);
     await Bun.sleep(100);
     // One inbox notice from the Recharge Notification account (support staff), none for the replay.
     const notices = (await api("GET", "/dm/pending", u.token)).body.messages;
     expect(notices).toEqual([
       expect.objectContaining({
-        notice: { kind: "RECHARGE", status: "SUCCESS", coins: 7920, balance: before + 7920, txnId: expect.stringMatching(/^TXN\d+$/), paidRupees: 99 },
+        notice: { kind: "RECHARGE", status: "SUCCESS", coins: 9600, balance: before + 9600, txnId: expect.stringMatching(/^TXN\d+$/), paidRupees: 120 },
         sender: expect.objectContaining({ displayName: "Recharge Notification", staffRole: "SUPPORT", system: true }),
       }),
     ]);
@@ -681,18 +681,18 @@ describe("levels and recharge", () => {
     expect((await api("GET", `/users/${botId}`, u.token)).body.error.code).toBe("SYSTEM_ACCOUNT");
     expect((await api("POST", `/users/${botId}/follow`, u.token)).body.error.code).toBe("SYSTEM_ACCOUNT");
     expect((await api("POST", "/users/cards", u.token, { ids: [botId] })).body.profiles[0]).toMatchObject({ system: true });
-    expect((await api("GET", "/wallet", u.token)).body.balance).toBe(before + 7920);
-    expect((await buy("coins_49900", "r1")).body.error.code).toBe("IDEMPOTENCY_CONFLICT");
+    expect((await api("GET", "/wallet", u.token)).body.balance).toBe(before + 9600);
+    expect((await buy("coins_70000", "r1")).body.error.code).toBe("IDEMPOTENCY_CONFLICT");
     expect((await buy("nope", "r9")).body.error.code).toBe("INVALID_PACKAGE");
 
-    // 7,920 + 39,920 = 47,840 XP → Lv 3 (needs 30,000; Lv 4 needs 60,000).
-    const r2 = await buy("coins_49900", "r2");
-    expect(r2.body).toMatchObject({ leveledUp: true, level: { level: 3, xp: 47_840, levelXp: 17_840, levelXpNeeded: 30_000 } });
-    expect((await me()).level.level).toBe(3);
+    // 9,600 + 20,000 = 29,600 XP → Lv 2 (needs 10,000; Lv 3 needs 30,000).
+    const r2 = await buy("coins_25000", "r2");
+    expect(r2.body).toMatchObject({ leveledUp: true, level: { level: 2, xp: 29_600, levelXp: 19_600, levelXpNeeded: 20_000 } });
+    expect((await me()).level.level).toBe(2);
 
     // Spending coins never lowers the level; the ledger still matches the balance.
     const ledger = (await api("GET", "/wallet/transactions?limit=50", u.token)).body.entries;
-    expect(ledger.filter((e: any) => e.entryType === "RECHARGE").map((e: any) => e.amount).sort()).toEqual([39920, 7920]);
+    expect(ledger.filter((e: any) => e.entryType === "RECHARGE").map((e: any) => e.amount).sort()).toEqual([20000, 9600]);
     expect(ledger.reduce((s: number, e: any) => s + e.amount, 0)).toBe((await api("GET", "/wallet", u.token)).body.balance);
   });
 });
@@ -5540,29 +5540,29 @@ describe("google play recharge", () => {
       used: { purchaseState: 0, consumptionState: 1, obfuscatedExternalAccountId: u.id },
     };
     const spy = spyOn(googlePlay, "getPurchase").mockImplementation(async (_p, t) => play[t] ?? null);
-    const buy = (token: string, purchaseToken: string, productId = "coins_1000") => api("POST", "/wallet/recharge/google", token, { productId, purchaseToken });
+    const buy = (token: string, purchaseToken: string, productId = "coins_2000") => api("POST", "/wallet/recharge/google", token, { productId, purchaseToken });
     try {
       const before = (await api("GET", "/wallet", u.token)).body.balance;
       const first = await buy(u.token, "ok");
       expect(first.status).toBe(200);
-      expect(first.body.balance).toBe(before + 850);
+      expect(first.body.balance).toBe(before + 1600);
       expect(first.body.recharge.provider).toBe("GOOGLE_TEST"); // license tester
-      expect((await buy(u.token, "ok")).body).toMatchObject({ replayed: true, balance: before + 850 }); // app resends after a crash
+      expect((await buy(u.token, "ok")).body).toMatchObject({ replayed: true, balance: before + 1600 }); // app resends after a crash
       expect((await buy(other.token, "ok")).status).toBe(400); // tagged with the buyer's ID
       expect((await buy(u.token, "pending")).status).toBe(409);
       expect((await buy(u.token, "used")).status).toBe(400);
       expect((await buy(u.token, "nope")).status).toBe(400);
       expect((await buy(u.token, "ok", "coins_5000")).status).toBe(409); // same token, different product
-      expect((await api("GET", "/wallet", u.token)).body.balance).toBe(before + 850);
+      expect((await api("GET", "/wallet", u.token)).body.balance).toBe(before + 1600);
 
       // Admin > Purchases lists it with Google's order number.
-      const adm = await signup("gpadmin");
+      const adm = await signup("gpowner");
       await db.execute(sql`update users set staff_role = null where staff_role = 'OWNER'`);
       await db.execute(sql`update users set staff_role = 'OWNER' where id = ${adm.id}`);
       const list = (await api("GET", `/admin/purchases?source=test&user=${u.handle}`, adm.token)).body;
       expect(list.rows).toHaveLength(1);
-      expect(list.rows[0]).toMatchObject({ userId: u.id, packageId: "coins_1000", coins: 850, rupees: 10, source: "GOOGLE_TEST", orderId: "GPA.1234-5678-9012-34567" });
-      expect(list.totals).toMatchObject({ count: 1, rupees: 10, buyers: 1 });
+      expect(list.rows[0]).toMatchObject({ userId: u.id, packageId: "coins_2000", coins: 1600, rupees: 20, source: "GOOGLE_TEST", orderId: "GPA.1234-5678-9012-34567" });
+      expect(list.totals).toMatchObject({ count: 1, rupees: 20, buyers: 1 });
       expect((await api("GET", `/admin/purchases?source=google&user=${u.handle}`, adm.token)).body.rows).toHaveLength(0);
     } finally {
       spy.mockRestore();
@@ -5659,12 +5659,12 @@ describe("Cashfree (UPI and cards)", () => {
     const saved = { id: config.cashfreeAppId, secret: config.cashfreeSecret };
     Object.assign(config, { cashfreeAppId: "test-app", cashfreeSecret: "test-secret" });
     const orderId = `vl_${crypto.randomUUID().replaceAll("-", "")}`;
-    let amount = 10; // ₹10 = the coins_1000 package
+    let amount = 20; // ₹20 = the coins_2000 package
     let status = "ACTIVE";
     globalThis.fetch = (async (input: any, init?: any) => {
       const url = String(input?.url ?? input);
       if (url.includes("cashfree.com/pg/orders/"))
-        return new Response(JSON.stringify({ cf_order_id: 555, order_id: orderId, order_amount: amount, order_status: status, payment_session_id: "s", order_tags: { userId: u.id, packageId: "coins_1000" } }));
+        return new Response(JSON.stringify({ cf_order_id: 555, order_id: orderId, order_amount: amount, order_status: status, payment_session_id: "s", order_tags: { userId: u.id, packageId: "coins_2000" } }));
       return realFetch(input, init);
     }) as typeof fetch;
     try {
@@ -5673,11 +5673,11 @@ describe("Cashfree (UPI and cards)", () => {
       expect((await check(u)).body).toEqual({ status: "ACTIVE" }); // not paid yet: nothing moves
       status = "PAID";
       expect((await check(other)).body.error.code).toBe("NOT_FOUND"); // someone else's order
-      amount = 9;
+      amount = 19;
       expect((await check(u)).body.error.code).toBe("PAYMENT_MISMATCH");
-      amount = 10;
-      expect((await check(u)).body).toMatchObject({ status: "PAID", balance: before + 850 });
-      expect((await check(u)).body).toMatchObject({ status: "PAID", balance: before + 850 }); // again: no second credit
+      amount = 20;
+      expect((await check(u)).body).toMatchObject({ status: "PAID", balance: before + 1600 });
+      expect((await check(u)).body).toMatchObject({ status: "PAID", balance: before + 1600 }); // again: no second credit
       // Webhook: refused without a valid signature.
       const res = await realFetch(`${base}/v1/pay/cashfree/webhook`, { method: "POST", headers: { "x-webhook-timestamp": "1", "x-webhook-signature": "nope" }, body: JSON.stringify({ data: { order: { order_id: orderId } } }) });
       expect(res.status).toBe(401);

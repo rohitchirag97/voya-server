@@ -21,9 +21,9 @@ export const APP_COINS_PER_RUPEE = 80;
 // Coin packages (price in paise). Each coin bought also earns 1 level point (XP). Each way to pay has its own amounts:
 // UPI and cards (Cashfree): add any amount here. Google Play: only amounts that exist as products in Play Console.
 // Package IDs keep their old ₹1 = 100 coins names (Play product IDs can't be renamed): ₹10 = coins_1000 = 800 coins.
-// Largest recharge: ₹999 (the ₹1,000 cap).
-const UPI_CARD_RUPEES = [10, 50, 99, 299, 499, 999];
-const PLAY_RUPEES = [10, 50, 99, 299, 499, 799]; // Play Console won't price a product above ₹800
+// Plans from 2026-12-14 (largest ₹1,000). coins_1000 (₹10) stays in Play Console but is no longer sold.
+const UPI_CARD_RUPEES = [20, 50, 120, 250, 700, 1000];
+const PLAY_RUPEES = [20, 50, 120, 250, 700, 1000];
 export const PACKAGES = [...new Set([...UPI_CARD_RUPEES, ...PLAY_RUPEES])]
   .sort((a, b) => a - b)
   .map((rupees) => ({ id: `coins_${rupees * 100}`, coins: rupees * APP_COINS_PER_RUPEE, pricePaise: rupees * 100, upi: UPI_CARD_RUPEES.includes(rupees), play: PLAY_RUPEES.includes(rupees) }));
