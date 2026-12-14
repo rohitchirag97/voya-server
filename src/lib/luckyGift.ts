@@ -14,6 +14,8 @@ export const LUCKY_TABLE: readonly (readonly [number, number])[] = [
   [1, 100_000],
 ];
 export const LUCKY_TOP = 1000;
+// Share of a lucky send's cost that counts as the sender's contribution (profile and Top senders). The receiver gets nothing.
+export const LUCKY_CONTRIBUTION = 0.03;
 
 export function rollLucky(rolls: number, rand: (max: number) => number = randomInt) {
   let sum = 0;

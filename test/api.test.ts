@@ -3080,9 +3080,15 @@ describe("lucky gifts", () => {
     const ledger = (await db.execute<{ t: string; a: number }>(sql`select entry_type as t, amount::int as a from wallet_ledger where user_id = ${fan.id} and reference_type = 'LUCKY_GIFT' order by id`)).rows;
     expect(ledger).toEqual(win ? [{ t: "LUCKY_GIFT_BET", a: -50 }, { t: "LUCKY_GIFT_WIN", a: win }] : [{ t: "LUCKY_GIFT_BET", a: -50 }]);
 
-    // Nothing counted: no gift transaction, no rankings, no diamonds.
+    // Nothing counted for the receiver: no gift transaction, no receiver ranking, no diamonds.
     expect((await db.execute(sql`select 1 from gift_transactions where sender_id = ${fan.id}`)).rows.length).toBe(0);
     expect((await api("GET", `/rankings?by=receivers&period=day&roomId=${roomId}`, host.token)).body.rows).toEqual([]);
+    // The sender's contribution gets 3% of the cost: 50 + 950 = 1,000 spent -> 30.
+    expect((await send({ ...clover, quantity: 95 })).status).toBe(200);
+    const senders = (await api("GET", `/rankings?by=senders&period=day&roomId=${roomId}`, fan.token)).body;
+    expect(senders.rows.map((r: any) => [r.userId, r.coins])).toEqual([[fan.id, 30]]);
+    expect(senders.me).toEqual({ rank: 1, coins: 30 });
+    expect((await api("GET", `/users/${fan.id}`, host.token)).body.week.contribution).toBe(30);
     expect((await db.execute(sql`select 1 from diamond_ledger where user_id = ${host.id}`)).rows.length).toBe(0);
 
     expect((await send({ ...clover, fromBag: true })).status).toBe(400);
