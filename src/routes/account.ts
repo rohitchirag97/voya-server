@@ -13,7 +13,7 @@ import { ageOn, INTERESTS, MAX_COVERS, MAX_INTERESTS, MAX_PINNED_BADGES, MIN_AGE
 import { mediaExt, store } from "./posts";
 import { levelInfo } from "../lib/levels";
 import { rateLimit } from "../lib/rateLimit";
-import { changePhone, linkGoogle, linkPhone, logoutKeepingQuickSignIn, quickSignIn, refresh, requestOtp, revokeSession, verifyCurrentPhone, verifyGoogle, verifyOtp } from "../services/auth";
+import { changePhone, linkGoogle, linkPhone, logoutEverywhere, logoutKeepingQuickSignIn, quickSignIn, refresh, requestOtp, revokeSession, verifyCurrentPhone, verifyGoogle, verifyOtp } from "../services/auth";
 import { activeBadges, badgeCatalog } from "../services/badges";
 import { giftSenders, lightupsOf, weeklyGiftPeople, weeklyGiftStats } from "../services/gifts";
 import { onBlock, relationshipsOf } from "../services/cp";
@@ -85,6 +85,9 @@ account.post("/auth/quick", async (c) => {
   const { user, ...tokens } = await quickSignIn((await json(c, z.object({ quickToken: z.string().min(20).max(100) }))).quickToken);
   return c.json({ user: publicUser(user), ...tokens });
 });
+
+account.use("/auth/logout-all", requireAuth);
+account.post("/auth/logout-all", async (c) => (await logoutEverywhere(c.get("user").id), c.json({ ok: true })));
 
 account.use("/auth/logout", requireAuth);
 // remember: the phone keeps a one-tap sign-in token (not when deleting the account or on the website).

@@ -179,7 +179,7 @@ describe("one phone per account", () => {
     return (await api("POST", "/auth/otp/verify", undefined, { phone, code: otp.devCode }, headers)).body;
   };
 
-  test("logout keeps a one-tap sign-in: once, until another phone signs in; banned accounts can't use it", async () => {
+  test("logout keeps a one-tap sign-in: once, on every phone that saved it; log out from all devices cancels them; banned can't", async () => {
     const phone = `+9196${String(Date.now() % 1e8).padStart(8, "0")}`;
     const first = await login(phone);
     const out = (await api("POST", "/auth/logout", first.accessToken, { remember: true })).body;
@@ -193,15 +193,27 @@ describe("one phone per account", () => {
     expect((await api("POST", "/auth/quick", undefined, { quickToken: out.quickToken })).body.error.code).toBe("QUICK_SIGN_IN_EXPIRED");
     // A plain logout gives none.
     expect((await api("POST", "/auth/logout", back.body.accessToken)).body.quickToken).toBeUndefined();
-    // Signed in on another phone after logging out: the one tap is refused.
-    const again = await login(phone);
-    const t2 = (await api("POST", "/auth/logout", again.accessToken, { remember: true })).body.quickToken;
-    await login(phone); // the other phone
-    expect((await api("POST", "/auth/quick", undefined, { quickToken: t2 })).body.error.code).toBe("SIGNED_IN_ELSEWHERE");
+    // Saved on two phones: both work, one phone at a time (a one tap ends the other phone's session).
+    const a = await login(phone);
+    const ta = (await api("POST", "/auth/logout", a.accessToken, { remember: true })).body.quickToken;
+    const b = await login(phone);
+    const tb = (await api("POST", "/auth/logout", b.accessToken, { remember: true })).body.quickToken;
+    const onB = (await api("POST", "/auth/quick", undefined, { quickToken: tb })).body;
+    const onA = (await api("POST", "/auth/quick", undefined, { quickToken: ta })).body;
+    expect((await api("GET", "/me", onA.accessToken)).status).toBe(200);
+    expect((await api("GET", "/me", onB.accessToken)).body.error.code).toBe("SIGNED_IN_ELSEWHERE");
+    // Log out from all devices: every session ends (website too) and every saved one tap is cancelled.
+    const phone2 = `+9195${String(Date.now() % 1e8).padStart(8, "0")}`; // OTP requests are rate limited per number
+    const web = await login(phone2, { "x-voya-client": "web" });
+    const tc = (await api("POST", "/auth/logout", (await login(phone2)).accessToken, { remember: true })).body.quickToken;
+    const live = await login(phone2);
+    expect((await api("POST", "/auth/logout-all", live.accessToken)).status).toBe(200);
+    for (const t of [live.accessToken, web.accessToken]) expect((await api("GET", "/me", t)).status).toBe(401);
+    expect((await api("POST", "/auth/quick", undefined, { quickToken: tc })).body.error.code).toBe("QUICK_SIGN_IN_EXPIRED");
     // Banned (or deleted) accounts are refused too.
-    const third = await login(phone);
+    const third = await login(phone2);
     const t3 = (await api("POST", "/auth/logout", third.accessToken, { remember: true })).body.quickToken;
-    await db.execute(sql`update users set status = 'BANNED', banned_until = null, ban_reason = 'test' where id = ${first.user.userId}`);
+    await db.execute(sql`update users set status = 'BANNED', banned_until = null, ban_reason = 'test' where id = ${third.user.userId}`);
     expect((await api("POST", "/auth/quick", undefined, { quickToken: t3 })).body.error.code).toBe("ACCOUNT_BANNED");
   });
 

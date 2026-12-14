@@ -212,6 +212,12 @@ export async function revokeSession(sessionId: string) {
   await db.update(userSessions).set({ revokedAt: new Date() }).where(eq(userSessions.id, sessionId));
 }
 
+// Log out from all devices: every session (phones and the website) ends and every saved one-tap sign-in is cancelled.
+export async function logoutEverywhere(userId: string) {
+  await db.update(userSessions).set({ revokedAt: sql`coalesce(${userSessions.revokedAt}, now())`, quickTokenHash: null }).where(eq(userSessions.userId, userId));
+  for (const s of await io.in(userChannel(userId)).fetchSockets()) s.disconnect(true);
+}
+
 // Logging out on a phone: the session ends, and the phone gets a token to sign back in with one tap (quickSignIn).
 export const QUICK_TTL_MS = 90 * 24 * 3600_000;
 export async function logoutKeepingQuickSignIn(sessionId: string) {
@@ -220,8 +226,9 @@ export async function logoutKeepingQuickSignIn(sessionId: string) {
   return quickToken;
 }
 
-// One tap: works once, within 90 days of the logout, and only if the account hasn't signed in on another phone since
-// (one phone per account). Banned or deleted accounts are refused like any sign-in. A fresh session on the same client.
+// One tap: works once, within 90 days of the logout, on every phone that saved one (the account may be shared). Signing
+// in still ends the account's other phone session (one phone at a time). Banned or deleted accounts are refused like
+// any sign-in, and "log out from all devices" cancels them all. A fresh session on the same client.
 export async function quickSignIn(quickToken: string) {
   const expired = () => new AppError("QUICK_SIGN_IN_EXPIRED", 401, "Please sign in again");
   // Taking the token in the same statement that checks it: two taps can't both use it.
@@ -231,14 +238,6 @@ export async function quickSignIn(quickToken: string) {
     .where(and(eq(userSessions.quickTokenHash, sha256(quickToken)), gt(userSessions.revokedAt, new Date(Date.now() - QUICK_TTL_MS))))
     .returning();
   if (!s) throw expired();
-  if (s.client === "app") {
-    const [newer] = await db
-      .select({ id: userSessions.id })
-      .from(userSessions)
-      .where(and(eq(userSessions.userId, s.userId), eq(userSessions.client, "app"), gt(userSessions.createdAt, s.revokedAt!)))
-      .limit(1);
-    if (newer) throw new AppError("SIGNED_IN_ELSEWHERE", 401, "Your account was signed in on another phone. Please sign in again.");
-  }
   const [user] = await db.select().from(users).where(eq(users.id, s.userId));
   if (!user) throw expired();
   await assertNotBanned(user);
