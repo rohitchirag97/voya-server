@@ -417,7 +417,7 @@ describe("svip", () => {
     await new Promise<void>((r) => s.once("connect", () => r()));
     const got: any[] = [];
     s.on("app:announce", (a) => got.push(a));
-    await paid(u.id, 4_700, "this"); // 4,70,000 coins so far; the ₹499 package (42,415 coins) crosses 5,00,000 → SVIP1
+    await paid(u.id, 4_700, "this"); // 4,70,000 coins so far; the ₹499 package (39,920 coins) crosses 5,00,000 → SVIP1
     expect((await api("POST", "/wallet/recharge", u.token, { packageId: "coins_49900" }, { "Idempotency-Key": crypto.randomUUID() })).status).toBe(200);
     await Bun.sleep(300);
     expect(got).toEqual(
@@ -658,13 +658,13 @@ describe("levels and recharge", () => {
     const me = async () => (await api("GET", "/me", u.token)).body;
     expect((await me()).level).toMatchObject({ level: 0, xp: 0 });
     const packages = (await api("GET", "/wallet/packages", u.token)).body;
-    expect(packages.map((p: any) => [p.coins, p.pricePaise])).toEqual([[850, 1000], [4250, 5000], [8415, 9900], [42415, 49900], [84915, 99900], [424915, 499900]]); // ₹1 = 85 coins in the app, no bonus
+    expect(packages.map((p: any) => [p.coins, p.pricePaise])).toEqual([[800, 1000], [4000, 5000], [7920, 9900], [23920, 29900], [39920, 49900], [63920, 79900], [79920, 99900]]); // ₹1 = 80 coins in the app, no bonus; ₹999 is the largest
 
     const buy = (packageId: string, key: string) => api("POST", "/wallet/recharge", u.token, { packageId }, { "Idempotency-Key": key });
     const before = (await api("GET", "/wallet", u.token)).body.balance;
-    // ₹99 for 8,415 coins → 8,415 XP: level 0 → Lv 1 (Lv 2 needs 10,000).
+    // ₹99 for 7,920 coins → 7,920 XP: level 0 → Lv 1 (Lv 2 needs 10,000).
     const r1 = await buy("coins_9900", "r1");
-    expect(r1.body).toMatchObject({ balance: before + 8415, leveledUp: true, level: { level: 1, xp: 8415 } });
+    expect(r1.body).toMatchObject({ balance: before + 7920, leveledUp: true, level: { level: 1, xp: 7920 } });
     // Retry: no second credit.
     expect((await buy("coins_9900", "r1")).body.replayed).toBe(true);
     await Bun.sleep(100);
@@ -672,7 +672,7 @@ describe("levels and recharge", () => {
     const notices = (await api("GET", "/dm/pending", u.token)).body.messages;
     expect(notices).toEqual([
       expect.objectContaining({
-        notice: { kind: "RECHARGE", status: "SUCCESS", coins: 8415, balance: before + 8415, txnId: expect.stringMatching(/^TXN\d+$/), paidRupees: 99 },
+        notice: { kind: "RECHARGE", status: "SUCCESS", coins: 7920, balance: before + 7920, txnId: expect.stringMatching(/^TXN\d+$/), paidRupees: 99 },
         sender: expect.objectContaining({ displayName: "Recharge Notification", staffRole: "SUPPORT", system: true }),
       }),
     ]);
@@ -681,18 +681,18 @@ describe("levels and recharge", () => {
     expect((await api("GET", `/users/${botId}`, u.token)).body.error.code).toBe("SYSTEM_ACCOUNT");
     expect((await api("POST", `/users/${botId}/follow`, u.token)).body.error.code).toBe("SYSTEM_ACCOUNT");
     expect((await api("POST", "/users/cards", u.token, { ids: [botId] })).body.profiles[0]).toMatchObject({ system: true });
-    expect((await api("GET", "/wallet", u.token)).body.balance).toBe(before + 8415);
+    expect((await api("GET", "/wallet", u.token)).body.balance).toBe(before + 7920);
     expect((await buy("coins_49900", "r1")).body.error.code).toBe("IDEMPOTENCY_CONFLICT");
     expect((await buy("nope", "r9")).body.error.code).toBe("INVALID_PACKAGE");
 
-    // 8,415 + 42,415 = 50,830 XP → Lv 3 (needs 30,000; Lv 4 needs 60,000).
+    // 7,920 + 39,920 = 47,840 XP → Lv 3 (needs 30,000; Lv 4 needs 60,000).
     const r2 = await buy("coins_49900", "r2");
-    expect(r2.body).toMatchObject({ leveledUp: true, level: { level: 3, xp: 50_830, levelXp: 20_830, levelXpNeeded: 30_000 } });
+    expect(r2.body).toMatchObject({ leveledUp: true, level: { level: 3, xp: 47_840, levelXp: 17_840, levelXpNeeded: 30_000 } });
     expect((await me()).level.level).toBe(3);
 
     // Spending coins never lowers the level; the ledger still matches the balance.
     const ledger = (await api("GET", "/wallet/transactions?limit=50", u.token)).body.entries;
-    expect(ledger.filter((e: any) => e.entryType === "RECHARGE").map((e: any) => e.amount).sort()).toEqual([49900, 9900]);
+    expect(ledger.filter((e: any) => e.entryType === "RECHARGE").map((e: any) => e.amount).sort()).toEqual([39920, 7920]);
     expect(ledger.reduce((s: number, e: any) => s + e.amount, 0)).toBe((await api("GET", "/wallet", u.token)).body.balance);
   });
 });

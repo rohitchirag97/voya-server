@@ -16,12 +16,13 @@ export const PAISE_PER_COIN = 1;
 // what they later sell for is theirs.
 export const SELLER_DISCOUNT = 0.15;
 export const sellerCostPaise = (coins: number) => Math.round(coins * PAISE_PER_COIN * (1 - SELLER_DISCOUNT));
-// Buying in the app (Google Play, UPI, cards) costs more, so sellers have a margin: ₹1 = 85 coins, no bonus coins.
-export const APP_COINS_PER_RUPEE = 85;
+// Buying in the app (Google Play, UPI, cards) costs more, so sellers have a margin: ₹1 = 80 coins (₹10 = 800), no bonus coins.
+export const APP_COINS_PER_RUPEE = 80;
 // Coin packages (price in paise). Each coin bought also earns 1 level point (XP). Each way to pay has its own amounts:
 // UPI and cards (Cashfree): add any amount here. Google Play: only amounts that exist as products in Play Console.
-// Package IDs keep their old ₹1 = 100 coins names (Play product IDs can't be renamed): ₹10 = coins_1000 = 850 coins.
-const UPI_CARD_RUPEES = [10, 50, 99, 499, 999, 4999];
+// Package IDs keep their old ₹1 = 100 coins names (Play product IDs can't be renamed): ₹10 = coins_1000 = 800 coins.
+// Largest recharge: ₹999 (the ₹1,000 cap).
+const UPI_CARD_RUPEES = [10, 50, 99, 299, 499, 999];
 const PLAY_RUPEES = [10, 50, 99, 299, 499, 799]; // Play Console won't price a product above ₹800
 export const PACKAGES = [...new Set([...UPI_CARD_RUPEES, ...PLAY_RUPEES])]
   .sort((a, b) => a - b)
