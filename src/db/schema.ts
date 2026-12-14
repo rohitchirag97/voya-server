@@ -418,6 +418,7 @@ export const giftCatalog = pgTable(
     svg: text("svg"), // optional artwork (SVG markup); emoji fallback in the app when null
     animation: text("animation"), // motion preset the app plays when sent, e.g. "launch"; "pop" if null + svg
     effect: text("effect"), // SVGA (path under /games/fx) played full screen once when sent; replaces the svg motion
+    lucky: boolean("lucky").notNull().default(false), // a lucky gift: the sender may win coins back; nothing counts for the receiver
     lightup: boolean("lightup").notNull().default(false), // a light-up gift: its last sender shows on the recipient's light-up wall
     minLevel: integer("min_level").notNull().default(0), // 0: anyone can send it; else shown to all, sendable from this user level
     categoryId: integer("category_id").notNull().default(1).references(() => giftCategories.id), // 1 = Classic
@@ -988,6 +989,25 @@ export const checkinClaims = pgTable(
     createdAt: createdAt(),
   },
   (t) => [primaryKey({ columns: [t.userId, t.day] }), uniqueIndex("checkin_claims_user_date").on(t.userId, t.claimedOn)],
+);
+
+// Lucky gift sends. They never go into gift_transactions, so no stats, rankings, diamonds, PK or levels count them.
+export const luckyGiftSends = pgTable(
+  "lucky_gift_sends",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    senderId: uuid("sender_id").notNull().references(() => users.id),
+    roomId: uuid("room_id").notNull().references(() => rooms.id),
+    giftId: text("gift_id").notNull().references(() => giftCatalog.id),
+    recipientIds: uuid("recipient_ids").array().notNull(),
+    quantity: integer("quantity").notNull(),
+    cost: integer("cost").notNull(),
+    win: integer("win").notNull(),
+    best: integer("best").notNull(), // highest multiplier hit (0 = nothing)
+    idempotencyKey: text("idempotency_key").notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [uniqueIndex("lucky_gift_sends_key").on(t.senderId, t.idempotencyKey), index("lucky_gift_sends_sender").on(t.senderId, t.createdAt)],
 );
 
 // Family group chat. Text only; members read the latest page and poll for newer ids.

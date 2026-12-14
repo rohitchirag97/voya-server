@@ -17,6 +17,7 @@ import { levelInfo, levelOf, loadLevels, maxLevel, xpToReach } from "../src/lib/
 import { maskHidden, tierFor } from "../src/services/svip";
 import { sweepBackgrounds } from "../src/services/rooms";
 import { splitShares, sweepPockets } from "../src/services/luckyPocket";
+import { LUCKY_TABLE, rollLucky } from "../src/lib/luckyGift";
 import * as ludo from "../src/services/ludo";
 import * as chat from "../src/services/chat";
 import { announceDoneTasks } from "../src/services/tasks";
@@ -3045,6 +3046,47 @@ describe("top gifters", () => {
     // Someone outside a room can't read its list; a bad period is refused.
     expect((await api("GET", `/rankings?by=senders&roomId=${a.roomId}`, s2.token)).status).toBe(403);
     expect((await api("GET", "/rankings?by=senders&period=year", s1.token)).status).toBe(400);
+  });
+});
+
+describe("lucky gifts", () => {
+  test("odds: 90% payback, top prize ×1000, and a simulation lands near 90%", () => {
+    expect(LUCKY_TABLE.reduce((a, [m, c]) => a + m * c, 0)).toBe(900_000); // per 1,000,000 rolls
+    expect(Math.max(...LUCKY_TABLE.map(([m]) => m))).toBe(1000);
+    expect(rollLucky(3, () => 0)).toEqual({ sum: 3000, best: 1000 });
+    expect(rollLucky(3, () => 999_999)).toEqual({ sum: 0, best: 0 });
+    const n = 2_000_000;
+    expect(rollLucky(n).sum / n).toBeGreaterThan(0.86);
+    expect(rollLucky(n).sum / n).toBeLessThan(0.94);
+  });
+
+  test("the sender pays and may win; nothing counts for the receiver; retries replay", async () => {
+    const { host, roomId } = await liveRoom();
+    const fan = await joined(roomId, "lkfan");
+    await setCoins(fan.id, 10_000);
+    const send = (body: object, key: string = crypto.randomUUID(), who = fan) => api("POST", `/rooms/${roomId}/gifts`, who.token, body, { "Idempotency-Key": key });
+    const clover = { recipientUserId: host.id, giftId: "lucky_clover", quantity: 5 };
+    expect((await send(clover)).status).toBe(403); // games open at Level 5
+    await db.execute(sql`update users set xp = ${xpToReach(5)} where id = ${fan.id}`);
+
+    const key = crypto.randomUUID();
+    const r = await send(clover, key);
+    expect(r.status).toBe(200);
+    const { win, best } = r.body.lucky;
+    expect(win % 10).toBe(0);
+    expect(r.body.balance).toBe(10_000 - 50 + win);
+    expect((await send(clover, key)).body).toMatchObject({ lucky: { win, best }, balance: r.body.balance, replayed: true });
+    expect((await send({ ...clover, quantity: 6 }, key)).status).toBe(409);
+    const ledger = (await db.execute<{ t: string; a: number }>(sql`select entry_type as t, amount::int as a from wallet_ledger where user_id = ${fan.id} and reference_type = 'LUCKY_GIFT' order by id`)).rows;
+    expect(ledger).toEqual(win ? [{ t: "LUCKY_GIFT_BET", a: -50 }, { t: "LUCKY_GIFT_WIN", a: win }] : [{ t: "LUCKY_GIFT_BET", a: -50 }]);
+
+    // Nothing counted: no gift transaction, no rankings, no diamonds.
+    expect((await db.execute(sql`select 1 from gift_transactions where sender_id = ${fan.id}`)).rows.length).toBe(0);
+    expect((await api("GET", `/rankings?by=receivers&period=day&roomId=${roomId}`, host.token)).body.rows).toEqual([]);
+    expect((await db.execute(sql`select 1 from diamond_ledger where user_id = ${host.id}`)).rows.length).toBe(0);
+
+    expect((await send({ ...clover, fromBag: true })).status).toBe(400);
+    expect((await api("GET", "/gifts", fan.token)).body.find((g: any) => g.id === "lucky_clover")).toMatchObject({ lucky: true, coinPrice: 10 });
   });
 });
 

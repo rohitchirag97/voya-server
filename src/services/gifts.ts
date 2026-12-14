@@ -1,7 +1,7 @@
 import { and, asc, desc, eq, gte, inArray, isNotNull, isNull, lt, ne, or, sql } from "drizzle-orm";
 import { db, isUniqueViolation, type Tx } from "../db";
-import { blocks, giftBag, giftCatalog, giftCategories, giftLightups, giftTransactions, roomParticipants, rooms, roomSeats, users, walletAccounts, walletLedger, type User } from "../db/schema";
-import { emitToRoom } from "../io";
+import { blocks, giftBag, giftCatalog, giftCategories, giftLightups, giftTransactions, luckyGiftSends, roomParticipants, rooms, roomSeats, users, walletAccounts, walletLedger, type User } from "../db/schema";
+import { emitToRoom, io } from "../io";
 import { AppError } from "../lib/errors";
 import { levelOf } from "../lib/levels";
 import { rateLimit } from "../lib/rateLimit";
@@ -11,6 +11,8 @@ import { refreshLivePk } from "./live";
 import { awardGift } from "./cp";
 import { afterMemberGift } from "./familyLevels";
 import { creditGifts } from "./diamonds";
+import { assertCanPlay, gamesOn } from "./flags";
+import { LUCKY_TOP, rollLucky } from "../lib/luckyGift";
 
 export type GiftInput = { recipientUserId: string; giftId: string; quantity: number; fromBag?: boolean }; // fromBag: free, out of the sender's Bag
 type GiftTx = typeof giftTransactions.$inferSelect;
@@ -20,21 +22,24 @@ const outsideEvents = sql`(not exists (select 1 from events e where e.gift_categ
   or exists (select 1 from events e where e.gift_category_id = ${giftCategories.id} and e.published and e.starts_at <= now() and now() < e.ends_at))`;
 
 // The gift box: shown gifts in shown categories (each gift carries its categoryId; the tabs come from listCategories).
-export const listGifts = () =>
+// Lucky gifts are a coin game: hidden while the games switch is off.
+const luckyShown = async () => ((await gamesOn()) ? undefined : eq(giftCatalog.lucky, false));
+
+export const listGifts = async () =>
   db
     .select({ gift: giftCatalog })
     .from(giftCatalog)
     .innerJoin(giftCategories, eq(giftCategories.id, giftCatalog.categoryId))
-    .where(and(eq(giftCatalog.enabled, true), eq(giftCategories.enabled, true), outsideEvents))
+    .where(and(eq(giftCatalog.enabled, true), eq(giftCategories.enabled, true), outsideEvents, await luckyShown()))
     .orderBy(asc(giftCatalog.sortOrder))
     .then((rows) => rows.map((r) => r.gift));
 
 // The gift box tabs, in order: shown categories that have at least one shown gift.
-export const listCategories = () =>
+export const listCategories = async () =>
   db
     .selectDistinct({ id: giftCategories.id, name: giftCategories.name, sortOrder: giftCategories.sortOrder })
     .from(giftCategories)
-    .innerJoin(giftCatalog, and(eq(giftCatalog.categoryId, giftCategories.id), eq(giftCatalog.enabled, true)))
+    .innerJoin(giftCatalog, and(eq(giftCatalog.categoryId, giftCategories.id), eq(giftCatalog.enabled, true), await luckyShown()))
     .where(and(eq(giftCategories.enabled, true), outsideEvents))
     .orderBy(asc(giftCategories.sortOrder), asc(giftCategories.id));
 
@@ -153,10 +158,66 @@ async function announceLightUps(roomId: string, sender: User, gift: { id: string
   }
 }
 
+// Lucky gifts: charged like any gift, but recorded only in lucky_gift_sends, so nothing counts for the receiver or the
+// sender (no diamonds, rankings, charisma, PK, CP, family points, light-ups). Each piece to each person rolls once and
+// the sender wins back price × multiplier (lib/luckyGift.ts, 90% payback). Runs inside the send's transaction.
+type Gift = typeof giftCatalog.$inferSelect;
+type LuckyPlay = typeof luckyGiftSends.$inferSelect;
+async function playLucky(tx: Tx, sender: User, roomId: string, gift: Gift, quantity: number, recipientIds: string[], key: string, fromBag?: boolean) {
+  if (fromBag) throw new AppError("LUCKY_NOT_IN_BAG", 400, "Lucky gifts can't be sent from the Bag");
+  await assertCanPlay(sender);
+  const rolls = quantity * recipientIds.length;
+  const cost = gift.coinPrice * rolls;
+  // ×1000 on every roll must still fit the int wallet columns.
+  if (cost > 1_000_000) throw new AppError("LUCKY_TOO_BIG", 400, "Send fewer lucky gifts at once");
+  await payFor(tx, sender.id, gift.id, cost, rolls, false);
+  const { sum, best } = rollLucky(rolls);
+  const win = gift.coinPrice * sum;
+  const [play] = await tx.insert(luckyGiftSends).values({ senderId: sender.id, roomId, giftId: gift.id, recipientIds, quantity, cost, win, best, idempotencyKey: key }).returning();
+  await tx.insert(walletLedger).values({ userId: sender.id, entryType: "LUCKY_GIFT_BET", amount: -cost, referenceType: "LUCKY_GIFT", referenceId: play!.id });
+  if (win) {
+    await tx
+      .update(walletAccounts)
+      .set({ balance: sql`${walletAccounts.balance} + ${win}`, version: sql`${walletAccounts.version} + 1` })
+      .where(eq(walletAccounts.userId, sender.id));
+    await tx.insert(walletLedger).values({ userId: sender.id, entryType: "LUCKY_GIFT_WIN", amount: win, referenceType: "LUCKY_GIFT", referenceId: play!.id });
+  }
+  return { play: play!, balance: await getBalanceTx(tx, sender.id) };
+}
+
+const findLucky = async (senderId: string, key: string) =>
+  (await db.select().from(luckyGiftSends).where(and(eq(luckyGiftSends.senderId, senderId), eq(luckyGiftSends.idempotencyKey, key))))[0];
+
+async function replayLucky(prior: LuckyPlay, roomId: string, giftId: string, quantity: number) {
+  if (prior.roomId !== roomId || prior.giftId !== giftId || prior.quantity !== quantity) throw new AppError("IDEMPOTENCY_CONFLICT", 409, "Idempotency key reused with a different request");
+  return { lucky: { win: prior.win, best: prior.best }, balance: await getBalance(prior.senderId), replayed: true };
+}
+
+// The room still sees the gift fly; only ×1000 is announced to the whole app.
+async function announceLucky(sender: User, roomId: string, gift: Gift, play: LuckyPlay, to: { name: string; userId: string | null; seatIndex: number | null; recipients?: { userId: string; seatIndex: number }[] }) {
+  emitToRoom(roomId, "room:gift:received", {
+    transactionId: play.id,
+    roomId,
+    sender: { userId: sender.id, displayName: sender.displayName, avatarUrl: sender.avatarUrl },
+    recipient: { userId: to.userId, displayName: to.name },
+    recipients: to.recipients,
+    seatIndex: to.seatIndex,
+    gift: { id: gift.id, name: gift.name, assetUrl: gift.assetUrl, svg: gift.svg, animation: gift.animation, effect: gift.effect },
+    quantity: play.quantity,
+    at: play.createdAt,
+  });
+  await systemMessage(roomId, `${sender.displayName} sent ${play.quantity}x ${gift.name} to ${to.name}`, { kind: "LUCKY_GIFT", userId: sender.id });
+  if (play.best === LUCKY_TOP)
+    io.emit("game:bigwin", { userId: sender.id, displayName: sender.displayName, avatarUrl: sender.avatarUrl, game: "lucky", amount: play.win, at: new Date() });
+}
+const luckyResult = (play: LuckyPlay, balance: number) => ({ lucky: { win: play.win, best: play.best }, balance, replayed: false });
+
 export async function sendGiftToAllSeated(sender: User, roomId: string, input: GiftAllInput, idempotencyKey: string | undefined) {
   if (!idempotencyKey || idempotencyKey.length > 64) throw new AppError("IDEMPOTENCY_KEY_REQUIRED", 400);
   const prior = await findBatch(sender.id, idempotencyKey);
   if (prior.length) return replayBatch(prior, roomId, input);
+  const luckyPrior = await findLucky(sender.id, idempotencyKey);
+  if (luckyPrior) return replayLucky(luckyPrior, roomId, input.giftId, input.quantity);
 
   assertCanParticipate(sender);
   rateLimit(`gift:${sender.id}`, 20, 10_000);
@@ -184,6 +245,10 @@ export async function sendGiftToAllSeated(sender: User, roomId: string, input: G
       // A Bag gift was won: no level needed to send it.
       if (!input.fromBag && gift.minLevel && levelOf(sender.xp) < gift.minLevel) throw new AppError("GIFT_LEVEL", 403, `Reach Level ${gift.minLevel} to send this gift`);
       if (!Number.isInteger(input.quantity) || input.quantity < 1 || input.quantity > gift.maxQuantity) throw new AppError("INVALID_QUANTITY", 400);
+      if (gift.lucky) {
+        const l = await playLucky(tx, sender, roomId, gift, input.quantity, seated.map((r) => r.userId!), idempotencyKey, input.fromBag);
+        return { ...l, gift, seated, everyone: seated.length === onStage.length };
+      }
       const each = gift.coinPrice * input.quantity;
       const total = each * seated.length;
       const balance = await payFor(tx, sender.id, gift.id, total, input.quantity * seated.length, input.fromBag);
@@ -221,8 +286,16 @@ export async function sendGiftToAllSeated(sender: User, roomId: string, input: G
     if (isUniqueViolation(e)) {
       const winner = await findBatch(sender.id, idempotencyKey);
       if (winner.length) return replayBatch(winner, roomId, input);
+      const lucky = await findLucky(sender.id, idempotencyKey);
+      if (lucky) return replayLucky(lucky, roomId, input.giftId, input.quantity);
     }
     throw e;
+  }
+  if ("play" in result) {
+    const n = result.seated.length;
+    const name = result.everyone ? `everyone on stage (${n})` : `${n} people on stage`;
+    await announceLucky(sender, roomId, result.gift, result.play, { name, userId: null, seatIndex: null, recipients: result.seated.map((r) => ({ userId: r.userId!, seatIndex: r.seatIndex })) });
+    return luckyResult(result.play, result.balance);
   }
 
   const n = result.transactions.length;
@@ -255,6 +328,8 @@ export async function sendGift(sender: User, roomId: string, input: GiftInput, i
   if (!idempotencyKey || idempotencyKey.length > 128) throw new AppError("IDEMPOTENCY_KEY_REQUIRED", 400);
   const prior = await findPrior(sender.id, idempotencyKey);
   if (prior) return replay(prior, roomId, input);
+  const luckyPrior = await findLucky(sender.id, idempotencyKey);
+  if (luckyPrior) return replayLucky(luckyPrior, roomId, input.giftId, input.quantity);
 
   assertCanParticipate(sender);
   rateLimit(`gift:${sender.id}`, 20, 10_000);
@@ -290,6 +365,7 @@ export async function sendGift(sender: User, roomId: string, input: GiftInput, i
       if (!gift?.enabled) throw new AppError("GIFT_DISABLED", 400);
       if (!input.fromBag && gift.minLevel && levelOf(sender.xp) < gift.minLevel) throw new AppError("GIFT_LEVEL", 403, `Reach Level ${gift.minLevel} to send this gift`);
       if (!Number.isInteger(input.quantity) || input.quantity < 1 || input.quantity > gift.maxQuantity) throw new AppError("INVALID_QUANTITY", 400);
+      if (gift.lucky) return { ...(await playLucky(tx, sender, roomId, gift, input.quantity, [input.recipientUserId], idempotencyKey, input.fromBag)), gift, seat };
       const cost = gift.coinPrice * input.quantity;
       const balance = await payFor(tx, sender.id, gift.id, cost, input.quantity, input.fromBag);
 
@@ -317,11 +393,17 @@ export async function sendGift(sender: User, roomId: string, input: GiftInput, i
     if (isUniqueViolation(e)) {
       const winner = await findPrior(sender.id, idempotencyKey);
       if (winner) return replay(winner, roomId, input);
+      const lucky = await findLucky(sender.id, idempotencyKey);
+      if (lucky) return replayLucky(lucky, roomId, input.giftId, input.quantity);
     }
     throw e;
   }
 
   const [recipient] = await db.select({ displayName: users.displayName }).from(users).where(eq(users.id, input.recipientUserId));
+  if ("play" in result) {
+    await announceLucky(sender, roomId, result.gift, result.play, { name: recipient?.displayName ?? "", userId: input.recipientUserId, seatIndex: result.seat?.seatIndex ?? null });
+    return luckyResult(result.play, result.balance);
+  }
   const t = result.transaction;
   emitToRoom(roomId, "room:gift:received", {
     transactionId: t.id,

@@ -1051,6 +1051,13 @@
       "when": 1797220720725,
       "tag": "0149_quick_sign_in",
       "breakpoints": true
+    },
+    {
+      "idx": 150,
+      "version": "7",
+      "when": 1797238979809,
+      "tag": "0150_lucky_gifts",
+      "breakpoints": true
     }
   ]
 }
