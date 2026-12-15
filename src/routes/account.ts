@@ -153,7 +153,7 @@ account.delete("/me", async (c) => {
     await tx
       .update(users)
       .set({
-        phone: null, googleSub: null, displayName: null, avatarUrl: null, bio: null, coverUrls: [], birthday: null, hometown: null, interests: [], gender: null,
+        phone: null, googleSub: null, email: null, displayName: null, avatarUrl: null, bio: null, coverUrls: [], birthday: null, hometown: null, interests: [], gender: null,
         pinnedBadges: [], specialId: null, specialIdExpiresAt: null, avatarFrameId: null, cardDecorId: null, chatBubbleId: null, entryEffectId: null, seatSkinId: null,
         status: "BANNED", bannedUntil: null, banReason: "Account deleted", updatedAt: new Date(),
       })

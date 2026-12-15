@@ -1058,6 +1058,13 @@
       "when": 1797238979809,
       "tag": "0150_lucky_gifts",
       "breakpoints": true
+    },
+    {
+      "idx": 151,
+      "version": "7",
+      "when": 1797328980012,
+      "tag": "0151_admin_deductions",
+      "breakpoints": true
     }
   ]
 }

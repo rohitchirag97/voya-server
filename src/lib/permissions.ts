@@ -15,6 +15,7 @@ export const PERMISSIONS = [
   { key: "salaries.pay", group: "Money", label: "Salaries" },
   { key: "withdrawals.decide", group: "Money", label: "Withdrawals" },
   { key: "grants.give", group: "Money", label: "Give to user" },
+  { key: "users.deduct", group: "Money", label: "Take back coins, badges and items from a user (with a reason)" },
   { key: "games.profit", group: "Money", label: "Game profit" },
   { key: "coins.audit", group: "Money", label: "Coin audit (every coin movement)" },
   { key: "purchases.view", group: "Money", label: "Purchases (who bought coins, Google order numbers)" },

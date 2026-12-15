@@ -52,7 +52,7 @@ export async function verifyOtp(phone: string, code: string, client: Client = "a
 }
 
 export async function verifyGoogle(idToken: string, client: Client = "app") {
-  return signIn({ googleSub: await googleSub(idToken) }, client);
+  return signIn(await googleId(idToken), client);
 }
 
 // Adds a second way to sign in to an existing account; each account holds at most one phone and one Google account.
@@ -62,10 +62,10 @@ export async function linkPhone(userId: string, phone: string, code: string) {
 }
 
 export async function linkGoogle(userId: string, idToken: string) {
-  return link(userId, { googleSub: await googleSub(idToken) });
+  return link(userId, await googleId(idToken));
 }
 
-type Identity = { phone: string } | { googleSub: string };
+type Identity = { phone: string } | { googleSub: string; email: string | null };
 
 async function link(userId: string, id: Identity) {
   const column = "phone" in id ? users.phone : users.googleSub;
@@ -121,14 +121,14 @@ async function checkOtp(phone: string, code: string) {
 }
 
 // shortcut: Google's tokeninfo endpoint checks the signature and expiry (one HTTP call per sign-in); verify against Google's JWKS locally if sign-in volume grows.
-async function googleSub(idToken: string) {
+async function googleId(idToken: string) {
   if (!config.googleClientId) throw new AppError("GOOGLE_NOT_CONFIGURED", 503);
   const res = await fetch(`https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(idToken)}`);
-  const t = res.ok ? ((await res.json()) as { aud?: string; iss?: string; sub?: string; email_verified?: string }) : null;
+  const t = res.ok ? ((await res.json()) as { aud?: string; iss?: string; sub?: string; email?: string; email_verified?: string }) : null;
   const ok = t?.sub && t.aud === config.googleClientId && ["accounts.google.com", "https://accounts.google.com"].includes(t.iss ?? "") && t.email_verified === "true";
   if (!ok) throw new AppError("GOOGLE_INVALID", 401, "Google sign-in failed");
   rateLimit(`google:${t.sub}`, 10, 15 * 60_000);
-  return t.sub!;
+  return { googleSub: t.sub!, email: t.email ?? null };
 }
 
 // Finds or creates the user for a verified identity, then opens a session.
@@ -137,7 +137,10 @@ async function signIn(id: Identity, client: Client) {
     const existing = () => tx.select().from(users).where("phone" in id ? eq(users.phone, id.phone) : eq(users.googleSub, id.googleSub));
     // Look up first: every insert attempt uses up a public id, even when it conflicts, so logins must not try one.
     const [known] = await existing();
-    if (known) return known;
+    if (known) {
+      if ("email" in id && id.email && id.email !== known.email) await tx.update(users).set({ email: id.email }).where(eq(users.id, known.id));
+      return known;
+    }
     const [created] = await tx.insert(users).values(id).onConflictDoNothing().returning();
     if (!created) return (await existing())[0]!;
     // P0 test coins only; no real-money value.

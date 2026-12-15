@@ -138,6 +138,12 @@ describe("google sign-in", () => {
       expect(first.body.accessToken).toBeString();
       const again = await api("POST", "/auth/google", undefined, { idToken: "tok" });
       expect(again.body.user.userId).toBe(first.body.user.userId);
+      // The Google email is kept (for staff in the panel) and follows a change at the next sign-in.
+      claims.email = "First@Example.com";
+      await api("POST", "/auth/google", undefined, { idToken: "tok" });
+      claims.email = "second@example.com";
+      await api("POST", "/auth/google", undefined, { idToken: "tok" });
+      expect((await db.execute(sql`select email from users where id = ${first.body.user.userId}`)).rows[0]).toEqual({ email: "second@example.com" });
 
       claims.aud = "someone-elses-app";
       expect((await api("POST", "/auth/google", undefined, { idToken: "tok" })).status).toBe(401);
@@ -5231,6 +5237,25 @@ describe("give to user", () => {
     expect(mine.equipped).toMatchObject({ avatarFrameId: null, cardDecorId: null });
     expect((await api("POST", `/admin/grants/${grantId}/revoke`, boss.token)).body.error.code).toBe("ALREADY_REVOKED");
     expect((await api("GET", "/admin/grants", boss.token)).body.grants[0]).toMatchObject({ id: grantId, revokedCoins: 700, revokedAt: expect.any(String) });
+
+    // Deduct (Users page): coins and/or one item with a reason; all or nothing; owner only unless a role has the switch.
+    await api("POST", "/admin/grants", boss.token, { user: String(luckyId), reason: "Oops", items: [{ type: "COINS", amount: 500 }, { type: "ITEM", id: mallFrame, days: null }] });
+    expect((await api("PATCH", "/me/cosmetics", lucky.token, { avatarFrameId: mallFrame })).status).toBe(200);
+    const found = (await api("GET", `/admin/users?q=${luckyId}`, boss.token)).body.users[0];
+    expect(found).toMatchObject({ phone: expect.any(String), email: null, coins: before + 500 });
+    expect(found.items.map((i: any) => i.id)).toEqual([mallFrame]);
+    const deduct = (token: string, body: object) => api("POST", `/admin/users/${lucky.id}/deduct`, token, { reason: "Sent by mistake", ...body });
+    expect((await deduct(adm.token, { coins: 500 })).status).toBe(403);
+    expect((await deduct(boss.token, {})).body.error.code).toBe("NOTHING_TO_DEDUCT");
+    expect((await deduct(boss.token, { coins: before + 501 })).body.error.code).toBe("NOT_ENOUGH_COINS");
+    expect((await deduct(boss.token, { coins: 500, cosmeticId: card })).body.error.code).toBe("NOT_OWNED"); // card was revoked above
+    expect((await api("GET", "/wallet", lucky.token)).body.balance).toBe(before + 500); // so nothing was taken
+    expect((await deduct(boss.token, { coins: 500, cosmeticId: mallFrame })).body).toEqual({ taken: "500 coins + Mall ring frame" });
+    expect((await api("GET", "/wallet", lucky.token)).body.balance).toBe(before);
+    const after = (await api("GET", "/me/items", lucky.token)).body;
+    expect(after.items.some((i: any) => i.id === mallFrame)).toBe(false);
+    expect(after.equipped.avatarFrameId).toBeNull();
+    expect((await api("GET", "/notices/inbox", lucky.token)).body.notices.some((n: any) => n.title === "Removed from your account")).toBe(true);
   });
 });
 

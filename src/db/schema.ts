@@ -98,6 +98,7 @@ export const users = pgTable(
     // A user signs in with a phone, a Google account, or both.
     phone: text("phone").unique(),
     googleSub: text("google_sub").unique(),
+    email: text("email"), // the linked Google account's email, refreshed at each Google sign-in (staff see it in the panel)
     displayName: text("display_name"),
     avatarUrl: text("avatar_url"),
     bio: text("bio"),
@@ -1479,6 +1480,23 @@ export const adminGrants = pgTable(
     createdAt: createdAt(),
   },
   (t) => [index("admin_grants_created").on(t.createdAt)],
+);
+
+// Staff took coins, a badge or an item back from someone (admin panel > Users > Deduct), with the reason. Coins also get
+// an ADMIN_DEDUCT ledger row pointing here.
+export const adminDeductions = pgTable(
+  "admin_deductions",
+  {
+    id: bigserial("id", { mode: "number" }).primaryKey(),
+    userId: uuid("user_id").notNull().references(() => users.id),
+    coins: bigint("coins", { mode: "number" }).notNull().default(0),
+    badgeId: text("badge_id"),
+    cosmeticId: text("cosmetic_id"),
+    reason: text("reason").notNull(),
+    deductedBy: uuid("deducted_by").notNull().references(() => users.id),
+    createdAt: createdAt(),
+  },
+  (t) => [index("admin_deductions_user").on(t.userId, t.id)],
 );
 
 // Staff roles, made in the admin panel > Roles: a name and colour, access switches (lib/permissions.ts), and the look

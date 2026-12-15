@@ -4,7 +4,7 @@ import { z } from "zod";
 import { db } from "../db";
 import { coinSellers, users, walletAccounts, SPECIAL_ID_STYLES } from "../db/schema";
 import { PERMISSIONS } from "../lib/permissions";
-import { decideSpecialId, listItems, specialIdRequests } from "../services/items";
+import { decideSpecialId, deductFromUser, listItems, ownedByUsers, specialIdRequests } from "../services/items";
 import { assignRole, createRole, deleteRole, listRoles, requireAnyStaff, requirePerm, updateRole } from "../services/roles";
 import { io, userChannel } from "../io";
 import { json, requireAuth, schemas, type Env } from "../http";
@@ -32,15 +32,25 @@ import { createVTag, deleteVTag, listVTags, orderVTags, setVTagOrder, updateVTag
 export const admin = new Hono<Env>();
 admin.use("/admin/*", requireAuth, requireAnyStaff); // and each route needs its own switch
 
-// Search by profile ID, special ID, or the start of a display name.
+// Search by profile ID, special ID, phone, Google email, or the start of a display name.
 admin.get("/admin/users", requirePerm("users.view"), async (c) => {
   const q = z.string().trim().min(1).max(40).parse(c.req.query("q"));
-  const byId = [eq(users.specialId, q.toUpperCase()), ...(/^(\d{3}|\d{9})$/.test(q) ? [eq(users.publicId, Number(q))] : [])];
+  const digits = q.replace(/[\s-]/g, "");
+  const byId = [
+    eq(users.specialId, q.toUpperCase()),
+    ...(/^(\d{3}|\d{9})$/.test(q) ? [eq(users.publicId, Number(q))] : []),
+    // Phone as +E.164 or a 10-digit Indian number; email exactly (any case).
+    ...(/^\+?\d{10,15}$/.test(digits) ? [eq(users.phone, digits.length === 10 ? `+91${digits}` : digits.startsWith("+") ? digits : `+${digits}`)] : []),
+    ...(q.includes("@") ? [eq(sql`lower(${users.email})`, q.toLowerCase())] : []),
+  ];
   const rows = await db
     .select({
       ...userSummary,
       publicId: users.publicId,
       specialId: users.specialId,
+      phone: users.phone,
+      email: users.email,
+      googleLinked: sql<boolean>`${users.googleSub} is not null`,
       vTags: users.vTags,
       songUploader: users.songUploader,
       status: users.status,
@@ -55,7 +65,20 @@ admin.get("/admin/users", requirePerm("users.view"), async (c) => {
     .where(or(...byId, ilike(users.displayName, `${q.replace(/[\\%_]/g, "\\$&")}%`)))
     .orderBy(sql`lower(${users.displayName})`)
     .limit(20);
-  return c.json({ users: rows });
+  const owned = await ownedByUsers(rows.map((r) => r.userId));
+  return c.json({ users: rows.map((r) => ({ ...r, ...owned.get(r.userId) })) });
+});
+
+// Take back coins and/or one badge or item (e.g. sent by mistake), with a reason; rules in services/items.ts deductFromUser.
+admin.post("/admin/users/:userId/deduct", requirePerm("users.deduct"), async (c) => {
+  const b = await json(c, z.object({
+    coins: z.number().int().min(0).max(2_000_000_000).default(0),
+    badgeId: z.string().max(64).nullable().default(null),
+    cosmeticId: z.string().max(64).nullable().default(null),
+    reason: z.string().trim().min(3).max(300),
+  }));
+  rateLimit(`deduct:${c.get("user").id}`, 30, 60_000);
+  return c.json(await deductFromUser(c.get("user"), schemas.uuid.parse(c.req.param("userId")), b));
 });
 
 // Give, change or remove (null) someone's staff role; the rules are in services/roles.ts assignRole. Role "OWNER" hands

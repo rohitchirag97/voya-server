@@ -2,10 +2,10 @@ import { randomUUID } from "node:crypto";
 import { inflateSync } from "node:zlib";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
-import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, lte, ne, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, gte, type AnyColumn, inArray, isNotNull, isNull, lte, ne, or, sql } from "drizzle-orm";
 import { config } from "../config";
 import { db, isUniqueViolation } from "../db";
-import { adminGrants, badges, cosmetics, giftBag, giftCatalog, notices, rooms, specialIdVouchers, svipGrants, userCosmetics, users, walletAccounts, walletLedger, type RewardItem, type User } from "../db/schema";
+import { adminDeductions, adminGrants, badges, cosmetics, giftBag, giftCatalog, notices, rooms, specialIdVouchers, svipGrants, userBadges, userCosmetics, users, walletAccounts, walletLedger, type RewardItem, type User } from "../db/schema";
 import { AppError } from "../lib/errors";
 import { grantBadge, revokeBadge } from "./badges";
 import { checkEffect } from "./giftAdmin";
@@ -569,6 +569,60 @@ export async function revokeGrant(actor: User, grantId: number) {
   }
   await sweepExpired(); // takes off anything they were wearing that they no longer own
   return { coinsTaken: taken, coinsShort: coins - taken };
+}
+
+// Staff take coins and/or one badge or item back from someone (e.g. sent by mistake), with a reason. Coins must all be
+// there (the wallet never goes below 0); the item must be owned. Logged in admin_deductions; the person is told in Notices.
+export async function deductFromUser(actor: User, userId: string, d: { coins: number; badgeId: string | null; cosmeticId: string | null; reason: string }) {
+  if (!d.coins && !d.badgeId && !d.cosmeticId) throw new AppError("NOTHING_TO_DEDUCT", 400, "Enter coins or pick an item to take back");
+  const what = await db.transaction(async (tx) => {
+    const [row] = await tx.insert(adminDeductions).values({ userId, ...d, deductedBy: actor.id }).returning({ id: adminDeductions.id });
+    if (d.coins > 0) {
+      const [w] = await tx
+        .update(walletAccounts)
+        .set({ balance: sql`${walletAccounts.balance} - ${d.coins}`, version: sql`${walletAccounts.version} + 1` })
+        .where(and(eq(walletAccounts.userId, userId), gte(walletAccounts.balance, d.coins)))
+        .returning({ id: walletAccounts.userId });
+      if (!w) {
+        const [have] = await tx.select({ balance: walletAccounts.balance }).from(walletAccounts).where(eq(walletAccounts.userId, userId));
+        throw new AppError("NOT_ENOUGH_COINS", 409, `They only have ${(have?.balance ?? 0).toLocaleString("en-IN")} coins. Nothing was taken.`);
+      }
+      await tx.insert(walletLedger).values({ userId, entryType: "ADMIN_DEDUCT", amount: -d.coins, referenceType: "ADMIN_DEDUCT", referenceId: String(row!.id) });
+    }
+    const gone = (n: number) => {
+      if (!n) throw new AppError("NOT_OWNED", 409, "They don't own that item anymore. Nothing was taken.");
+    };
+    if (d.badgeId) gone((await tx.delete(userBadges).where(and(eq(userBadges.userId, userId), eq(userBadges.badgeId, d.badgeId))).returning()).length);
+    if (d.cosmeticId) gone((await tx.delete(userCosmetics).where(and(eq(userCosmetics.userId, userId), eq(userCosmetics.cosmeticId, d.cosmeticId))).returning()).length);
+    const L = await itemLabels({ badges: d.badgeId ? [d.badgeId] : [], items: d.cosmeticId ? [d.cosmeticId] : [] });
+    return [
+      d.coins ? `${d.coins.toLocaleString("en-IN")} coins` : "",
+      d.badgeId ? `${L.badges[d.badgeId]?.name ?? "A"} ${L.badges[d.badgeId]?.kind === "MEDAL" ? "medal" : "badge"}` : "",
+      d.cosmeticId ? `${L.items[d.cosmeticId]?.name ?? "An"} ${KIND_NAME[L.items[d.cosmeticId]?.kind ?? ""] ?? "item"}` : "",
+    ].filter(Boolean).join(" + ");
+  });
+  // Unequip it if worn (the sweep only covers exclusive items). Pinned badges they no longer own already stop showing.
+  if (d.cosmeticId) {
+    const off = (col: AnyColumn) => sql`case when ${col} = ${d.cosmeticId} then null else ${col} end`;
+    await db.update(users).set({ avatarFrameId: off(users.avatarFrameId), cardDecorId: off(users.cardDecorId), chatBubbleId: off(users.chatBubbleId), entryEffectId: off(users.entryEffectId), seatSkinId: off(users.seatSkinId) }).where(eq(users.id, userId));
+  }
+  await inbox(userId, actor, "Removed from your account", `${what} was taken back from your account.\n\n${d.reason}`);
+  return { taken: what };
+}
+
+// Who owns what (admin panel > Users): live badges and items for these users, so staff can pick one to take back.
+export async function ownedByUsers(userIds: string[]) {
+  if (!userIds.length) return new Map<string, { badges: { id: string; name: string; kind: string; expiresAt: Date | null }[]; items: { id: string; name: string; kind: string; expiresAt: Date | null }[] }>();
+  const [b, c] = await Promise.all([
+    db.select({ userId: userBadges.userId, id: badges.id, name: badges.name, kind: badges.kind, expiresAt: userBadges.expiresAt }).from(userBadges).innerJoin(badges, eq(badges.id, userBadges.badgeId))
+      .where(and(inArray(userBadges.userId, userIds), or(isNull(userBadges.expiresAt), gt(userBadges.expiresAt, sql`now()`)))),
+    db.select({ userId: userCosmetics.userId, id: cosmetics.id, name: cosmetics.name, kind: cosmetics.kind, expiresAt: userCosmetics.expiresAt }).from(userCosmetics).innerJoin(cosmetics, eq(cosmetics.id, userCosmetics.cosmeticId))
+      .where(and(inArray(userCosmetics.userId, userIds), live(userCosmetics.expiresAt))),
+  ]);
+  const out = new Map(userIds.map((id) => [id, { badges: [] as (typeof b)[number][], items: [] as { id: string; name: string; kind: string; expiresAt: Date | null }[] }]));
+  for (const x of b) out.get(x.userId)!.badges.push(x);
+  for (const x of c) out.get(x.userId)!.items.push({ ...x, kind: KIND_NAME[x.kind] ?? x.kind });
+  return out;
 }
 
 export const recentGrants = () =>
