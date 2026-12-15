@@ -1,14 +1,17 @@
 // Goat Dash odds (plan: goat-dash.md at the repo root). A run crosses a street lane by lane; reaching lane n pays
-// mult(n) × the bet, and every cash-out point returns RTP on average: lane 1 pays FIRST (1.02x) and is survived
+// mult(n) × the bet, and every cash-out point returns RTP on average: lane 1 pays FIRST (1.05x) and is survived
 // RTP / FIRST of the time; each later lane is survived (1 - hit) of the time and its multiplier grows by 1 / (1 - hit).
 // Multipliers are hundredths, floored, so the real return sits a hair under RTP. Re-simulate after any change here.
 export const RTP = 0.9;
-export const FIRST = 1.02;
+// Since 2026-12-15 (user): the goat is hit 1 jump in 7 on every lane and level, lane 1 included (RTP / FIRST = 6/7);
+// levels differ only in how many lanes they have.
+const HIT = 1 / 7;
+export const FIRST = 1.05;
 export const LEVELS = {
-  EASY: { lanes: 24, hit: 0.09 },
-  MEDIUM: { lanes: 22, hit: 0.15 },
-  HARD: { lanes: 22, hit: 0.22 },
-  EXTREME: { lanes: 18, hit: 0.33 },
+  EASY: { lanes: 24, hit: HIT },
+  MEDIUM: { lanes: 22, hit: HIT },
+  HARD: { lanes: 22, hit: HIT },
+  EXTREME: { lanes: 18, hit: HIT },
 } as const;
 export type Level = keyof typeof LEVELS;
 const SCALE = 1_000_000; // survival chances in millionths, for an integer draw

@@ -23,8 +23,9 @@ describe("goat dash odds", () => {
         expect(ret).toBeGreaterThan(RTP - 0.01); // flooring costs under a point
       });
     }
-    expect(ladder("EASY").slice(0, 3)).toEqual([102, 112, 123]);
-    expect(mult100("EXTREME", 18)).toBeGreaterThan(90_000); // ~923x
+    expect(ladder("EASY").slice(0, 3)).toEqual([105, 122, 142]);
+    for (const lv of LV) expect(survive(lv, 2)).toBe(857_143); // hit 1 jump in 7
+    expect(mult100("EASY", 24)).toBe(3638); // ~36x
   });
 
   test("a simulation with random cash-out lanes pays back about 90% on every level", () => {

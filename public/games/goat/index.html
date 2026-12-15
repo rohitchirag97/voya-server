@@ -363,7 +363,7 @@ function fillHelp() {
   const rows = Object.entries(game.levels).map(([k, v]) => `<tr><td>${NAMES[k]}</td><td>${v.ladder.length}</td><td>${Math.round(v.hit * 100)}%</td><td>${x100(v.ladder.at(-1))}</td></tr>`).join('');
   $('help').innerHTML = `<p>Pick a level and a bet, then tap <b>GO</b>: the goat hops into the next lane. Every lane it crosses raises the multiplier on its sign. Tap <b>CASH OUT</b> any time to take your bet × that multiplier. If a vehicle bumps the goat, the bet is lost. Reach the chai stall and you're paid automatically.</p>
     <table><tr><th>Level</th><th>Lanes</th><th>Hit chance per lane</th><th>Top</th></tr>${rows}</table>
-    <p><b>Fair play.</b> Each lane is decided by the server at random when the goat steps into it, never from how much is bet. The first lane always pays 1.02x; over many runs the game pays back about <b>${Math.round(game.rtp * 100)}%</b> of what is bet, at every lane and level. Wins are paid in whole coins (rounded down). If you leave mid-run, it waits for you.</p>`;
+    <p><b>Fair play.</b> Each lane is decided by the server at random when the goat steps into it, never from how much is bet. The first lane always pays ${x100(game.levels.EASY.ladder[0])}; over many runs the game pays back about <b>${Math.round(game.rtp * 100)}%</b> of what is bet, at every lane and level. Wins are paid in whole coins (rounded down). If you leave mid-run, it waits for you.</p>`;
 }
 $('openHelp').onclick = () => $('helpPanel').classList.add('show');
 $('closeHelp').onclick = () => $('helpPanel').classList.remove('show');
