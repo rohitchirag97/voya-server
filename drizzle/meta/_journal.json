@@ -1072,6 +1072,13 @@
       "when": 1797396414680,
       "tag": "0152_room_chat_mute",
       "breakpoints": true
+    },
+    {
+      "idx": 153,
+      "version": "7",
+      "when": 1797399089360,
+      "tag": "0153_svip_nine_tiers",
+      "breakpoints": true
     }
   ]
 }

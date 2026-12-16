@@ -12,6 +12,8 @@
   /* A picture instead of an SVGA (an entry effect or gift effect uploaded as PNG/WebP): shown where the SVGA would be. */
   #still { position: absolute; left: 0; width: 100%; object-fit: contain; display: none; opacity: 0; transition: opacity 0.3s; }
   /* An entry banner's name, over the middle of its bubble (placed in script; the file's own text slot is too small). */
+  /* The person's picture on a frame-by-frame banner (no picture slot in the file): laid over the banner's round hole. */
+  #pic { position: absolute; display: none; border-radius: 50%; object-fit: cover; }
   #name {
     position: absolute; display: none; align-items: center; justify-content: center;
     color: #fff; font-family: Arial, sans-serif; font-weight: 700; white-space: nowrap;
@@ -23,6 +25,7 @@
 </head>
 <body>
 <div id="fx"></div>
+<img id="pic" alt="" />
 <div id="name"></div>
 <img id="still" alt="" />
 <script>
@@ -35,6 +38,7 @@
   const box = document.getElementById('fx');
   const nameTag = document.getElementById('name');
   const still = document.getElementById('still');
+  const picTag = document.getElementById('pic');
   // Entry banners sit over the room chat (lower half), so Ludo or video mode at the top never hides them.
   const BANNER_TOP = 0.62; // the band's top edge, as a share of the screen height
   const BANNER_MS = 3000; // entry banners show for 3 s (the files run ~5 s), then fade out quickly
@@ -46,6 +50,7 @@
     current = 0;
     clearTimeout(cut);
     nameTag.style.display = 'none';
+    picTag.style.display = 'none';
     tell({ type: 'done' });
   };
 
@@ -79,29 +84,47 @@
   // the middle of the bubble instead (between the picture and the crest: banner x 122–400, y 86–130; the bubble,
   // picture and slots don't move, only the sparkles and crest animate).
   const NAME_BOX = { x: 122, y: 86, w: 278, h: 44 };
+  // The newer banners (SVIP 1-9 pack, 600×200) are drawn frame by frame with no picture or text slots: the crest is on
+  // the left, an empty round hole on the right (centre 542,106, 52 across) and a bar between them for the name.
+  const PACK = { name: { x: 262, y: 78, w: 240, h: 56 }, hole: { x: 516, y: 80, d: 52 } };
   let seq = 0;
   window.voyaFx = async (url, banner) => {
     const id = (current = ++seq);
     player.clearDynamicObjects();
     box.style.cssText = banner ? `top: ${BANNER_TOP * 100}%; bottom: auto; height: calc(100vw * 200 / 750);` : '';
     nameTag.style.display = 'none';
+    picTag.style.display = 'none';
+    let pic = null;
     if (banner) {
-      const pic = await roundPicture(banner.avatar);
+      pic = await roundPicture(banner.avatar);
       if (pic) player.setImage(pic, '03');
-      const u = window.innerWidth / 750; // screen px per banner px
-      nameTag.textContent = banner.name;
-      nameTag.style.cssText = `left: ${NAME_BOX.x * u}px; top: ${window.innerHeight * BANNER_TOP + NAME_BOX.y * u}px;
-        width: ${NAME_BOX.w * u}px; height: ${NAME_BOX.h * u}px; font-size: ${fitSize(banner.name, 30, NAME_BOX.w - 8) * u}px;`;
       player.setImage(CLEAR, 'img_11871');
       player.setImage(CLEAR, 'img_11872');
     }
     const play = (item) => {
+      if (banner) {
+        // Placed once the file's size is known: the older 750×200 banners or the 600×200 pack ones.
+        const w = (item.videoSize && item.videoSize.width) || 750;
+        const h = (item.videoSize && item.videoSize.height) || 200;
+        const pack = Math.abs(w / h - 3) < 0.1;
+        const u = window.innerWidth / w; // screen px per banner px
+        const top = window.innerHeight * BANNER_TOP;
+        const nb = pack ? PACK.name : NAME_BOX;
+        box.style.height = `${h * u}px`;
+        nameTag.textContent = banner.name;
+        nameTag.style.cssText = `left: ${nb.x * u}px; top: ${top + nb.y * u}px;
+          width: ${nb.w * u}px; height: ${nb.h * u}px; font-size: ${fitSize(banner.name, 30, nb.w - 8) * u}px;`;
+        if (pack && pic) {
+          picTag.src = pic;
+          picTag.style.cssText = `display: block; left: ${PACK.hole.x * u}px; top: ${top + PACK.hole.y * u}px; width: ${PACK.hole.d * u}px; height: ${PACK.hole.d * u}px;`;
+        }
+      }
       player.setVideoItem(item);
       player.startAnimation();
       if (!banner) return;
       nameTag.style.display = 'flex';
       cut = setTimeout(() => {
-        for (const el of [box, nameTag]) {
+        for (const el of [box, nameTag, picTag]) {
           el.style.transition = 'opacity 0.3s';
           el.style.opacity = '0';
         }

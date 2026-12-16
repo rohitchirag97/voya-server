@@ -6,23 +6,22 @@ import { AppError, toSafeError } from "../lib/errors";
 
 // SVIP: tier from the coins recharged (app or coin seller) in a calendar month (India time), kept until the end of the
 // next month. Perk minimums: see SVIP_PERKS.
-// SVIP7 is built but hidden: nobody can reach it and the app doesn't list it. To open it, set SVIP7_OPEN to true, add its
-// designs in the admin panel > SVIP, and add 7 to the tiers in the panel's EventBuilder.
-const SVIP7_OPEN: boolean = false;
-const ALL_TIERS = [
-  { tier: 1, coins: 5_00_000 }, // ₹5,000 at ₹1 = 100 coins
-  { tier: 2, coins: 15_00_000 },
-  { tier: 3, coins: 30_00_000 },
-  { tier: 4, coins: 60_00_000 },
-  { tier: 5, coins: 1_20_00_000 },
-  { tier: 6, coins: 2_50_00_000 },
-  { tier: 7, coins: 5_00_00_000 },
+// Nine tiers (re-spread 2026-12-16 when the SVIP1-9 designs arrived); existing members may land a tier higher.
+export const SVIP_TIERS = [
+  { tier: 1, coins: 3_00_000 }, // ₹3,000 at ₹1 = 100 coins
+  { tier: 2, coins: 8_00_000 },
+  { tier: 3, coins: 15_00_000 },
+  { tier: 4, coins: 30_00_000 },
+  { tier: 5, coins: 60_00_000 },
+  { tier: 6, coins: 1_00_00_000 },
+  { tier: 7, coins: 2_00_00_000 },
+  { tier: 8, coins: 3_50_00_000 },
+  { tier: 9, coins: 5_00_00_000 },
 ] as const;
-export const SVIP_TIERS = ALL_TIERS.filter((t) => t.tier < 7 || SVIP7_OPEN);
 export const TOP_TIER = SVIP_TIERS.at(-1)!.tier;
 
-// Each tier's animations (entry, frame, seat badge, name decoration, profile badge) are SVGAs in
-// public/games/fx/svip/<kind>/<tier>.svga; the app picks them by tier.
+// Each tier's designs (entry banner, full-screen entrance, seat medal, speaking waves, name pill, ...) are listed in
+// svip_assets (admin panel > SVIP); the built-in ones are in public/games/fx/svip/v2/<kind>/<tier>.<ext>.
 export const SVIP_PERKS = {
   badge: 1, // SVIP badge next to the name everywhere
   frame: 1, // the tier's own animated avatar frame (cosmetics.min_svip)

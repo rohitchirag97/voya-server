@@ -8,6 +8,7 @@ import { AppError } from "../lib/errors";
 import { createItem, fileType, saveItemFile, updateItem, type ItemKind } from "../services/items";
 import { requirePerm } from "../services/roles";
 import { itemForm } from "./items";
+import { TOP_TIER } from "../services/svip";
 
 // SVIP designs: the animations each tier plays (entry banner, seat medal, name shimmer, profile title badge) and the
 // tier-only frames, chat bubbles and profile cards. The app reads them from here, so changing a design needs no app
@@ -16,10 +17,10 @@ export const svipRoutes = new Hono<Env>();
 svipRoutes.use("/admin/svip", requireAuth, requirePerm("svip.manage"));
 svipRoutes.use("/admin/svip/*", requireAuth, requirePerm("svip.manage"));
 
-const KINDS: SvipFxKind[] = ["entry", "fullEntry", "seat", "name", "badge"];
+const KINDS: SvipFxKind[] = ["entry", "fullEntry", "seat", "name", "badge", "waves", "label"];
 const tierOf = (raw: string) => {
   const t = Number(raw);
-  if (!Number.isInteger(t) || t < 1 || t > 7) throw new AppError("VALIDATION_ERROR", 400, "Tier 1 to 7");
+  if (!Number.isInteger(t) || t < 1 || t > TOP_TIER) throw new AppError("VALIDATION_ERROR", 400, `Tier 1 to ${TOP_TIER}`);
   return t;
 };
 const kindOf = (raw: string) => {
@@ -30,7 +31,7 @@ const kindOf = (raw: string) => {
 // For the app (no sign-in needed: it's only design): { entry: { "1": "games/...svga", ... }, fullEntry, seat, name, badge }.
 svipRoutes.get("/svip/assets", async (c) => {
   const rows = await db.select().from(svipAssets);
-  const out: Record<string, Record<string, string>> = { entry: {}, fullEntry: {}, seat: {}, name: {}, badge: {} };
+  const out: Record<string, Record<string, string>> = Object.fromEntries(KINDS.map((k) => [k, {}]));
   for (const r of rows) out[r.kind]![String(r.tier)] = r.svga;
   return c.json({ assets: out });
 });

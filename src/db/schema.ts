@@ -1455,7 +1455,7 @@ export const svipGrants = pgTable(
     source: text("source").notNull(),
     createdAt: createdAt(),
   },
-  (t) => [index("svip_grants_user").on(t.userId, t.expiresAt), check("svip_grant_tier", sql`${t.tier} between 1 and 7`)],
+  (t) => [index("svip_grants_user").on(t.userId, t.expiresAt), check("svip_grant_tier", sql`${t.tier} between 1 and 9`)],
 );
 
 // A won Special ID: the winner picks any free ID in the app before claimBy; it lasts `days` (null = forever).
@@ -1538,7 +1538,9 @@ export const staffRoles = pgTable("staff_roles", {
 
 // SVIP animations by tier (admin panel > SVIP): the entry banner, seat medal, name shimmer and profile title badge each
 // tier plays. The app reads this list, so a new design needs no app update. No row: that tier has none.
-export type SvipFxKind = "entry" | "fullEntry" | "seat" | "name" | "badge"; // fullEntry: optional full-screen entrance, only tiers given one
+// fullEntry: optional full-screen entrance, only tiers given one. waves: the ripple around a seat while its SVIP talks.
+// label: the small SVIP pill (a picture) shown next to names.
+export type SvipFxKind = "entry" | "fullEntry" | "seat" | "name" | "badge" | "waves" | "label";
 export const svipAssets = pgTable(
   "svip_assets",
   {
@@ -1547,7 +1549,7 @@ export const svipAssets = pgTable(
     svga: text("svga").notNull(), // games/fx/svip/... (built in) or games/items/<file> (uploaded: an SVGA or a picture)
     updatedAt: ts("updated_at").notNull().defaultNow(),
   },
-  (t) => [primaryKey({ columns: [t.kind, t.tier] }), check("svip_asset_tier", sql`${t.tier} between 1 and 7`)],
+  (t) => [primaryKey({ columns: [t.kind, t.tier] }), check("svip_asset_tier", sql`${t.tier} between 1 and 9`)],
 );
 
 // Love CP entrances by CP level (admin panel > SVIP): plays full screen for the room when one Love CP partner enters
