@@ -4,7 +4,7 @@ import { and, asc, count, desc, eq, inArray, isNull, lt, lte, ne, or, sql } from
 import { Hono, type Context, type Next } from "hono";
 import { z } from "zod";
 import { db, isUniqueViolation, pgCode } from "../db";
-import { agencies, blocks, coinSellers, cosmetics, cpPairs, directMessages, dmReads, families, familyMembers, follows, payoutDetails, postComments, postLikes, posts, profileLikes, profileVisits, reports, roomAdmins, roomParticipants, rooms, SYSTEM_PHONE, userSessions, users } from "../db/schema";
+import { agencies, blocks, coinSellers, cosmetics, cpPairs, directMessages, dmReads, families, familyMembers, follows, payoutDetails, postComments, postLikes, posts, profileLikes, profileVisits, reports, roomAdmins, roomParticipants, rooms, SPECIAL_ID_STYLES, SYSTEM_PHONE, userSessions, users } from "../db/schema";
 import { json, requireAuth, schemas, type Env } from "../http";
 import { io, isOnline, userChannel } from "../io";
 import { AppError } from "../lib/errors";
@@ -347,8 +347,12 @@ account.patch("/me/cosmetics", async (c) => {
 account.patch("/me/style", async (c) => {
   const b = await json(
     c,
-    z.object({ hideSpecialId: z.boolean().optional(), showSeatMedal: z.boolean().optional(), showEntrance: z.boolean().optional(), showFollows: z.boolean().optional(), showLastSeen: z.boolean().optional(), dmFriendsOnly: z.boolean().optional(), hideRank: z.boolean().optional(), hideIdentity: z.boolean().optional() }),
+    z.object({ hideSpecialId: z.boolean().optional(), specialIdStyle: z.enum(SPECIAL_ID_STYLES).optional(), showSeatMedal: z.boolean().optional(), showEntrance: z.boolean().optional(), showFollows: z.boolean().optional(), showLastSeen: z.boolean().optional(), dmFriendsOnly: z.boolean().optional(), hideRank: z.boolean().optional(), hideIdentity: z.boolean().optional() }),
   );
+  if (b.specialIdStyle) {
+    const [me] = await db.select({ specialId: users.specialId }).from(users).where(eq(users.id, c.get("user").id));
+    if (!me?.specialId) throw new AppError("SPECIAL_ID_REQUIRED", 403, "Get a Special ID first to pick its design");
+  }
   // Hiding lists or last seen is an SVIP perk; showing them again is always allowed.
   if ((b.showFollows === false || b.showLastSeen === false || b.dmFriendsOnly) && (await svipOf(c.get("user").id)) < SVIP_PERKS.privacy)
     throw new AppError("SVIP_REQUIRED", 403, `Privacy settings are an SVIP${SVIP_PERKS.privacy} perk`);
@@ -356,7 +360,7 @@ account.patch("/me/style", async (c) => {
     if (b[key] && (await svipOf(c.get("user").id)) < SVIP_PERKS[key]) throw new AppError("SVIP_REQUIRED", 403, `${what} is an SVIP${SVIP_PERKS[key]} perk`);
   const [u] = await db.update(users).set({ ...b, updatedAt: new Date() }).where(eq(users.id, c.get("user").id)).returning();
   if (b.hideIdentity !== undefined) await refreshHiddenIdentities(); // takes effect everywhere at once
-  return c.json({ hideSpecialId: u!.hideSpecialId, showSeatMedal: u!.showSeatMedal, showEntrance: u!.showEntrance, showFollows: u!.showFollows, showLastSeen: u!.showLastSeen, dmFriendsOnly: u!.dmFriendsOnly, hideRank: u!.hideRank, hideIdentity: u!.hideIdentity });
+  return c.json({ hideSpecialId: u!.hideSpecialId, specialIdStyle: u!.specialIdStyle, showSeatMedal: u!.showSeatMedal, showEntrance: u!.showEntrance, showFollows: u!.showFollows, showLastSeen: u!.showLastSeen, dmFriendsOnly: u!.dmFriendsOnly, hideRank: u!.hideRank, hideIdentity: u!.hideIdentity });
 });
 
 // My items: frames, profile cards, bubbles and entry effects I own (won, given, or bought) (with when each ends), what I'm wearing, and Special ID

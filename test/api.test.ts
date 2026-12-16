@@ -1746,6 +1746,15 @@ describe("user ids", () => {
     await setSpecialId(b.id, null);
     expect((await api("GET", "/users/search?q=8888", a.token)).body.users).toEqual([]);
   });
+
+  test("a Special ID owner picks its design; without one it's refused", async () => {
+    const a = await signup("sida");
+    expect((await api("PATCH", "/me/style", a.token, { specialIdStyle: "fire" })).body.error.code).toBe("SPECIAL_ID_REQUIRED");
+    await setSpecialId(a.id, "FIRE7");
+    expect((await api("PATCH", "/me/style", a.token, { specialIdStyle: "ice" })).body.specialIdStyle).toBe("ice");
+    expect((await api("PATCH", "/me/style", a.token, { specialIdStyle: "gold" })).status).toBe(400);
+    expect((await api("GET", "/users/search?q=FIRE7", a.token)).body.users[0].specialIdStyle).toBe("ice");
+  });
 });
 
 describe("room numbers", () => {
