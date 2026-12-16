@@ -16,7 +16,7 @@
   #pic { position: absolute; display: none; border-radius: 50%; object-fit: cover; }
   #name {
     position: absolute; display: none; align-items: center; justify-content: center;
-    color: #fff; font-family: Arial, sans-serif; font-weight: 700; white-space: nowrap;
+    color: #fff; font-family: Arial, sans-serif; font-weight: 700; white-space: nowrap; overflow: hidden;
     text-shadow: 0 1px 3px rgba(0, 0, 0, 0.55);
   }
 </style>
@@ -86,6 +86,7 @@
   const NAME_BOX = { x: 122, y: 86, w: 278, h: 44 };
   // The newer banners (SVIP 1-9 pack, 600×200) are drawn frame by frame with no picture or text slots: the crest is on
   // the left, an empty round hole on the right (centre 542,106, 52 across) and a bar between them for the name.
+  const PACK_WIDTH = 0.62; // share of the screen width the pack banners take (their frames are only 480 px wide)
   const PACK = { name: { x: 262, y: 78, w: 240, h: 56 }, hole: { x: 516, y: 80, d: 52 } };
   let seq = 0;
   window.voyaFx = async (url, banner) => {
@@ -107,16 +108,23 @@
         const w = (item.videoSize && item.videoSize.width) || 750;
         const h = (item.videoSize && item.videoSize.height) || 200;
         const pack = Math.abs(w / h - 3) < 0.1;
-        const u = window.innerWidth / w; // screen px per banner px
+        // The pack banners' frames are only 480 px wide: shown at PACK_WIDTH of the screen, centred, so they stay sharp.
+        const bw = window.innerWidth * (pack ? PACK_WIDTH : 1);
+        const left = (window.innerWidth - bw) / 2;
+        const u = bw / w; // screen px per banner px
         const top = window.innerHeight * BANNER_TOP;
         const nb = pack ? PACK.name : NAME_BOX;
-        box.style.height = `${h * u}px`;
+        // Drawn at the phone's real pixel density: the player sizes its canvas in CSS px, so the box is made
+        // dpr times larger and scaled back down (otherwise a 3x screen shows it 3x blurred).
+        const dpr = Math.max(1, window.devicePixelRatio || 1);
+        box.style.cssText = `top: ${top}px; left: ${left}px; right: auto; bottom: auto; width: ${bw * dpr}px; height: ${h * u * dpr}px;
+          transform: scale(${1 / dpr}); transform-origin: 0 0;`;
         nameTag.textContent = banner.name;
-        nameTag.style.cssText = `left: ${nb.x * u}px; top: ${top + nb.y * u}px;
-          width: ${nb.w * u}px; height: ${nb.h * u}px; font-size: ${fitSize(banner.name, 30, nb.w - 8) * u}px;`;
+        nameTag.style.cssText = `left: ${left + nb.x * u}px; top: ${top + nb.y * u}px;
+          width: ${nb.w * u}px; height: ${nb.h * u}px; font-size: ${Math.max(11, fitSize(banner.name, 30, nb.w - 8) * u)}px;`; // never under 11 px; a longer name is cut
         if (pack && pic) {
           picTag.src = pic;
-          picTag.style.cssText = `display: block; left: ${PACK.hole.x * u}px; top: ${top + PACK.hole.y * u}px; width: ${PACK.hole.d * u}px; height: ${PACK.hole.d * u}px;`;
+          picTag.style.cssText = `display: block; left: ${left + PACK.hole.x * u}px; top: ${top + PACK.hole.y * u}px; width: ${PACK.hole.d * u}px; height: ${PACK.hole.d * u}px;`;
         }
       }
       player.setVideoItem(item);
