@@ -85,7 +85,7 @@ export const SVIP_COSMETICS = [1, 2, 3, 4, 5, 6, 7, 8, 9].flatMap((tier) => {
   const p = PALETTE[tier]!;
   return [
     // svg: the drawn frame (older apps); svga: the animated frame the app plays instead.
-    { id: `svip${tier}_frame`, kind: "AVATAR_FRAME" as const, name: `SVIP${tier} Frame`, svg: frame(tier), svga: `${V2}/frame/${tier}.svga`, minSvip: tier, sortOrder: 100 + tier },
+    { id: `svip${tier}_frame`, kind: "AVATAR_FRAME" as const, name: `SVIP${tier} Frame`, svg: frame(tier), svga: `${V2}/frame/${tier}.svga?v=2`, minSvip: tier, sortOrder: 100 + tier },
     {
       id: `svip${tier}_bubble`,
       kind: "CHAT_BUBBLE" as const,

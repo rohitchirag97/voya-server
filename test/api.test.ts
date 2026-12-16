@@ -408,8 +408,8 @@ describe("svip", () => {
     await paid(a.id, 15_000, "this"); // SVIP3
     expect((await api("PATCH", "/me/cosmetics", a.token, { avatarFrameId: "svip3_frame", chatBubbleId: "svip2_bubble" })).status).toBe(200);
     expect((await api("PATCH", "/me/cosmetics", a.token, { avatarFrameId: "svip4_frame" })).body.error.code).toBe("SVIP_REQUIRED");
-    expect((await api("GET", `/users/${a.id}`, b.token)).body.avatarFrame).toMatchObject({ id: "svip3_frame", svga: "games/fx/svip/v2/frame/3.svga" });
-    expect(items.find((x: any) => x.id === "svip6_frame").svga).toBe("games/fx/svip/v2/frame/6.svga");
+    expect((await api("GET", `/users/${a.id}`, b.token)).body.avatarFrame).toMatchObject({ id: "svip3_frame", svga: "games/fx/svip/v2/frame/3.svga?v=2" });
+    expect(items.find((x: any) => x.id === "svip6_frame").svga).toBe("games/fx/svip/v2/frame/6.svga?v=2");
     // The month rolls over (simulated by moving the recharge back two months): the frame stops showing.
     await db.execute(sql`update recharges set created_at = created_at - interval '70 days' where user_id = ${a.id}`);
     const lapsed = (await api("GET", `/users/${a.id}`, b.token)).body;
@@ -5414,7 +5414,7 @@ describe("svip designs", () => {
     // Put the built-in designs back (the test database is reused).
     await db.execute(sql`update svip_assets set svga = 'games/fx/svip/v2/entry/1.svga' where kind = 'entry' and tier = 1`);
     await db.execute(sql`insert into svip_assets (kind, tier, svga) values ('name', 4, 'games/fx/svip/name/4.svga') on conflict do nothing`);
-    await db.execute(sql`update cosmetics set name = 'SVIP2 Frame', svga = 'games/fx/svip/v2/frame/2.svga' where id = 'svip2_frame'`);
+    await db.execute(sql`update cosmetics set name = 'SVIP2 Frame', svga = 'games/fx/svip/v2/frame/2.svga?v=2' where id = 'svip2_frame'`);
   });
 });
 
