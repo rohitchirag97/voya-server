@@ -45,7 +45,7 @@ const BLANK: Record<string, unknown> = {
   isFollowing: false,
   followsMe: false,
 };
-const DROP = ["level", "xp", "specialIdStyle", "week", "entryFx", "charisma", "contribution"];
+const DROP = ["level", "xp", "specialIdStyle", "week", "entryFx", "entryTier", "fullTier", "seatTier", "charisma", "contribution"];
 
 // Does the value mention any hidden id (as a value or a key)? Cheap first pass, so most payloads go out untouched.
 function mentions(v: unknown, hidden: Map<string, string>, depth = 0): boolean {

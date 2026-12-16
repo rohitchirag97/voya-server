@@ -521,6 +521,16 @@ describe("svip privacy perks", () => {
     expect(joined.noFullEntry).toBe(true);
     expect(joined.noEntry).toBeUndefined();
     expect((await api("GET", `/users/${vip.id}`, vip.token)).body.showFullEntrance).toBe(false);
+
+    // Wear any tier's entrance up to your own: SVIP1 can't pick SVIP2; your pick goes out when you enter.
+    expect((await api("PATCH", "/me/style", vip.token, { entryTier: 2 })).body.error.code).toBe("SVIP_REQUIRED");
+    expect((await api("PATCH", "/me/style", vip.token, { entryTier: 1, fullEntryTier: 1, showFullEntrance: true })).body).toMatchObject({ entryTier: 1, fullEntryTier: 1 });
+    const c = await liveRoom();
+    expect((await api("POST", `/rooms/${c.roomId}/join`, vip.token)).body).toMatchObject({ entryTier: 1, fullTier: 1 });
+    expect((await api("PATCH", "/me/style", vip.token, { entryTier: null })).body.entryTier).toBeNull();
+    expect((await api("PATCH", "/me/style", vip.token, { seatMedalTier: 3 })).body.error.code).toBe("SVIP_REQUIRED");
+    expect((await api("PATCH", "/me/style", vip.token, { seatMedalTier: 1 })).body.seatMedalTier).toBe(1);
+    expect((await api("GET", `/rooms/${c.roomId}`, vip.token)).body.participants.find((p: any) => p.userId === vip.id).seatTier).toBe(1);
   });
 
   test("hidden rank (SVIP4): others see the place but not who; they still see themselves", async () => {

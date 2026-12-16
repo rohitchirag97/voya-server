@@ -125,6 +125,9 @@ export const users = pgTable(
     showSeatMedal: boolean("show_seat_medal").notNull().default(true),
     showEntrance: boolean("show_entrance").notNull().default(true), // off: no entry effect or SVIP entrance plays when they join a room
     showFullEntrance: boolean("show_full_entrance").notNull().default(true), // SVIP: the tier's full-screen entrance plays when they enter (Style > Entry effects)
+    entryTier: integer("entry_tier"), // SVIP: which tier's entry banner they wear (any up to their own); null = their own tier
+    seatMedalTier: integer("seat_medal_tier"), // SVIP: which tier's seat medal they wear (any up to their own); null = their own
+    fullEntryTier: integer("full_entry_tier"), // SVIP: which tier's full-screen entrance they wear (any up to their own); null = their own
     // Privacy (Settings > Privacy): let others open my followers/following/friends lists; let others see my online and
     // last-seen status.
     showFollows: boolean("show_follows").notNull().default(true),

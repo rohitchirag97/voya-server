@@ -1114,6 +1114,13 @@
       "when": 1797419289953,
       "tag": "0158_show_full_entrance",
       "breakpoints": true
+    },
+    {
+      "idx": 159,
+      "version": "7",
+      "when": 1797419654688,
+      "tag": "0159_entrance_tiers",
+      "breakpoints": true
     }
   ]
 }

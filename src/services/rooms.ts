@@ -21,7 +21,7 @@ import { accessOf, assertBackgroundAllowed, assertCustomAllowed, CUSTOM_BACKGROU
 const ZEGO_TOKEN_TTL_S = 300;
 type Room = typeof rooms.$inferSelect;
 const levelSql = sql<number>`(select coalesce(max(${levelThresholds.level}), 0) from ${levelThresholds} where ${levelThresholds.xpRequired} <= ${users.xp})`.mapWith(Number);
-export const userSummary = { userId: users.id, displayName: users.displayName, avatarUrl: avatarSql, gender: users.gender, level: levelSql, staffRole: users.staffRole, vTag: sql<string | null>`${users.vTags}[1]`, svip: svipSql, frameId: frameSql, seatMedal: users.showSeatMedal, specialIdStyle: users.specialIdStyle, system: sql<boolean>`coalesce(${users.phone} = ${SYSTEM_PHONE}, false)` }; // system: the Recharge Notification account
+export const userSummary = { userId: users.id, displayName: users.displayName, avatarUrl: avatarSql, gender: users.gender, level: levelSql, staffRole: users.staffRole, vTag: sql<string | null>`${users.vTags}[1]`, svip: svipSql, frameId: frameSql, seatMedal: users.showSeatMedal, seatTier: sql<number | null>`case when ${users.seatMedalTier} <= ${svipSql} then ${users.seatMedalTier} end`, specialIdStyle: users.specialIdStyle, system: sql<boolean>`coalesce(${users.phone} = ${SYSTEM_PHONE}, false)` }; // system: the Recharge Notification account
 // Someone's Special ID as others see it: hidden if they chose so in Style.
 export const shownSpecialId = sql<string | null>`(case when ${users.hideSpecialId} then null else ${users.specialId} end)`;
 
@@ -812,12 +812,16 @@ export async function joinRoom(user: User, roomId: string, password?: string) {
   // Entrance switched off (Style > Entry effects > Off): nothing plays for anyone; noEntry tells the app.
   // noFullEntry: only the SVIP full-screen entrance is switched off (the banner / mount still plays).
   const entryFx = user.showEntrance ? await entryEffectOf(user) : null;
+  // The entrance they chose to wear (any tier up to their own; a lapsed tier falls back to their current one).
+  const svipNow = await svipOf(user.id);
+  const worn = (t: number | null) => (t && t <= svipNow ? t : undefined);
+  const wear = { entryTier: worn(user.entryTier), fullTier: worn(user.fullEntryTier) };
   if (isNew) {
-    const svip = await svipOf(user.id);
+    const svip = svipNow;
     emitToRoom(roomId, "room:participant:joined", {
       roomId,
       roomVersion,
-      user: { userId: user.id, displayName: user.displayName, avatarUrl: user.avatarUrl, svip, entryFx, ...(!user.showEntrance && { noEntry: true }), ...(!user.showFullEntrance && { noFullEntry: true }) },
+      user: { userId: user.id, displayName: user.displayName, avatarUrl: user.avatarUrl, svip, entryFx, ...(!user.showEntrance && { noEntry: true }), ...(!user.showFullEntrance && { noFullEntry: true }), ...wear },
       role: "AUDIENCE",
       at: new Date(),
     });
@@ -827,7 +831,7 @@ export async function joinRoom(user: User, roomId: string, password?: string) {
   // (their phone isn't listening to the room yet).
   const cpEntrance = isNew ? await (await import("./cp")).cpEntrance(roomId, user) : null; // import here: cp.ts imports this file
   if (cpEntrance) emitToRoom(roomId, "room:cp:entrance", { roomId, ...cpEntrance });
-  return { room: await getSnapshot(roomId), zego: await zegoCredentials(roomId, user.id), entryFx, ...(!user.showEntrance && { noEntry: true }), ...(!user.showFullEntrance && { noFullEntry: true }), cpEntrance };
+  return { room: await getSnapshot(roomId), zego: await zegoCredentials(roomId, user.id), entryFx, ...(!user.showEntrance && { noEntry: true }), ...(!user.showFullEntrance && { noFullEntry: true }), ...wear, cpEntrance };
 }
 
 // The animation of the entry effect someone has on (a prize item; services/items.ts takes it off when it expires).
