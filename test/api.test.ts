@@ -4583,6 +4583,44 @@ describe("room invites", () => {
     expect(await said(host.token)).toEqual([]);
     expect(await said(guest.token)).toEqual([]);
   });
+
+  test("chat mute: room-wide lets only owner and admins type; owner/admins can mute single people", async () => {
+    const { host, roomId } = await liveRoom();
+    const [adm, guest, other] = [await joined(roomId, "cmadm"), await joined(roomId, "cmguest"), await joined(roomId, "cmother")];
+    await api("POST", `/rooms/${roomId}/admins/${adm.id}`, host.token);
+    let n = 0;
+    const say = (token: string) => api("POST", `/rooms/${roomId}/messages`, token, { body: `hi ${n}`, mentions: [], clientMessageId: `cm${n++}` });
+
+    // Room-wide: listeners can't change it, the owner and admins still type, nobody else does.
+    expect((await api("PATCH", `/rooms/${roomId}/settings`, guest.token, { chatMuted: true })).body.error.code).toBe("NOT_ROOM_ADMIN");
+    expect((await api("PATCH", `/rooms/${roomId}/settings`, adm.token, { chatMuted: true })).body.chatMuted).toBe(true);
+    expect((await say(guest.token)).body.error.code).toBe("ROOM_CHAT_MUTED");
+    const sg = socketFor(guest.token);
+    await new Promise<void>((r) => sg.once("connect", () => r()));
+    expect((await emit(sg, "room:emote", { roomId, emote: "smile", clientMessageId: "cme" })).error?.code).toBe("ROOM_CHAT_MUTED");
+    expect((await say(host.token)).status).toBe(201);
+    expect((await say(adm.token)).status).toBe(201);
+    await api("PATCH", `/rooms/${roomId}/settings`, host.token, { chatMuted: false });
+    expect((await say(guest.token)).status).toBe(201);
+
+    // One person: only they are stopped, the snapshot lists them, and it holds after leaving and coming back.
+    expect((await api("POST", `/rooms/${roomId}/participants/${guest.id}/chat-mute`, other.token, { muted: true })).body.error.code).toBe("NOT_ROOM_ADMIN");
+    expect((await api("POST", `/rooms/${roomId}/participants/${host.id}/chat-mute`, adm.token, { muted: true })).body.error.code).toBe("CANNOT_TARGET_OWNER");
+    expect((await api("POST", `/rooms/${roomId}/participants/${guest.id}/chat-mute`, adm.token, { muted: true })).body).toEqual({ chatMuted: true });
+    expect((await say(guest.token)).body.error.code).toBe("CHAT_MUTED");
+    expect((await say(other.token)).status).toBe(201);
+    expect((await api("GET", `/rooms/${roomId}`, other.token)).body.chatMutedUserIds).toEqual([guest.id]);
+    await api("POST", `/rooms/${roomId}/leave`, guest.token);
+    await api("POST", `/rooms/${roomId}/join`, guest.token);
+    expect((await say(guest.token)).body.error.code).toBe("CHAT_MUTED");
+    // The owner can mute an admin too; unmuting lets them back.
+    expect((await api("POST", `/rooms/${roomId}/participants/${adm.id}/chat-mute`, host.token, { muted: true })).status).toBe(200);
+    expect((await say(adm.token)).body.error.code).toBe("CHAT_MUTED");
+    await api("POST", `/rooms/${roomId}/participants/${guest.id}/chat-mute`, host.token, { muted: false });
+    expect((await say(guest.token)).status).toBe(201);
+    const notices = (await api("GET", `/rooms/${roomId}/messages`, host.token)).body.messages.filter((m: any) => m.type === "SYSTEM").map((m: any) => m.payload.kind);
+    expect(notices).toEqual(expect.arrayContaining(["ROOM_CHAT_MUTED", "USER_CHAT_MUTED"]));
+  });
 });
 
 describe("profile likes", () => {

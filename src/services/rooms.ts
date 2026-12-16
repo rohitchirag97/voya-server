@@ -1,7 +1,7 @@
 import { and, asc, desc, eq, gte, inArray, isNull, lt, ne, or, sql } from "drizzle-orm";
 import { config } from "../config";
 import { db, isUniqueViolation, type Tx } from "../db";
-import { blocks, chatMessages, cosmetics, directMessages, follows, giftTransactions, levelThresholds, roomAdmins, roomKicks, roomParticipants, rooms, roomSeats, SYSTEM_PHONE, taskClaims, users, type User } from "../db/schema";
+import { blocks, chatMessages, cosmetics, directMessages, follows, giftTransactions, levelThresholds, roomAdmins, roomChatMutes, roomKicks, roomParticipants, rooms, roomSeats, SYSTEM_PHONE, taskClaims, users, type User } from "../db/schema";
 import { emitToRoom, io, isOnline, roomChannel, userChannel } from "../io";
 import { AppError } from "../lib/errors";
 import { can } from "./roles";
@@ -72,7 +72,7 @@ export async function getSnapshot(roomId: string) {
   const room = await getRoom(roomId);
   const pkLive = !!room.pk && new Date(room.pk.endsAt) > new Date();
   if (room.pk && !pkLive) await finishPk(room.id, room.pk.startedAt); // overdue (missed timer)
-  const [seats, participants, admins, [owner], level, [skin], [bgItem]] = await Promise.all([
+  const [seats, participants, admins, chatMutes, [owner], level, [skin], [bgItem]] = await Promise.all([
     getSeats(roomId),
     db
       .select({ ...userSummary, role: roomParticipants.role, presence: roomParticipants.presence })
@@ -80,6 +80,7 @@ export async function getSnapshot(roomId: string) {
       .innerJoin(users, eq(users.id, roomParticipants.userId))
       .where(and(eq(roomParticipants.roomId, roomId), isNull(roomParticipants.leftAt))),
     db.select({ userId: roomAdmins.userId }).from(roomAdmins).where(eq(roomAdmins.roomId, roomId)),
+    db.select({ userId: roomChatMutes.userId }).from(roomChatMutes).where(eq(roomChatMutes.roomId, roomId)),
     // Whose room this is, even when they aren't in it (the side panel shows it).
     db.select({ ...userSummary, publicId: users.publicId, specialId: shownSpecialId }).from(users).where(eq(users.id, room.hostUserId)),
     roomLevelOf(room),
@@ -128,6 +129,8 @@ export async function getSnapshot(roomId: string) {
     giftAnimations: true,
     noScreenshots: room.noScreenshots,
     adminsEditProfile: room.adminsEditProfile,
+    chatMuted: room.chatMuted, // only the owner and admins may write in chat
+    chatMutedUserIds: chatMutes.map((m) => m.userId), // people stopped from writing in chat here
     notice: room.notice,
     privacy: room.privacy, // never the password
     kind: room.kind,
@@ -158,6 +161,7 @@ export type RoomSettings = {
   showEntry?: boolean;
   giftAnimations?: boolean;
   noScreenshots?: boolean;
+  chatMuted?: boolean;
   adminsEditProfile?: boolean;
   notice?: string;
   privacy?: RoomPrivacy;
@@ -211,6 +215,8 @@ export async function updateSettings(actor: User, roomId: string, settings: Room
   if (patch.privacy && patch.privacy !== before.privacy) await systemMessage(roomId, `${actor.displayName} ${PRIVACY_NOTICE[patch.privacy]}`, { kind: "ROOM_PRIVACY", userId: actor.id });
   if (patch.noScreenshots !== undefined && patch.noScreenshots !== before.noScreenshots)
     await systemMessage(roomId, `${actor.displayName} turned screenshot protection ${patch.noScreenshots ? "on" : "off"}`, { kind: "ROOM_SCREENSHOTS", userId: actor.id });
+  if (patch.chatMuted !== undefined && patch.chatMuted !== before.chatMuted)
+    await systemMessage(roomId, patch.chatMuted ? `${actor.displayName} muted the chat. Only the owner and admins can type` : `${actor.displayName} unmuted the chat`, { kind: "ROOM_CHAT_MUTED", userId: actor.id, on: patch.chatMuted });
   return snap;
 }
 
@@ -1057,6 +1063,36 @@ export async function setMicMuted(actor: User, roomId: string, targetUserId: str
   // shortcut: mute is enforced by the client reacting to this event; server-side media mute needs the ZEGO server API.
   await broadcastSeats(roomId, result.roomVersion);
   return { micMuted: result.after.micMuted, modMuted: result.after.modMuted };
+}
+
+// Stops one person writing in this room's chat (or lets them again). Same rules as other moderation: the owner on
+// anyone, admins on listeners, never the owner, SVIP protection holds. Lasts until lifted, also across leave/rejoin.
+export async function setChatMuted(actor: User, roomId: string, targetUserId: string, muted: boolean) {
+  if (actor.id === targetUserId) throw new AppError("CANNOT_TARGET_SELF", 400);
+  const changed = await db.transaction(async (tx) => {
+    const room = await lockRoom(tx, roomId);
+    await assertCanModerate(tx, room, actor.id, targetUserId);
+    const rows = muted
+      ? await tx.insert(roomChatMutes).values({ roomId, userId: targetUserId, mutedBy: actor.id }).onConflictDoNothing().returning()
+      : await tx.delete(roomChatMutes).where(and(eq(roomChatMutes.roomId, roomId), eq(roomChatMutes.userId, targetUserId))).returning();
+    if (rows.length) await bumpVersion(tx, roomId);
+    return rows.length > 0;
+  });
+  if (changed) {
+    emitToRoom(roomId, "room:state", await getSnapshot(roomId));
+    const [t] = await db.select({ name: users.displayName }).from(users).where(eq(users.id, targetUserId));
+    await systemMessage(roomId, `${actor.displayName} ${muted ? "muted" : "unmuted"} ${t?.name ?? "someone"} in chat`, { kind: "USER_CHAT_MUTED", userId: actor.id, targetUserId, on: muted });
+  }
+  return { chatMuted: muted };
+}
+
+// Room chat: may this person write now? Owner and admins always may (unless the owner muted that admin); everyone
+// else is stopped by a room-wide chat mute or a personal one.
+export async function assertMayChat(roomId: string, userId: string) {
+  const room = await getRoom(roomId);
+  const [muted] = await db.select({ userId: roomChatMutes.userId }).from(roomChatMutes).where(and(eq(roomChatMutes.roomId, roomId), eq(roomChatMutes.userId, userId)));
+  if (muted) throw new AppError("CHAT_MUTED", 403, "You were muted in this room's chat");
+  if (room.chatMuted && !(await powerOf(db, room, userId))) throw new AppError("ROOM_CHAT_MUTED", 403, "Chat is muted. Only the owner and admins can type");
 }
 
 // A game mutes (or unmutes) seated players itself, as a moderator mute (Mafia: the dead can't talk). Seats already in

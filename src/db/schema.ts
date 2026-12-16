@@ -239,6 +239,7 @@ export const rooms = pgTable(
     notice: text("notice").notNull().default(""), // written by the owner/admins, read by everyone in the room; "" = none
     noScreenshots: boolean("no_screenshots").notNull().default(false), // everyone in the room: screenshots and recordings blocked (Android)
     adminsEditProfile: boolean("admins_edit_profile").notNull().default(true), // owner's choice: may admins change the room name and image
+    chatMuted: boolean("chat_muted").notNull().default(false), // owner/admins: only they may write in room chat while on
     // AUDIO: the permanent party room. LIVE: a video live stream (seat 0 = host camera, 1-3 = co-hosts), ended when the host stops.
     kind: roomKind("kind").notNull().default("AUDIO"),
     // Pinned to the top of the room list, in slot order (1-4). Slot 1 is the official help room (`official`),
@@ -318,6 +319,18 @@ export const roomKicks = pgTable(
     roomId: uuid("room_id").notNull().references(() => rooms.id),
     userId: uuid("user_id").notNull().references(() => users.id),
     kickedBy: uuid("kicked_by").notNull().references(() => users.id),
+    createdAt: createdAt(),
+  },
+  (t) => [primaryKey({ columns: [t.roomId, t.userId] })],
+);
+
+// People the owner/an admin stopped from writing in this room's chat (spam, abuse). Survives leave/rejoin.
+export const roomChatMutes = pgTable(
+  "room_chat_mutes",
+  {
+    roomId: uuid("room_id").notNull().references(() => rooms.id),
+    userId: uuid("user_id").notNull().references(() => users.id),
+    mutedBy: uuid("muted_by").notNull().references(() => users.id),
     createdAt: createdAt(),
   },
   (t) => [primaryKey({ columns: [t.roomId, t.userId] })],

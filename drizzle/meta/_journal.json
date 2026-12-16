@@ -1065,6 +1065,13 @@
       "when": 1797328980012,
       "tag": "0151_admin_deductions",
       "breakpoints": true
+    },
+    {
+      "idx": 152,
+      "version": "7",
+      "when": 1797396414680,
+      "tag": "0152_room_chat_mute",
+      "breakpoints": true
     }
   ]
 }

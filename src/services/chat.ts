@@ -10,7 +10,7 @@ import { levelOf } from "../lib/levels";
 import { store } from "../routes/posts";
 import { assertCanParticipate } from "./auth";
 import { activeBadgeIds } from "./badges";
-import { assertMember, assertRoomAdmin, getActiveParticipant, systemMessage } from "./rooms";
+import { assertMayChat, assertMember, assertRoomAdmin, getActiveParticipant, systemMessage } from "./rooms";
 import { assertNoSpoiler } from "./draw";
 import { assertNotOutOfMafia } from "./mafia";
 import { cosmeticMinSvip, svipOf, svipSql, visibleAvatar, wearable } from "./svip";
@@ -150,6 +150,7 @@ async function speaker(user: User, roomId: string): Promise<Sender> {
   const [room] = await db.select({ status: rooms.status }).from(rooms).where(eq(rooms.id, roomId));
   if (room?.status !== "LIVE") throw new AppError("ROOM_NOT_LIVE", 409);
   await assertMember(roomId, user.id);
+  await assertMayChat(roomId, user.id);
   // SVIP bubbles and frames show only while the sender still has the tier.
   const svip = await svipOf(user.id);
   const mins = await cosmeticMinSvip();

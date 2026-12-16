@@ -75,6 +75,7 @@ const settingsSchema = z
     showEntry: z.boolean(),
     giftAnimations: z.boolean(),
     noScreenshots: z.boolean(),
+    chatMuted: z.boolean(),
     adminsEditProfile: z.boolean(),
     notice: z.string().trim().max(500),
     privacy: z.enum(["PUBLIC", "LOCKED", "PRIVATE"]),
@@ -312,6 +313,11 @@ roomRoutes.post("/rooms/:roomId/participants/:userId/remove", async (c) =>
 roomRoutes.post("/rooms/:roomId/participants/:userId/mute", async (c) => {
   const { muted } = await json(c, z.object({ muted: z.boolean().default(true) }));
   return c.json(await rooms.setMicMuted(c.get("user"), roomId(c), schemas.uuid.parse(c.req.param("userId")), muted));
+});
+
+roomRoutes.post("/rooms/:roomId/participants/:userId/chat-mute", async (c) => {
+  const { muted } = await json(c, z.object({ muted: z.boolean().default(true) }));
+  return c.json(await rooms.setChatMuted(c.get("user"), roomId(c), schemas.uuid.parse(c.req.param("userId")), muted));
 });
 
 roomRoutes.get("/rooms/:roomId/messages", async (c) => {
