@@ -233,6 +233,17 @@ account.put("/me/pinned-badges", async (c) => {
   return c.json({ pinnedBadges: pinned });
 });
 
+// Medals you took off: they stop showing on your profile and in room chat (you still own them).
+account.put("/me/hidden-medals", async (c) => {
+  const { badgeIds } = await json(c, z.object({ badgeIds: z.array(z.string().max(64)).max(200) }));
+  const me = c.get("user").id;
+  const medals = new Set((await activeBadges(me)).filter((b) => b.kind === "MEDAL").map((b) => b.id));
+  const hidden = [...new Set(badgeIds)];
+  if (hidden.some((id) => !medals.has(id))) throw new AppError("MEDAL_NOT_OWNED", 400, "You can only take off medals you have");
+  await db.update(users).set({ hiddenMedals: hidden, updatedAt: new Date() }).where(eq(users.id, me));
+  return c.json({ hiddenMedals: hidden });
+});
+
 account.patch("/me/profile", async (c) => {
   const b = await json(
     c,
@@ -789,5 +800,5 @@ function adminRooms(userId: string) {
 async function badgesWithWall(u: typeof users.$inferSelect) {
   const badges = await activeBadges(u.id);
   const owned = new Set(badges.map((b) => b.id));
-  return { badges, pinnedBadges: u.pinnedBadges.filter((id) => owned.has(id)) };
+  return { badges, pinnedBadges: u.pinnedBadges.filter((id) => owned.has(id)), hiddenMedals: u.hiddenMedals.filter((id) => owned.has(id)) };
 }

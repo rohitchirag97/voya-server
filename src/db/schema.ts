@@ -145,6 +145,7 @@ export const users = pgTable(
     interests: text("interests").array().notNull().default(sql`'{}'`), // tags from lib/profileOptions INTERESTS
     // Badges shown on the badge wall at the top of the profile, in order (max 9; only ones still owned show).
     pinnedBadges: text("pinned_badges").array().notNull().default(sql`'{}'`),
+    hiddenMedals: text("hidden_medals").array().notNull().default(sql`'{}'`), // medals they took off (Style): not on their profile or in room chat
     // Profile cover photos (uploads), shown as a slideshow; first is the main one. Max 6 (lib/profileOptions).
     coverUrls: text("cover_urls").array().notNull().default(sql`'{}'`),
     bannedUntil: ts("banned_until"), // status BANNED: when it lifts by itself (null = lifetime)

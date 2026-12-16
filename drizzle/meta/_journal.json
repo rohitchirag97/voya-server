@@ -1093,6 +1093,13 @@
       "when": 1797409732370,
       "tag": "0155_svip_frames_webp",
       "breakpoints": true
+    },
+    {
+      "idx": 156,
+      "version": "7",
+      "when": 1797412407891,
+      "tag": "0156_hidden_medals",
+      "breakpoints": true
     }
   ]
 }

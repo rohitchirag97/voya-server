@@ -5550,6 +5550,16 @@ describe("any artwork", () => {
     expect(prof.badges.find((b: any) => b.id === medal)).toMatchObject({ kind: "MEDAL", name: "Hero 2" });
     expect(prof.badges.find((b: any) => b.id === wide)).toMatchObject({ kind: "BADGE" });
     expect((await api("GET", "/badges", adm.token)).body.find((b: any) => b.id === medal)).toMatchObject({ kind: "MEDAL" });
+    // Taking a medal off (Style): gone from room chat, listed on the profile so it hides there; only owned medals.
+    const { activeBadgeIds } = await import("../src/services/badges");
+    expect((await activeBadgeIds([adm.id])).get(adm.id)).toContain(medal);
+    expect((await api("PUT", "/me/hidden-medals", adm.token, { badgeIds: [wide] })).body.error.code).toBe("MEDAL_NOT_OWNED");
+    expect((await api("PUT", "/me/hidden-medals", adm.token, { badgeIds: [medal] })).body.hiddenMedals).toEqual([medal]);
+    expect((await activeBadgeIds([adm.id])).get(adm.id)).not.toContain(medal);
+    expect((await activeBadgeIds([adm.id])).get(adm.id)).toContain(wide);
+    expect((await api("GET", `/users/${adm.id}`, adm.token)).body.hiddenMedals).toEqual([medal]);
+    await api("PUT", "/me/hidden-medals", adm.token, { badgeIds: [] });
+    expect((await activeBadgeIds([adm.id])).get(adm.id)).toContain(medal);
 
     // Gifts: an SVGA chosen as the icon is the effect; the icon must still be a picture; a picture can be the effect.
     expect((await send(adm.token, "POST", "/admin/gifts", { name: "Only anim", coinPrice: "10", icon: svga() })).body.error.message).toContain("gift box");

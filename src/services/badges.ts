@@ -1,6 +1,6 @@
 import { and, asc, eq, gt, inArray, isNull, or } from "drizzle-orm";
 import { db } from "../db";
-import { badges, userBadges } from "../db/schema";
+import { badges, userBadges, users } from "../db/schema";
 import { AppError } from "../lib/errors";
 import { roleBadgeIds } from "./roles";
 
@@ -35,8 +35,10 @@ export async function activeBadgeIds(userIds: string[], max = 3) {
     .where(and(inArray(userBadges.userId, userIds), eq(badges.enabled, true), or(isNull(userBadges.expiresAt), gt(userBadges.expiresAt, new Date()))))
     .orderBy(asc(badges.sortOrder));
   const kinds = new Map<string, string>(); // badge id -> BADGE / MEDAL, for the per-kind cap (role badges count as badges)
+  const hidden = new Map((await db.select({ id: users.id, hiddenMedals: users.hiddenMedals }).from(users).where(inArray(users.id, userIds))).map((u) => [u.id, u.hiddenMedals]));
   for (const [userId, badgeId] of await roleBadgeIds(userIds)) out.set(userId, [badgeId]); // the role's badge first
   for (const r of rows) {
+    if (r.kind === "MEDAL" && hidden.get(r.userId)?.includes(r.badgeId)) continue; // taken off in Style
     const list = out.get(r.userId) ?? [];
     if (!list.includes(r.badgeId) && list.filter((id) => (kinds.get(id) ?? "BADGE") === r.kind).length < max) list.push(r.badgeId);
     kinds.set(r.badgeId, r.kind);
