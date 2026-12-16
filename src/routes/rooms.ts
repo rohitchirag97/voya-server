@@ -77,6 +77,7 @@ const settingsSchema = z
     noScreenshots: z.boolean(),
     chatMuted: z.boolean(),
     adminsEditProfile: z.boolean(),
+    adminsLock: z.boolean(),
     notice: z.string().trim().max(500),
     privacy: z.enum(["PUBLIC", "LOCKED", "PRIVATE"]),
     password: z.string().regex(/^\d{4}$/, "Password must be 4 digits"),

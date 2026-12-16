@@ -2919,7 +2919,14 @@ describe("room settings", () => {
     cf.append("file", new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, ...new Array(64).fill(0)])], "c.png", { type: "image/png" }));
     expect((await fetch(`${base}/v1/rooms/${roomId}/cover`, { method: "POST", headers: { authorization: `Bearer ${guest.token}` }, body: cf })).status).toBe(403);
     expect((await api("PATCH", `/rooms/${roomId}/settings`, guest.token, { notice: "still fine" })).status).toBe(200); // other settings stay open to admins
-    await api("PATCH", `/rooms/${roomId}/settings`, host.token, { adminsEditProfile: true, notice: "" });
+    // Locking / making private: owner only, unless the owner lets admins.
+    expect(snap0.adminsLock).toBe(false);
+    expect((await api("PATCH", `/rooms/${roomId}/settings`, guest.token, { privacy: "LOCKED", password: "1234" })).body.error.code).toBe("OWNER_ONLY");
+    expect((await api("PATCH", `/rooms/${roomId}/settings`, guest.token, { adminsLock: true })).body.error.code).toBe("OWNER_ONLY");
+    expect((await api("PATCH", `/rooms/${roomId}/settings`, host.token, { adminsLock: true })).body.adminsLock).toBe(true);
+    expect((await api("PATCH", `/rooms/${roomId}/settings`, guest.token, { privacy: "PRIVATE" })).body.privacy).toBe("PRIVATE");
+    expect((await api("PATCH", `/rooms/${roomId}/settings`, guest.token, { privacy: "PUBLIC" })).body.privacy).toBe("PUBLIC");
+    await api("PATCH", `/rooms/${roomId}/settings`, host.token, { adminsEditProfile: true, adminsLock: false, notice: "" });
     await api("DELETE", `/rooms/${roomId}/admins/${guest.id}`, host.token);
 
     const live = nextEvent(sg, "room:state");

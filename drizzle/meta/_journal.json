@@ -1100,6 +1100,13 @@
       "when": 1797412407891,
       "tag": "0156_hidden_medals",
       "breakpoints": true
+    },
+    {
+      "idx": 157,
+      "version": "7",
+      "when": 1797418609640,
+      "tag": "0157_room_admins_lock",
+      "breakpoints": true
     }
   ]
 }

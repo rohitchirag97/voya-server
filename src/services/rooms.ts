@@ -129,6 +129,7 @@ export async function getSnapshot(roomId: string) {
     giftAnimations: true,
     noScreenshots: room.noScreenshots,
     adminsEditProfile: room.adminsEditProfile,
+    adminsLock: room.adminsLock,
     chatMuted: room.chatMuted, // only the owner and admins may write in chat
     chatMutedUserIds: chatMutes.map((m) => m.userId), // people stopped from writing in chat here
     notice: room.notice,
@@ -163,6 +164,7 @@ export type RoomSettings = {
   noScreenshots?: boolean;
   chatMuted?: boolean;
   adminsEditProfile?: boolean;
+  adminsLock?: boolean;
   notice?: string;
   privacy?: RoomPrivacy;
   password?: string; // 4 digits; sets / changes the LOCKED password
@@ -189,7 +191,8 @@ export async function updateSettings(actor: User, roomId: string, settings: Room
     const room = await lockRoom(tx, roomId);
     await assertAdmin(tx, room, actor.id);
     if (room.hostUserId !== actor.id) {
-      if (patch.adminsEditProfile !== undefined) throw new AppError("OWNER_ONLY", 403, "Only the room owner can change this");
+      if (patch.adminsEditProfile !== undefined || patch.adminsLock !== undefined) throw new AppError("OWNER_ONLY", 403, "Only the room owner can change this");
+      if ((patch.privacy !== undefined || password) && !room.adminsLock) throw new AppError("OWNER_ONLY", 403, "Only the room owner can lock the room or make it private");
       if ((patch.title || patch.coverUrl) && !room.adminsEditProfile) throw new AppError("OWNER_ONLY", 403, "The owner has turned off admin changes to the room name and image");
     }
     const privacy = patch.privacy ?? room.privacy;
