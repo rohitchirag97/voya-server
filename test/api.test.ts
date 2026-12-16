@@ -1873,10 +1873,11 @@ describe("staff console and seller wallets", () => {
     expect((await set(u.id, "7777", u.token)).status).toBe(403);
     expect((await set(u.id, "12")).body.error.code).toBe("BAD_SPECIAL_ID");
     expect((await set(u.id, "7777")).body.specialId).toBe("7777");
-    // The badge colour: purple until chosen; shown on the profile; only the five designs.
-    expect((await api("GET", `/users/${u.id}`, v.token)).body.specialIdStyle).toBe("purple");
-    expect((await api("POST", `/admin/users/${u.id}/special-id`, adm.token, { specialId: "7777", style: "red" })).body.specialIdStyle).toBe("red");
-    expect((await api("GET", `/users/${u.id}`, v.token)).body).toMatchObject({ specialId: "7777", specialIdStyle: "red" });
+    // The badge design: violet until chosen; shown on the profile; only the three designs.
+    expect((await api("GET", `/users/${u.id}`, v.token)).body.specialIdStyle).toBe("violet");
+    expect((await api("POST", `/admin/users/${u.id}/special-id`, adm.token, { specialId: "7777", style: "fire" })).body.specialIdStyle).toBe("fire");
+    expect((await api("GET", `/users/${u.id}`, v.token)).body).toMatchObject({ specialId: "7777", specialIdStyle: "fire" });
+    expect((await api("POST", `/admin/users/${u.id}/special-id`, adm.token, { specialId: "7777", style: "red" })).status).toBe(400); // old colours are gone
     expect((await api("POST", `/admin/users/${u.id}/special-id`, adm.token, { specialId: "7777", style: "pink" })).status).toBe(400);
     expect((await set(v.id, "7777")).body.error.code).toBe("SPECIAL_ID_TAKEN");
     expect((await api("GET", "/admin/users?q=7777", adm.token)).body.users[0].userId).toBe(u.id);
