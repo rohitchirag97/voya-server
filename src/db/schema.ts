@@ -124,6 +124,7 @@ export const users = pgTable(
     hideSpecialId: boolean("hide_special_id").notNull().default(false),
     showSeatMedal: boolean("show_seat_medal").notNull().default(true),
     showEntrance: boolean("show_entrance").notNull().default(true), // off: no entry effect or SVIP entrance plays when they join a room
+    showFullEntrance: boolean("show_full_entrance").notNull().default(true), // SVIP: the tier's full-screen entrance plays when they enter (Style > Entry effects)
     // Privacy (Settings > Privacy): let others open my followers/following/friends lists; let others see my online and
     // last-seen status.
     showFollows: boolean("show_follows").notNull().default(true),

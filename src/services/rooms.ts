@@ -810,13 +810,14 @@ export async function joinRoom(user: User, roomId: string, password?: string) {
   });
 
   // Entrance switched off (Style > Entry effects > Off): nothing plays for anyone; noEntry tells the app.
+  // noFullEntry: only the SVIP full-screen entrance is switched off (the banner / mount still plays).
   const entryFx = user.showEntrance ? await entryEffectOf(user) : null;
   if (isNew) {
     const svip = await svipOf(user.id);
     emitToRoom(roomId, "room:participant:joined", {
       roomId,
       roomVersion,
-      user: { userId: user.id, displayName: user.displayName, avatarUrl: user.avatarUrl, svip, entryFx, ...(!user.showEntrance && { noEntry: true }) },
+      user: { userId: user.id, displayName: user.displayName, avatarUrl: user.avatarUrl, svip, entryFx, ...(!user.showEntrance && { noEntry: true }), ...(!user.showFullEntrance && { noFullEntry: true }) },
       role: "AUDIENCE",
       at: new Date(),
     });
@@ -826,7 +827,7 @@ export async function joinRoom(user: User, roomId: string, password?: string) {
   // (their phone isn't listening to the room yet).
   const cpEntrance = isNew ? await (await import("./cp")).cpEntrance(roomId, user) : null; // import here: cp.ts imports this file
   if (cpEntrance) emitToRoom(roomId, "room:cp:entrance", { roomId, ...cpEntrance });
-  return { room: await getSnapshot(roomId), zego: await zegoCredentials(roomId, user.id), entryFx, ...(!user.showEntrance && { noEntry: true }), cpEntrance };
+  return { room: await getSnapshot(roomId), zego: await zegoCredentials(roomId, user.id), entryFx, ...(!user.showEntrance && { noEntry: true }), ...(!user.showFullEntrance && { noFullEntry: true }), cpEntrance };
 }
 
 // The animation of the entry effect someone has on (a prize item; services/items.ts takes it off when it expires).

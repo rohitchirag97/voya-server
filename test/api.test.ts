@@ -510,6 +510,19 @@ describe("svip privacy perks", () => {
     expect((await api("GET", `/users/${vip.id}`, vip.token)).body.showEntrance).toBe(false);
   });
 
+  test("full-screen entrance off: the banner still plays, the app is told to skip the full-screen one", async () => {
+    const a = await liveRoom();
+    const vip = await signup("pfull");
+    await coins(vip.id, 5_00_000);
+    expect((await api("POST", `/rooms/${a.roomId}/join`, vip.token)).body.noFullEntry).toBeUndefined(); // on by default
+    expect((await api("PATCH", "/me/style", vip.token, { showFullEntrance: false })).body.showFullEntrance).toBe(false);
+    const b = await liveRoom();
+    const joined = (await api("POST", `/rooms/${b.roomId}/join`, vip.token)).body;
+    expect(joined.noFullEntry).toBe(true);
+    expect(joined.noEntry).toBeUndefined();
+    expect((await api("GET", `/users/${vip.id}`, vip.token)).body.showFullEntrance).toBe(false);
+  });
+
   test("hidden rank (SVIP4): others see the place but not who; they still see themselves", async () => {
     const shy = await signup("pshy");
     const other = await signup("pother");
