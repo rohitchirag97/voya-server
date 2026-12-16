@@ -1,6 +1,6 @@
 import { teamRoleOf } from "../services/team";
 import { gamesOn } from "../services/flags";
-import { and, asc, count, desc, eq, inArray, isNull, lt, lte, ne, or, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, inArray, isNull, lt, lte, ne, notInArray, or, sql } from "drizzle-orm";
 import { Hono, type Context, type Next } from "hono";
 import { z } from "zod";
 import { db, isUniqueViolation, pgCode } from "../db";
@@ -20,7 +20,7 @@ import { onBlock, relationshipsOf } from "../services/cp";
 import { myFamily } from "../services/families";
 import { pushDm } from "../services/dmPush";
 import { ejectBlocked, findRoomByNumber, refreshOwnerRooms, shownSpecialId, userSummary } from "../services/rooms";
-import { cosmeticMinSvip, isHiddenIdentity, maskHidden, refreshHiddenIdentities, SVIP_PERKS, TOP_TIER, svipOf, svipSql, svipStatus, visibleAvatar, wearable } from "../services/svip";
+import { cosmeticMinSvip, hiddenIdentities, isHiddenIdentity, maskHidden, refreshHiddenIdentities, SVIP_PERKS, TOP_TIER, svipOf, svipSql, svipStatus, visibleAvatar, wearable } from "../services/svip";
 import { claimSpecialId, openVouchers, ownedCosmetics, ownsCosmetic } from "../services/items";
 import { permissionsOf, publicRoles } from "../services/roles";
 import { nameError, normalizeName } from "../lib/displayName";
@@ -402,6 +402,7 @@ account.get("/users/search", async (c) => {
       and(
         or(/^(\d{3}|\d{9})$/.test(q) ? eq(users.publicId, Number(q)) : undefined, eq(users.specialId, q.toUpperCase())),
         or(isNull(users.phone), ne(users.phone, SYSTEM_PHONE)), // the system account can't be found
+        notHidden(c.get("user").id),
       ),
     );
   return c.json({ users: rows, rooms: /^\d{6,9}$/.test(q) ? await findRoomByNumber(Number(q)) : [] });
@@ -506,6 +507,11 @@ async function assertFollowsVisible(id: string, me: string) {
 const pageQuery = z.object({ cursor: z.iso.datetime().optional(), limit: z.coerce.number().int().min(1).max(50).default(30) });
 const iFollow = (me: string) => sql<boolean>`exists(select 1 from ${follows} f2 where f2.follower_id = ${me} and f2.followed_id = ${users.id})`;
 const followsMe = (me: string) => sql<boolean>`exists(select 1 from ${follows} f3 where f3.follower_id = ${users.id} and f3.followed_id = ${me})`;
+// Hide my identity: hidden people are left out of every people list and search (you still find yourself).
+const notHidden = (me: string) => {
+  const ids = [...hiddenIdentities.keys()].filter((id) => id !== me);
+  return ids.length ? notInArray(users.id, ids) : undefined;
+};
 const personCols = (me: string) => ({ ...userSummary, publicId: users.publicId, specialId: shownSpecialId, isFollowing: iFollow(me), followsMe: followsMe(me) });
 const page = <T extends { at: Date }>(rows: T[], limit: number) => ({
   people: rows.slice(0, limit),
@@ -540,7 +546,7 @@ account.get("/users/:userId/followers", async (c) => {
     .select({ ...personCols(c.get("user").id), at: follows.createdAt })
     .from(follows)
     .innerJoin(users, eq(users.id, follows.followerId))
-    .where(and(eq(follows.followedId, id), q.cursor ? lt(follows.createdAt, new Date(q.cursor)) : undefined))
+    .where(and(notHidden(c.get("user").id), eq(follows.followedId, id), q.cursor ? lt(follows.createdAt, new Date(q.cursor)) : undefined))
     .orderBy(desc(follows.createdAt))
     .limit(q.limit + 1);
   return c.json(page(rows, q.limit));
@@ -554,7 +560,7 @@ account.get("/users/:userId/following", async (c) => {
     .select({ ...personCols(c.get("user").id), at: follows.createdAt })
     .from(follows)
     .innerJoin(users, eq(users.id, follows.followedId))
-    .where(and(eq(follows.followerId, id), q.cursor ? lt(follows.createdAt, new Date(q.cursor)) : undefined))
+    .where(and(notHidden(c.get("user").id), eq(follows.followerId, id), q.cursor ? lt(follows.createdAt, new Date(q.cursor)) : undefined))
     .orderBy(desc(follows.createdAt))
     .limit(q.limit + 1);
   return c.json(page(rows, q.limit));
@@ -572,6 +578,7 @@ account.get("/users/:userId/friends", async (c) => {
     .where(
       and(
         eq(follows.followerId, id),
+        notHidden(c.get("user").id),
         sql`exists(select 1 from ${follows} back where back.follower_id = ${follows.followedId} and back.followed_id = ${id})`,
         q.cursor ? lt(follows.createdAt, new Date(q.cursor)) : undefined,
       ),
@@ -606,7 +613,10 @@ account.get("/me/friends", async (c) => {
     .select({ ...userSummary, show: sql<boolean>`(${users.showLastSeen} or ${svipSql} < ${SVIP_PERKS.privacy})` })
     .from(users)
     .where(
-      sql`${users.id} in (select a.followed_id from ${follows} a join ${follows} b on b.follower_id = a.followed_id and b.followed_id = a.follower_id where a.follower_id = ${me})`,
+      and(
+        sql`${users.id} in (select a.followed_id from ${follows} a join ${follows} b on b.follower_id = a.followed_id and b.followed_id = a.follower_id where a.follower_id = ${me})`,
+        notHidden(me),
+      ),
     )
     .orderBy(asc(users.displayName))
     .limit(500);
@@ -622,7 +632,7 @@ account.get("/me/likes", async (c) => {
     .select({ ...personCols(me), at: profileLikes.createdAt })
     .from(profileLikes)
     .innerJoin(users, eq(users.id, profileLikes.likerId))
-    .where(and(eq(profileLikes.likedId, me), q.cursor ? lt(profileLikes.createdAt, new Date(q.cursor)) : undefined))
+    .where(and(eq(profileLikes.likedId, me), notHidden(me), q.cursor ? lt(profileLikes.createdAt, new Date(q.cursor)) : undefined))
     .orderBy(desc(profileLikes.createdAt))
     .limit(q.limit + 1);
   return c.json(page(rows, q.limit));
@@ -635,7 +645,7 @@ account.get("/me/visitors", async (c) => {
     .select({ ...personCols(me), at: profileVisits.lastVisitedAt, visits: profileVisits.visits })
     .from(profileVisits)
     .innerJoin(users, eq(users.id, profileVisits.visitorId))
-    .where(and(eq(profileVisits.visitedId, me), q.cursor ? lt(profileVisits.lastVisitedAt, new Date(q.cursor)) : undefined))
+    .where(and(eq(profileVisits.visitedId, me), notHidden(me), q.cursor ? lt(profileVisits.lastVisitedAt, new Date(q.cursor)) : undefined))
     .orderBy(desc(profileVisits.lastVisitedAt))
     .limit(q.limit + 1);
   return c.json(page(rows, q.limit));

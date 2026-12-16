@@ -13,7 +13,7 @@ describe("hide my identity", () => {
       message: { body: "SVIP6 Shy Raj entered the room", payload: { userId: "u-shy" }, sender: { id: "u-shy", displayName: "Shy Raj" }, createdAt: at },
     };
     const out: any = maskIdentity(payload, hidden, null);
-    expect(out.seats[0]!.occupant).toEqual({ userId: "u-shy", displayName: MYSTERY_NAME, avatarUrl: null, svip: 0, badges: [], frameId: null });
+    expect(out.seats[0]!.occupant).toEqual({ userId: "u-shy", displayName: MYSTERY_NAME, avatarUrl: null, svip: 0, badges: [], frameId: null, mystery: true });
     expect(out.seats[1]).toEqual(payload.seats[1]!);
     expect(out.charisma.totals).toEqual({ "u-2": 10 });
     expect(out.mentionNames).toEqual({ "u-shy": MYSTERY_NAME });

@@ -483,6 +483,18 @@ describe("svip privacy perks", () => {
     for (const path of [`/users/${shy.id}`, `/users/${shy.id}/followers`, `/users/${shy.id}/posts`])
       expect((await api("GET", path, host.token)).body.error.code).toBe("IDENTITY_HIDDEN");
     expect((await api("POST", "/users/cards", host.token, { ids: [shy.id] })).body.profiles[0]).toMatchObject({ displayName: "Mystery User", followers: 0, badges: [], relationships: [] });
+    // Nothing else of theirs shows on the card, and the app is told it's a mystery card.
+    await api("PATCH", "/me/profile", shy.token, { bio: "secret bio", hometown: "Surat" });
+    expect((await api("POST", "/users/cards", host.token, { ids: [shy.id] })).body.profiles[0]).toMatchObject({ mystery: true, bio: null, hometown: null, interests: [], coverUrls: [] });
+    // Left out of people lists and search, for everyone but themselves.
+    await api("POST", `/users/${host.id}/follow`, shy.token);
+    await api("POST", `/users/${shy.id}/follow`, host.token);
+    for (const path of [`/users/${host.id}/followers`, `/users/${host.id}/following`, `/users/${host.id}/friends`])
+      expect((await api("GET", path, host.token)).body.people.map((x: any) => x.userId)).not.toContain(shy.id);
+    expect((await api("GET", "/me/friends", host.token)).body.friends.map((x: any) => x.userId)).not.toContain(shy.id);
+    const shyId = (await api("GET", "/me", shy.token)).body.publicId;
+    expect((await api("GET", `/users/search?q=${shyId}`, host.token)).body.users).toEqual([]);
+    expect((await api("GET", `/users/search?q=${shyId}`, shy.token)).body.users).toHaveLength(1);
     expect((await api("GET", `/users/${shy.id}`, shy.token)).body.displayName).toBe(shy.handle); // their own profile: real
     expect((await api("POST", `/users/${shy.id}/block`, host.token)).status).toBeLessThan(300); // blocking still works
     await api("PATCH", "/me/style", shy.token, { hideIdentity: false });

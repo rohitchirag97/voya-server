@@ -35,6 +35,15 @@ const BLANK: Record<string, unknown> = {
   likes: 0,
   online: false,
   lastSeenAt: null,
+  bio: null,
+  birthday: null,
+  hometown: null,
+  interests: [],
+  coverUrls: [],
+  adminRooms: [],
+  hiddenMedals: [],
+  isFollowing: false,
+  followsMe: false,
 };
 const DROP = ["level", "xp", "specialIdStyle", "week", "entryFx", "charisma", "contribution"];
 
@@ -75,6 +84,7 @@ export function maskIdentity<T>(payload: T, hidden: Map<string, string>, viewer:
     if (id && others.has(id)) {
       for (const [k, x] of Object.entries(BLANK)) if (k in out) out[k] = x;
       for (const k of DROP) delete out[k];
+      out.mystery = true; // the app shows a bare card (name, blank picture) and no role tags for them
     }
     return out;
   };
