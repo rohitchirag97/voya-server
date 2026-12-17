@@ -3388,6 +3388,42 @@ describe("solo mode", () => {
     expect((await emit(sa, "room:seat:claim", { roomId, seatIndex: 3 })).ok).toBe(true);
     await db.execute(sql`delete from songs where id = ${song!.id}`);
   });
+
+  test("claps and gifts for the singer make the song's result card and the night's board", async () => {
+    const { host, roomId } = await liveRoom();
+    const a = await joined(roomId, "soloclapa");
+    const fan = await joined(roomId, "soloclapf");
+    await setCoins(fan.id, 100_000);
+    const [song] = await db.execute<{ id: string }>(sql`insert into songs (title, track, lyrics, duration_ms) values ('Clap Song', 't.mp3', '[00:01.00]la', 60000) returning id`).then((r) => r.rows);
+    const sa = socketFor(a.token);
+    const sf = socketFor(fan.token);
+    await Promise.all([sa, sf].map((x) => new Promise<void>((r) => x.once("connect", () => r()))));
+    await emit(sa, "room:join", { roomId });
+    await api("POST", `/rooms/${roomId}/karaoke`, host.token, { on: true, solo: true });
+    expect((await emit(sa, "karaoke:queue", { roomId, songId: song!.id })).ok).toBe(true);
+    expect((await emit(sa, "room:seat:claim", { roomId, seatIndex: 1 })).ok).toBe(true);
+    const entryId = (await api("GET", `/rooms/${roomId}`, host.token)).body.karaoke.current.id;
+    expect((await emit(sa, "karaoke:started", { roomId, entryId })).ok).toBe(true);
+
+    const heard = new Promise<any>((r) => sa.once("karaoke:clap", r));
+    expect((await emit(sf, "karaoke:clap", { roomId, entryId, n: 4 })).ok).toBe(true);
+    expect(await heard).toMatchObject({ entryId, n: 4, claps: 4 });
+    expect((await emit(sf, "karaoke:clap", { roomId, entryId, n: 50 })).ok).toBe(false); // over the per-message cap
+    const price = ((await api("GET", "/gifts", fan.token)).body as any[]).find((g) => g.id === "chai").coinPrice as number;
+    expect((await api("POST", `/rooms/${roomId}/gifts`, fan.token, { recipientUserId: a.id, giftId: "chai", quantity: 2 }, { "Idempotency-Key": crypto.randomUUID() })).status).toBe(200);
+    expect((await api("POST", `/rooms/${roomId}/gifts`, fan.token, { recipientUserId: host.id, giftId: "chai", quantity: 1 }, { "Idempotency-Key": crypto.randomUUID() })).status).toBe(200); // not the singer
+
+    expect((await emit(sa, "karaoke:finish", { roomId, entryId })).ok).toBe(true);
+    const k = (await api("GET", `/rooms/${roomId}`, host.token)).body.karaoke;
+    expect(k.last).toMatchObject({ entryId, title: "Clap Song", singer: { userId: a.id }, claps: 4, coins: 2 * price });
+    expect(k.last.listeners).toBeGreaterThanOrEqual(3);
+    expect(k.board).toEqual([expect.objectContaining({ userId: a.id, claps: 4, coins: 2 * price, songs: 1 })]);
+    // Switching Solo on again starts a fresh night.
+    await api("POST", `/rooms/${roomId}/karaoke`, host.token, { on: true });
+    await api("POST", `/rooms/${roomId}/karaoke`, host.token, { on: true, solo: true });
+    expect((await api("GET", `/rooms/${roomId}`, host.token)).body.karaoke).toMatchObject({ last: null, board: [] });
+    await db.execute(sql`delete from songs where id = ${song!.id}`);
+  });
 });
 
 describe("live streams", () => {

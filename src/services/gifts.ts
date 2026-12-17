@@ -14,6 +14,7 @@ import { creditGifts } from "./diamonds";
 import { assertCanPlay, gamesOn } from "./flags";
 import { LUCKY_CONTRIBUTION, LUCKY_TOP, rollLucky } from "../lib/luckyGift";
 import { unionAll } from "drizzle-orm/pg-core";
+import { giftCoins as karaokeCoins } from "./karaoke";
 
 export type GiftInput = { recipientUserId: string; giftId: string; quantity: number; fromBag?: boolean }; // fromBag: free, out of the sender's Bag
 type GiftTx = typeof giftTransactions.$inferSelect;
@@ -321,6 +322,7 @@ export async function sendGiftToAllSeated(sender: User, roomId: string, input: G
   await refreshPk(roomId).catch(() => {});
   await refreshLivePk(roomId).catch(() => {});
   for (const t of result.transactions) await awardGift(sender.id, t.recipientId, t.coinsDebited).catch(() => {});
+  for (const t of result.transactions) await karaokeCoins(roomId, t.recipientId, t.coinsDebited);
   await afterMemberGift(sender.id); // family level rewards; never throws
   return { transactions: result.transactions, balance: result.balance, replayed: false };
 }
@@ -425,6 +427,7 @@ export async function sendGift(sender: User, roomId: string, input: GiftInput, i
   await refreshPk(roomId).catch(() => {});
   await refreshLivePk(roomId).catch(() => {});
   await awardGift(sender.id, t.recipientId, t.coinsDebited).catch(() => {}); // CP level points; never fails the gift
+  await karaokeCoins(roomId, t.recipientId, t.coinsDebited); // Solo: counts for the singer's song
   await afterMemberGift(sender.id); // family level rewards; never throws
   return { transaction: t, balance: result.balance, replayed: false };
 }

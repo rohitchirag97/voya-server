@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { add, dropUnseated, emptyState, finish, hasParts, joinDuet, leaveDuet, lrcTimes, PER_PERSON, playNext, READY_MS, remove, RuleError, SLACK_MS, started, timeout, type Entry } from "../src/lib/karaoke";
+import { add, clap, dropUnseated, giftCoins, emptyState, finish, hasParts, joinDuet, leaveDuet, lrcTimes, PER_PERSON, playNext, READY_MS, remove, RuleError, SLACK_MS, started, timeout, type Entry } from "../src/lib/karaoke";
 import { audioExt } from "../src/routes/posts";
 
 // Pure rules: no server, no database.
@@ -100,5 +100,58 @@ describe("karaoke queue", () => {
     expect(audioExt(bytes("\x89PNG\r\n"))).toBeNull();
     expect(hasParts("[00:01.00][A]me\n[00:02.00][B]you")).toBe(true);
     expect(hasParts("[00:01.00]solo song")).toBe(false);
+  });
+});
+
+describe("solo claps, coins and the night's board", () => {
+  const sing = (s: ReturnType<typeof emptyState>, who: string) => {
+    s = add(s, entry(who), T0);
+    return started(s, who, s.current!.id, T0);
+  };
+
+  test("claps and gift coins count only for the song being sung, in Solo", () => {
+    let s = add({ ...emptyState(), solo: true }, entry("a"), T0);
+    expect(clap(s, s.current!.id, 3)).toBe(s); // not started yet
+    s = started(s, "a", s.current!.id, T0);
+    s = clap(s, s.current!.id, 3);
+    s = clap(s, s.current!.id, 99); // capped per message
+    expect(s.current!.claps).toBe(13);
+    expect(clap(s, "other", 1)).toBe(s);
+    s = giftCoins(s, "a", 500);
+    expect(giftCoins(s, "someone-else", 500)).toBe(s);
+    expect(s.current!.coins).toBe(500);
+    const k = add(emptyState(), entry("a"), T0);
+    const ks = started(k, "a", k.current!.id, T0);
+    expect(clap(ks, ks.current!.id, 1)).toBe(ks); // plain Karaoke: no claps
+  });
+
+  test("a sung song leaves a result card and ranks singers by claps + coins", () => {
+    let s = sing({ ...emptyState(), solo: true }, "a");
+    s = giftCoins(clap(s, s.current!.id, 5), "a", 10);
+    s = finish(s, "a", s.current!.id, T0);
+    expect(s.last).toMatchObject({ singer: { userId: "a" }, claps: 5, coins: 10 });
+    s = sing(s, "b");
+    s = giftCoins(s, "b", 100);
+    s = finish(s, "b", s.current!.id, T0);
+    s = sing(s, "a");
+    s = finish(s, "a", s.current!.id, T0);
+    expect(s.board!.map((r) => [r.userId, r.claps + r.coins, r.songs])).toEqual([["b", 100, 1], ["a", 15, 2]]);
+  });
+
+  test("a song skipped before it starts leaves no card", () => {
+    let s = add({ ...emptyState(), solo: true }, entry("a"), T0);
+    s = finish(s, "a", s.current!.id, T0);
+    expect(s.last).toBeUndefined();
+    expect(s.board).toBeUndefined();
+  });
+
+  test("a duet partner shares the song's claps and coins", () => {
+    let s = add({ ...emptyState(), solo: true }, entry("a", true), T0);
+    s = joinDuet(s, s.current!.id, person("p"));
+    s = started(s, "a", s.current!.id, T0);
+    s = giftCoins(clap(s, s.current!.id, 2), "p", 50);
+    s = finish(s, "a", s.current!.id, T0);
+    expect(s.board!.map((r) => r.userId).sort()).toEqual(["a", "p"]);
+    expect(s.board!.every((r) => r.claps === 2 && r.coins === 50)).toBe(true);
   });
 });

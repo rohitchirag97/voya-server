@@ -1,11 +1,12 @@
 import { randomUUID } from "node:crypto";
-import { eq, isNotNull, sql } from "drizzle-orm";
+import { and, eq, isNotNull, isNull, sql } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "../db";
-import { rooms, songs, users, type User } from "../db/schema";
+import { roomParticipants, rooms, songs, users, type User } from "../db/schema";
 import { emitToRoom, io, roomChannel } from "../io";
 import { AppError, toSafeError } from "../lib/errors";
-import { add as addEntry, dropUnseated, emptyState, finish as finishTurn, hasParts, joinDuet as joinEntry, playNext as playNextEntry, leaveDuet as leaveEntry, remove as removeEntry, RuleError, started as startTurn, timeout, type KaraokeState } from "../lib/karaoke";
+import { rateLimit } from "../lib/rateLimit";
+import { add as addEntry, clap as addClaps, dropUnseated, giftCoins as addCoins, emptyState, finish as finishTurn, hasParts, joinDuet as joinEntry, playNext as playNextEntry, leaveDuet as leaveEntry, remove as removeEntry, RuleError, started as startTurn, timeout, type KaraokeState } from "../lib/karaoke";
 import { assertMember, assertRoomAdmin, clearSeats, getRoom, getSeats, systemMessage, userSummary } from "./rooms";
 import { getSong, songLength } from "./songs";
 
@@ -18,6 +19,7 @@ import { getSong, songLength } from "./songs";
 // correct with one server instance; move the clock to a shared scheduler before scaling out.
 
 export const entrySchema = z.object({ entryId: z.string().uuid() });
+export const clapSchema = z.object({ entryId: z.string().uuid(), n: z.number().int().min(1).max(10) });
 export const progressSchema = z.object({ entryId: z.string().uuid(), ms: z.number().int().min(0).max(3_600_000), playing: z.boolean() });
 
 const games = new Map<string, KaraokeState>();
@@ -37,6 +39,11 @@ async function load(roomId: string) {
 
 async function save(roomId: string, s: KaraokeState | null) {
   const before = games.get(roomId)?.current?.id;
+  // A new result card: how many were in the room when the song ended.
+  if (s?.last && s.last.listeners === undefined && s.last.entryId !== games.get(roomId)?.last?.entryId) {
+    const n = await listeners(roomId);
+    s = { ...s, last: { ...s.last, listeners: n } };
+  }
   await db.update(rooms).set({ karaoke: s }).where(eq(rooms.id, roomId));
   if (s) games.set(roomId, s);
   else games.delete(roomId);
@@ -47,6 +54,11 @@ async function save(roomId: string, s: KaraokeState | null) {
   if (c && c.id !== before) await systemMessage(roomId, `🎤 Now singing: ${c.displayName ?? "Someone"}${c.partner ? ` & ${c.partner.displayName ?? "someone"}` : ""} · ${c.title}${c.artist ? ` (${c.artist})` : ""}`, { kind: "KARAOKE", userId: c.userId });
   return s;
 }
+
+const listeners = async (roomId: string) => {
+  const [r] = await db.select({ n: sql<number>`count(*)::int` }).from(roomParticipants).where(and(eq(roomParticipants.roomId, roomId), isNull(roomParticipants.leftAt), eq(roomParticipants.presence, "CONNECTED")));
+  return r?.n ?? 0;
+};
 
 const need = async (roomId: string) => {
   const s = await load(roomId);
@@ -83,7 +95,7 @@ export async function setMode(actor: User, roomId: string, on: boolean, solo = f
   const changed = await serial(roomId, async () => {
     const cur = await load(roomId);
     if (!!cur === on && (!on || !!cur!.solo === solo)) return false;
-    await save(roomId, on ? { ...(cur ?? emptyState()), v: (cur?.v ?? 0) + 1, solo } : null);
+    await save(roomId, on ? { ...(cur ?? emptyState()), v: (cur?.v ?? 0) + 1, solo, last: null, board: [] } : null); // a fresh night's board
     return true;
   });
   const name = solo ? "Solo" : "Karaoke";
@@ -176,6 +188,29 @@ export async function progress(user: User, roomId: string, p: z.infer<typeof pro
   io.to(roomChannel(roomId)).volatile.emit("karaoke:progress", { roomId, ...p });
   return null;
 }
+
+// Solo: a listener's claps (taps batched by the phone). Kept in memory and stored with the next change; everyone gets
+// the new total at once on a light event. Anonymous on purpose: hidden-identity users clap too.
+export async function clap(user: User, roomId: string, p: z.infer<typeof clapSchema>) {
+  rateLimit(`clap:${user.id}`, 10, 2_000);
+  const s = games.get(roomId);
+  if (!s?.solo) return null;
+  await assertMember(roomId, user.id);
+  const n = addClaps(s, p.entryId, p.n);
+  if (n === s) return null;
+  games.set(roomId, n);
+  io.to(roomChannel(roomId)).volatile.emit("karaoke:clap", { roomId, entryId: p.entryId, n: p.n, claps: n.current!.claps });
+  return null;
+}
+
+// Solo: gift coins for whoever is singing count on their song's card and the night's board. Never fails a gift.
+export const giftCoins = (roomId: string, recipientId: string, coins: number) =>
+  serial(roomId, async () => {
+    const s = games.get(roomId);
+    if (!s) return;
+    const n = addCoins(s, recipientId, coins);
+    if (n !== s) await save(roomId, n);
+  }).catch(toSafeError);
 
 // ---------- the clock ----------
 

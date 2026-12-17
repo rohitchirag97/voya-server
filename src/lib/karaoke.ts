@@ -15,9 +15,18 @@ export type Entry = Person & { id: string; songId: string; title: string; artist
 export type KaraokeState = {
   v: number; // bumps on every change, so clients drop stale updates
   queue: Entry[]; // waiting, in order
-  current: (Entry & { startedAt: string | null; deadline: string }) | null;
+  current: (Entry & { startedAt: string | null; deadline: string; claps?: number; coins?: number }) | null; // claps/coins: Solo, during this song
   solo?: boolean; // Solo mode: one stage; only the singer (and a duet partner) is on a seat
+  last?: SongResult | null; // Solo: the song that just ended, for the result card
+  board?: BoardRow[]; // Solo: tonight's top singers (since Solo was switched on), best first
 };
+export type SongResult = { entryId: string; title: string; artist: string; singer: Person; partner: Person | null; claps: number; coins: number; listeners?: number; at: string };
+export type BoardRow = Person & { claps: number; coins: number; songs: number };
+
+export const BOARD_SIZE = 20;
+export const MAX_CLAPS = 10; // one clap message (the phone batches taps)
+// Ranking: a clap counts like a coin.
+export const score = (r: { claps: number; coins: number }) => r.claps + r.coins;
 
 export const MAX_QUEUE = 30;
 export const PER_PERSON = 2; // songs one person may have waiting
@@ -31,9 +40,40 @@ export const emptyState = (v = 0): KaraokeState => ({ v: v + 1, queue: [], curre
 export class RuleError extends Error {}
 
 // The next singer's turn (or nobody's).
+// Solo: a song that was sung (it started) leaves its result card and counts on the board.
 function advance(s: KaraokeState, now: number): KaraokeState {
   const [next, ...queue] = s.queue;
-  return { ...s, v: s.v + 1, queue, current: next ? { ...next, startedAt: null, deadline: iso(now + READY_MS) } : null };
+  return { ...s, ...settle(s, now), v: s.v + 1, queue, current: next ? { ...next, startedAt: null, deadline: iso(now + READY_MS) } : null };
+}
+
+function settle(s: KaraokeState, now: number): Pick<KaraokeState, "last" | "board"> {
+  const c = s.current;
+  if (!s.solo || !c?.startedAt) return {};
+  const claps = c.claps ?? 0, coins = c.coins ?? 0;
+  const singer = { userId: c.userId, displayName: c.displayName, avatarUrl: c.avatarUrl };
+  const board = [...(s.board ?? [])];
+  for (const p of c.partner ? [singer, c.partner] : [singer]) {
+    const i = board.findIndex((r) => r.userId === p.userId);
+    const was = i >= 0 ? board[i]! : { claps: 0, coins: 0, songs: 0 };
+    const row = { ...p, claps: was.claps + claps, coins: was.coins + coins, songs: was.songs + 1 };
+    if (i >= 0) board[i] = row;
+    else board.push(row);
+  }
+  board.sort((a, b) => score(b) - score(a));
+  return { last: { entryId: c.id, title: c.title, artist: c.artist, singer, partner: c.partner, claps, coins, at: iso(now) }, board: board.slice(0, BOARD_SIZE) };
+}
+
+// Solo: listeners' claps and gift coins for whoever is singing (only once the song has started).
+export function clap(s: KaraokeState, entryId: string, n: number): KaraokeState {
+  const c = s.current;
+  if (!s.solo || !c?.startedAt || c.id !== entryId) return s;
+  return { ...s, current: { ...c, claps: (c.claps ?? 0) + Math.max(1, Math.min(MAX_CLAPS, Math.floor(n))) } }; // no v bump: claps go out on their own event
+}
+
+export function giftCoins(s: KaraokeState, recipientId: string, coins: number): KaraokeState {
+  const c = s.current;
+  if (!s.solo || !c?.startedAt || coins <= 0 || (recipientId !== c.userId && recipientId !== c.partner?.userId)) return s;
+  return { ...s, v: s.v + 1, current: { ...c, coins: (c.coins ?? 0) + coins } };
 }
 
 export function add(s: KaraokeState, e: Entry, now: number): KaraokeState {

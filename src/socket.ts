@@ -282,6 +282,7 @@ io.on("connection", (socket: Socket) => {
   handle("carrom:start", (user, p) => carrom.start(user, id(p)));
   handle("carrom:aim", (user, p) => carrom.aim(user, id(p), carrom.aimSchema.parse(p)));
   handle("carrom:shoot", (user, p) => carrom.shoot(user, id(p), carrom.shotSchema.parse(p)));
+  handle("karaoke:clap", (user, p) => karaoke.clap(user, id(p), karaoke.clapSchema.parse(p)));
   handle("karaoke:progress", (user, p) => karaoke.progress(user, id(p), karaoke.progressSchema.parse(p)));
 
   // Rocket (crash) game: one global round at a time.
