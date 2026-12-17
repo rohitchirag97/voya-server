@@ -537,7 +537,7 @@ function render() {
   $('power').classList.toggle('live', live);
   $('spin').classList.toggle('live', live);
   $('hint').textContent = !s || s.phase !== 'playing' || anim ? '' : myTurn()
-    ? (s.inHand ? 'Ball in hand · drag the cue ball, aim, pull the cue' : s.breakShot ? 'Your break · aim, then pull the cue down' : 'Your shot · tap to aim, pull the cue down')
+    ? (s.inHand ? 'Ball in hand · drag the cue ball, aim, pull the cue' : s.breakShot ? 'Your break · aim, then pull the cue down' : 'Your shot · drag to turn the cue, tap a spot to aim at it')
     : `${s.players[s.turn]?.displayName ?? 'Someone'} is shooting`;
   panel();
 }
@@ -602,10 +602,12 @@ cv.addEventListener('pointerdown', (e) => {
   const grab = Math.max(R * 3, 24 / k.s);
   mode = place && (p.x - place.x) ** 2 + (p.y - place.y) ** 2 < grab * grab ? 'place' : 'aim';
   cv.setPointerCapture(e.pointerId);
-  move(p);
+  drag = { from: p, last: p, moved: 0 };
+  if (mode === 'place') move(p);
 });
 cv.addEventListener('pointermove', (e) => mode && move(point(e)));
 cv.addEventListener('pointerup', () => {
+  if (mode === 'aim' && drag && drag.moved * k.s < 8) aimAt(drag.from); // a tap: point the cue at that spot
   if (mode === 'place' && place && !place.ok) { const c = balls.find((b) => b.n === 0); place = { x: c.x, y: c.y, ok: true }; }
   mode = null;
   sendAim();
@@ -614,8 +616,21 @@ function move(p) {
   if (mode === 'place') {
     const x = Math.min(L - R, Math.max(R, p.x)), y = Math.min(W - R, Math.max(R, p.y));
     place = { x, y, ok: canPlace(x, y) };
-  } else aimAt(p);
+  } else turnAim(p);
   sendAim();
+}
+// Dragging anywhere (by the tip side or the butt side) turns the cue around the cue ball, the way the finger goes
+// round it, at a fraction of the finger's speed so fine aiming is easy; far from the ball turns slower still.
+const AIM_GAIN = 0.45;
+let drag = null;
+function turnAim(p) {
+  const c = place ?? balls.find((b) => b.n === 0);
+  const rx = drag.last.x - c.x, ry = drag.last.y - c.y, d = Math.sqrt(rx * rx + ry * ry), mx = p.x - drag.last.x, my = p.y - drag.last.y;
+  drag.moved += Math.sqrt(mx * mx + my * my);
+  drag.last = p;
+  if (d < R) return;
+  const a = ((rx * my - ry * mx) / (d * Math.max(d, 0.3))) * AIM_GAIN, cs = Math.cos(a), sn = Math.sin(a);
+  aim = { dx: aim.dx * cs - aim.dy * sn, dy: aim.dx * sn + aim.dy * cs };
 }
 
 // power: pull the cue back by dragging down the bar, let go to shoot
