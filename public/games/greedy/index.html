@@ -71,6 +71,8 @@
   [hidden] { display: none !important; }
   .ghost { width: 34px; height: 34px; border-radius: 17px; border: 1px solid var(--hair); background: var(--glass); display: grid; place-items: center; color: var(--muted); backdrop-filter: blur(8px); }
   .ghost:active { background: var(--glass-2); color: var(--text); }
+  .autoBtn { flex: none; white-space: nowrap; height: 30px; padding: 0 12px; border-radius: 17px; border: 1px solid var(--hair); background: var(--glass); color: var(--muted); font-weight: 800; font-size: 11.5px; letter-spacing: .08em; backdrop-filter: blur(8px); }
+  .autoBtn[aria-pressed="true"] { color: #241a06; border-color: transparent; background: var(--gold); box-shadow: 0 3px 12px var(--gold-soft); }
 
   /* Recent results */
   .strip { flex: 1; display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; mask-image: linear-gradient(90deg, #000 88%, transparent); }
@@ -221,6 +223,28 @@
   .facts { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 6px; }
   .facts .i { width: 15px; height: 15px; vertical-align: -3px; color: var(--text); }
   .panel-head { display: flex; align-items: center; gap: 10px; }
+  /* Auto setup */
+  .auto-panel { z-index: 5; }
+  .auto-panel h2 { flex: 1; margin: 0; font-size: 16px; font-weight: 600; }
+  .auto-body { flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: none; display: flex; flex-direction: column; gap: 12px; }
+  .auto-body .lead { margin: 0; color: var(--muted); font-size: 13px; }
+  .auto-sec { margin: 4px 0 0; font-size: 10.5px; letter-spacing: .14em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+  .plan { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+  .plan button { position: relative; display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 8px 2px 6px; border-radius: 12px; border: 1px solid var(--hair); background: var(--glass); color: var(--text); font: inherit; }
+  .plan button.on { border-color: var(--gold); background: var(--gold-soft); }
+  .plan .art { width: 40px; height: 40px; }
+  .plan .x { font-size: 11px; color: var(--muted); font-weight: 600; }
+  .plan .amt { min-height: 16px; font-size: 12.5px; font-weight: 700; color: var(--gold); }
+  .auto-chips { display: flex; gap: 6px; }
+  .auto-chips button { flex: 1; height: 36px; border-radius: 999px; border: 1px solid var(--hair); background: var(--glass); color: var(--muted); font: inherit; font-weight: 700; font-size: 13px; }
+  .auto-chips button[aria-pressed="true"] { background: var(--gold); color: #2a1d05; border-color: transparent; }
+  .auto-sum { display: flex; flex-direction: column; gap: 2px; padding: 10px 12px; border-radius: 12px; background: var(--glass); border: 1px solid var(--hair); font-size: 13px; color: var(--muted); }
+  .auto-sum b { color: var(--text); }
+  .auto-actions { display: flex; gap: 8px; padding-bottom: 4px; }
+  .auto-actions button { height: 44px; border-radius: 999px; font: inherit; font-weight: 700; font-size: 14.5px; }
+  .auto-actions .clear { flex: 1; border: 1px solid var(--hair); background: var(--glass); color: var(--muted); }
+  .auto-actions .go { flex: 2; border: 0; background: var(--gold); color: #2a1d05; }
+  .auto-actions .go:disabled { opacity: .4; }
   #panelTitle { flex: 1; margin: 0; font-size: 16px; font-weight: 600; }
   .view { display: flex; flex-direction: column; gap: 6px; flex: 1; min-height: 0; }
   .view[hidden] { display: none; }
@@ -592,6 +616,7 @@
   <!-- Recent winning animals, with the full history one tap away. -->
   <div class="recent">
     <div class="strip" id="strip" role="button" tabindex="0" aria-label="Recent results, newest first. Open history"></div>
+    <button class="autoBtn" id="auto" aria-pressed="false" aria-label="Auto: repeat my bets every round">AUTO</button>
     <button class="ghost" id="openHistory" aria-label="History"><svg class="i"><use href="#i-history"/></svg></button>
   </div>
 
@@ -628,6 +653,25 @@
       <button class="ghost" id="closeHelp" aria-label="Close help"><svg class="i"><use href="#i-close"/></svg></button>
     </div>
     <div class="help-body" id="helpBody"></div>
+  </section>
+
+  <section class="panel auto-panel" id="autoPanel" role="dialog" aria-modal="true" aria-labelledby="autoTitle" inert>
+    <div class="panel-head">
+      <h2 id="autoTitle">Auto bet</h2>
+      <button class="ghost" id="closeAuto" aria-label="Close auto bet"><svg class="i"><use href="#i-close"/></svg></button>
+    </div>
+    <div class="auto-body">
+      <p class="lead">Pick a coin amount, then tap each one you want to bet on. Tap again to add more. These bets are placed for you every round, starting next round.</p>
+      <div class="auto-chips" id="autoChips" role="group" aria-label="Coins per tap"></div>
+      <div class="plan" id="plan"></div>
+      <p class="auto-sec">Rounds</p>
+      <div class="periods" id="autoRounds" role="tablist" aria-label="Number of rounds"></div>
+      <div class="auto-sum" id="autoSum"></div>
+    </div>
+    <div class="auto-actions">
+      <button class="clear" id="autoClear">Clear</button>
+      <button class="go" id="autoGo">Start auto</button>
+    </div>
   </section>
 
   <section class="panel" id="panel" role="dialog" aria-modal="true" aria-label="Leaderboard and history" inert>
@@ -801,7 +845,96 @@ function startRound(r, serverNow) {
   $('comet')?.classList.remove('on'); $('center')?.classList.remove('hurry');
   hideResult();
   renderBets();
+  if (auto) placeAuto();
 }
+
+// ---------- Auto ----------
+// AUTO opens a setup page over the game: the player picks coins per animal and how many rounds, then starts it. From the
+// next round on, those bets are placed at the start of every round until the rounds run out, AUTO is tapped again, a
+// bet fails (e.g. not enough coins), or the game is closed; it keeps going while minimized.
+const AUTO_ROUNDS = [5, 10, 20, 50, 100];
+let auto = false, autoBets = {}, autoLeft = 0, autoFrom = 0, lastBets = {};
+let plan = {}, planChip = 0, planRounds = 10;
+function setAuto(on) {
+  auto = on;
+  if (!on) autoLeft = 0;
+  $('auto').setAttribute('aria-pressed', String(on));
+  $('auto').textContent = on ? `AUTO ${autoLeft}` : 'AUTO';
+  $('auto').setAttribute('aria-label', on ? `Auto on, ${autoLeft} rounds left. Tap to stop` : 'Auto bet');
+}
+async function placeAuto() {
+  const id = round?.roundId;
+  if (!id || id < autoFrom) return; // started mid-round: wait for the next one
+  autoLeft--; setAuto(true);
+  for (const [item, amount] of Object.entries(autoBets)) {
+    if (!auto || phase !== 'betting' || round?.roundId !== id) return;
+    // Never retried: a timed-out bet may still have gone through.
+    const r = await socket.timeout(8000).emitWithAck('greedy:bet', { roundId: id, item: Number(item), amount }).catch(() => null);
+    if (!r?.ok) {
+      setAuto(false);
+      return toast(!r ? 'Connection is slow. Auto stopped' : r.error.code === 'INSUFFICIENT_COINS' ? 'Not enough coins. Auto stopped' : `${r.error.message}. Auto stopped`);
+    }
+    myBets[item] = r.data.itemTotal; $('balance').textContent = num(r.data.balance); renderBets(); floatText(tiles[item], `+${fmt(amount)}`);
+  }
+  if (!auto) return;
+  sound.coin();
+  if (autoLeft <= 0) { setAuto(false); toast('Auto finished: last round placed'); }
+}
+const planTotal = () => Object.values(plan).reduce((s, v) => s + v, 0);
+function renderPlan() {
+  $('autoChips').innerHTML = '';
+  CHIPS.forEach((v, i) => {
+    const b = document.createElement('button'); b.textContent = fmt(v); b.setAttribute('aria-pressed', String(i === planChip));
+    b.onclick = () => { planChip = i; renderPlan(); };
+    $('autoChips').append(b);
+  });
+  $('plan').innerHTML = '';
+  for (const id of RING_ITEMS) {
+    const it = items[id], v = plan[id] ?? 0;
+    const b = document.createElement('button'); b.className = v ? 'on' : '';
+    b.setAttribute('aria-label', `${it.name}, pays ${it.mult} times${v ? `, ${num(v)} coins` : ''}. Tap to add ${num(CHIPS[planChip])}`);
+    b.innerHTML = `${art(id)}<span class="x">×${it.mult}</span><span class="amt">${v ? fmt(v) : ''}</span>`;
+    b.onclick = () => {
+      const next = v + CHIPS[planChip];
+      if (next > maxBet) return toast(`At most ${num(maxBet)} coins on one per round`);
+      plan[id] = next; renderPlan();
+    };
+    $('plan').append(b);
+  }
+  $('autoRounds').innerHTML = '';
+  for (const n of AUTO_ROUNDS) {
+    const b = document.createElement('button'); b.setAttribute('role', 'tab'); b.textContent = String(n);
+    b.setAttribute('aria-selected', String(n === planRounds));
+    b.onclick = () => { planRounds = n; renderPlan(); };
+    $('autoRounds').append(b);
+  }
+  const t = planTotal();
+  $('autoSum').innerHTML = t
+    ? `<span>Every round: <b>${num(t)}</b> coins</span><span>${planRounds} rounds: up to <b>${num(t * planRounds)}</b> coins</span>`
+    : '<span>Tap a picture above to add coins to it.</span>';
+  $('autoGo').disabled = !t;
+}
+function openAuto() {
+  const from = Object.keys(autoBets).length ? autoBets : Object.keys(myBets).length ? myBets : lastBets;
+  plan = { ...from };
+  renderPlan();
+  $('autoPanel').inert = false; $('autoPanel').classList.add('show'); $('closeAuto').focus();
+}
+function closeAuto() { $('autoPanel').classList.remove('show'); $('autoPanel').inert = true; }
+$('auto').onclick = () => {
+  if (auto) { setAuto(false); return toast('Auto off'); }
+  if (!items.length) return;
+  openAuto();
+};
+$('closeAuto').onclick = closeAuto;
+$('autoClear').onclick = () => { plan = {}; renderPlan(); };
+$('autoGo').onclick = () => {
+  if (!planTotal()) return;
+  autoBets = Object.fromEntries(Object.entries(plan).filter(([, v]) => v > 0));
+  autoLeft = planRounds; autoFrom = (round?.roundId ?? 0) + 1; // from the very next round
+  setAuto(true); closeAuto();
+  toast(`Auto on: ${num(planTotal())} coins a round for ${planRounds} rounds, from next round`);
+};
 
 // Countdown ticks off server time so every phone shows the same number.
 setInterval(() => {
@@ -1181,6 +1314,7 @@ socket.on('greedy:result', async (r) => {
   if (mine) $('balance').textContent = num(mine.balance);
   pendingWin = null;
   const myStake = Object.values(myBets).reduce((s, v) => s + v, 0);
+  if (myStake) lastBets = { ...myBets }; // what AUTO repeats when turned on between rounds
   if (panelOpen()) {
     if (mine) toast(`${o.name}! You won +${num(mine.payout)}`);
     if (tab === 'today') loadToday(); // keep an open sheet fresh instead of covering it
