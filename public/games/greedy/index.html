@@ -238,6 +238,10 @@
   .auto-chips { display: flex; gap: 6px; }
   .auto-chips button { flex: 1; height: 36px; border-radius: 999px; border: 1px solid var(--hair); background: var(--glass); color: var(--muted); font: inherit; font-weight: 700; font-size: 13px; }
   .auto-chips button[aria-pressed="true"] { background: var(--gold); color: #2a1d05; border-color: transparent; }
+  .auto-chips input { flex: 1.3; min-width: 0; height: 36px; border-radius: 999px; border: 1px solid var(--hair); background: var(--glass); color: var(--text); font: inherit; font-weight: 700; font-size: 13px; text-align: center; outline: 0; -moz-appearance: textfield; }
+  .auto-chips input.on { border-color: var(--gold); box-shadow: inset 0 0 0 1px var(--gold); }
+  .auto-chips input::placeholder { color: var(--faint); font-weight: 600; }
+  .auto-chips input::-webkit-outer-spin-button, .auto-chips input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
   .auto-sum { display: flex; flex-direction: column; gap: 2px; padding: 10px 12px; border-radius: 12px; background: var(--glass); border: 1px solid var(--hair); font-size: 13px; color: var(--muted); }
   .auto-sum b { color: var(--text); }
   .auto-actions { display: flex; gap: 8px; padding-bottom: 4px; }
@@ -661,7 +665,7 @@
       <button class="ghost" id="closeAuto" aria-label="Close auto bet"><svg class="i"><use href="#i-close"/></svg></button>
     </div>
     <div class="auto-body">
-      <p class="lead">Pick a coin amount, then tap each one you want to bet on. Tap again to add more. These bets are placed for you every round, starting next round.</p>
+      <p class="lead">Pick a coin amount (or type your own), then tap each one you want to bet on. Tap again to add more. These bets are placed for you every round, starting next round.</p>
       <div class="auto-chips" id="autoChips" role="group" aria-label="Coins per tap"></div>
       <div class="plan" id="plan"></div>
       <p class="auto-sec">Rounds</p>
@@ -881,21 +885,40 @@ async function placeAuto() {
   if (autoLeft <= 0) { setAuto(false); toast('Auto finished: last round placed'); }
 }
 const planTotal = () => Object.values(plan).reduce((s, v) => s + v, 0);
-function renderPlan() {
+// Coins per tap: a preset, or the custom field (planChip === CHIPS.length). null (with a toast) when custom isn't valid.
+function planAmount() {
+  if (planChip < CHIPS.length) return CHIPS[planChip];
+  const v = Number($('autoCustom').value);
+  if (!Number.isInteger(v) || v < 1 || v > maxBet) { toast(`Enter a whole number from 1 to ${num(maxBet)}`); return null; }
+  return v;
+}
+function buildAutoChips() {
   $('autoChips').innerHTML = '';
   CHIPS.forEach((v, i) => {
-    const b = document.createElement('button'); b.textContent = fmt(v); b.setAttribute('aria-pressed', String(i === planChip));
+    const b = document.createElement('button'); b.textContent = fmt(v);
     b.onclick = () => { planChip = i; renderPlan(); };
     $('autoChips').append(b);
   });
+  const c = document.createElement('input');
+  Object.assign(c, { id: 'autoCustom', type: 'number', inputMode: 'numeric', min: '1', max: String(maxBet), step: '1', placeholder: 'Custom' });
+  c.setAttribute('aria-label', `Custom amount, 1 to ${num(maxBet)}`);
+  c.addEventListener('focus', () => { planChip = CHIPS.length; renderPlan(); });
+  $('autoChips').append(c);
+}
+function renderPlan() {
+  if (!$('autoCustom')) buildAutoChips();
+  [...$('autoChips').querySelectorAll('button')].forEach((b, i) => b.setAttribute('aria-pressed', String(i === planChip)));
+  $('autoCustom').classList.toggle('on', planChip === CHIPS.length);
   $('plan').innerHTML = '';
   for (const id of RING_ITEMS) {
     const it = items[id], v = plan[id] ?? 0;
     const b = document.createElement('button'); b.className = v ? 'on' : '';
-    b.setAttribute('aria-label', `${it.name}, pays ${it.mult} times${v ? `, ${num(v)} coins` : ''}. Tap to add ${num(CHIPS[planChip])}`);
+    b.setAttribute('aria-label', `${it.name}, pays ${it.mult} times${v ? `, ${num(v)} coins` : ''}. Tap to add coins`);
     b.innerHTML = `${art(id)}<span class="x">×${it.mult}</span><span class="amt">${v ? fmt(v) : ''}</span>`;
     b.onclick = () => {
-      const next = v + CHIPS[planChip];
+      const add = planAmount();
+      if (add === null) return;
+      const next = v + add;
       if (next > maxBet) return toast(`At most ${num(maxBet)} coins on one per round`);
       plan[id] = next; renderPlan();
     };
