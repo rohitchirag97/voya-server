@@ -1631,6 +1631,8 @@ export const songs = pgTable("songs", {
   lyrics: text("lyrics").notNull(),
   durationMs: integer("duration_ms"), // from the last lyric line when not given
   enabled: boolean("enabled").notNull().default(true),
+  // Added by a user and waiting for staff approval (hidden until then: enabled stays false). Approving or hiding it clears this.
+  pending: boolean("pending").notNull().default(false),
   plays: integer("plays").notNull().default(0),
   uploadedBy: uuid("uploaded_by").references(() => users.id, { onDelete: "set null" }), // who added it (null: older songs, or the account is gone)
   createdAt: createdAt(),

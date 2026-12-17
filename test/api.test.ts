@@ -5317,7 +5317,7 @@ describe("give to user", () => {
     expect(req).toMatchObject({ id: va.id, specialId: "0000", userId: a.id });
     // The sidebar's waiting counts: only the queues each person decides.
     expect((await api("GET", "/admin/waiting", boss.token)).body.specialIds).toBe(1);
-    expect((await api("GET", "/admin/waiting", setter.token)).body).toEqual({ specialIds: 0, sellers: 0, withdrawals: 0, team: 0 });
+    expect((await api("GET", "/admin/waiting", setter.token)).body).toEqual({ specialIds: 0, sellers: 0, withdrawals: 0, team: 0, songs: 0 });
     expect((await api("GET", "/admin/waiting", a.token)).status).toBe(403);
 
     // Rejected: back to a voucher to use, with a message in their inbox.
@@ -5998,8 +5998,30 @@ describe("song uploads (website Add songs page)", () => {
     const added = await upload(fan.token, "Fan Song");
     expect(added.status).toBe(201);
     expect((await api("GET", "/song-uploads", fan.token)).body.songs.map((s: any) => s.title)).toEqual(["Fan Song"]);
+    // It waits for approval: hidden from the app, counted for staff, until it's shown (approved) or hidden (turned down).
+    expect(added.body.pending).toBe(true);
     const listed = (await api("GET", "/admin/songs", boss.token)).body.songs.find((s: any) => s.songId === added.body.songId);
-    expect(listed).toMatchObject({ enabled: true, uploadedBy: { displayName: expect.any(String), publicId: expect.any(Number) } });
+    expect(listed).toMatchObject({ enabled: false, pending: true, uploadedBy: { displayName: expect.any(String), publicId: expect.any(Number) } });
+    expect((await api("GET", "/songs?q=Fan%20Song", fan.token)).body.songs).toEqual([]);
+    expect((await api("GET", "/admin/waiting", boss.token)).body.songs).toBeGreaterThanOrEqual(1);
+    const decide = (songId: string, enabled: boolean) => {
+      const f = new FormData();
+      f.append("enabled", String(enabled));
+      return fetch(`${base}/v1/admin/songs/${songId}`, { method: "PATCH", headers: { authorization: `Bearer ${boss.token}` }, body: f });
+    };
+    expect((await decide(added.body.songId, true)).status).toBe(200);
+    expect((await api("GET", "/song-uploads", fan.token)).body.songs[0]).toMatchObject({ enabled: true, pending: false });
+    expect((await api("GET", "/songs?q=Fan%20Song", fan.token)).body.songs.map((s: any) => s.title)).toEqual(["Fan Song"]);
+    const turnedDown = await upload(fan.token, "Fan Song Two");
+    expect((await decide(turnedDown.body.songId, false)).status).toBe(200);
+    expect((await api("GET", "/song-uploads", fan.token)).body.songs[0]).toMatchObject({ title: "Fan Song Two", enabled: false, pending: false });
+    // Song approval set to automatic: user songs go in at once.
+    expect((await api("POST", "/admin/features/song-approval", boss.token, { enabled: true })).body).toEqual({ songAutoApprove: true });
+    expect((await api("GET", "/admin/features", boss.token)).body.songAutoApprove).toBe(true);
+    const direct = await upload(fan.token, "Direct Song");
+    expect(direct.body.pending).toBe(false);
+    expect((await api("GET", "/songs?q=Direct%20Song", fan.token)).body.songs.map((s: any) => s.title)).toEqual(["Direct Song"]);
+    await api("POST", "/admin/features/song-approval", boss.token, { enabled: false });
 
     await api("POST", `/admin/users/${fan.id}/song-uploader`, boss.token, { on: false });
     expect((await upload(fan.token, "Again")).status).toBe(403);

@@ -2,7 +2,7 @@ import { eq, ilike, or, sql } from "drizzle-orm";
 import { Hono, type Context } from "hono";
 import { z } from "zod";
 import { db } from "../db";
-import { coinSellers, teamMembers, users, walletAccounts, withdrawals, SPECIAL_ID_STYLES } from "../db/schema";
+import { coinSellers, songs, teamMembers, users, walletAccounts, withdrawals, SPECIAL_ID_STYLES } from "../db/schema";
 import { PERMISSIONS, type Permission } from "../lib/permissions";
 import { decideSpecialId, deductFromUser, listItems, ownedByUsers, specialIdRequests, specialIdWaitingCount } from "../services/items";
 import { assignRole, createRole, deleteRole, listRoles, permissionsOf, requireAnyStaff, requirePerm, updateRole } from "../services/roles";
@@ -16,7 +16,7 @@ import * as cash from "../services/cash";
 import { analytics } from "../services/analytics";
 import { gameProfit, profitQuery } from "../services/gameProfit";
 import { purchases, purchasesCsv, purchasesQuery } from "../services/purchases";
-import { freeSongsOn, gamesOn, setFreeSongsOn, setGamesOn } from "../services/flags";
+import { freeSongsOn, gamesOn, setFreeSongsOn, setGamesOn, setSongsAutoApproveOn, songsAutoApproveOn } from "../services/flags";
 import { coinLedger, coinLedgerCsv, ledgerQuery } from "../services/coinAudit";
 import * as giftAdmin from "../services/giftAdmin";
 import * as songAdmin from "../services/songs";
@@ -169,13 +169,14 @@ admin.delete("/admin/v-tags/:id", requirePerm("vTags.manage"), async (c) => c.js
 admin.get("/admin/waiting", async (c) => {
   const mine = await permissionsOf(c.get("user"));
   const n = (perm: Permission, q: () => Promise<number>) => (mine.includes(perm) ? q() : 0);
-  const [specialIds, sellers, payouts, team] = await Promise.all([
+  const [specialIds, sellers, payouts, team, songsWaiting] = await Promise.all([
     n("specialId.approve", specialIdWaitingCount),
     n("sellers.manage", () => db.$count(coinSellers, eq(coinSellers.status, "PENDING"))),
     n("withdrawals.decide", () => db.$count(withdrawals, eq(withdrawals.status, "PENDING"))),
     n("team.approve", () => db.$count(teamMembers, eq(teamMembers.status, "PENDING"))),
+    n("songs.manage", () => db.$count(songs, eq(songs.pending, true))),
   ]);
-  return c.json({ specialIds, sellers, withdrawals: payouts, team });
+  return c.json({ specialIds, sellers, withdrawals: payouts, team, songs: songsWaiting });
 });
 
 admin.get("/admin/special-id-requests", requirePerm("specialId.approve"), async (c) => c.json({ requests: await specialIdRequests() }));
@@ -233,7 +234,12 @@ admin.get("/admin/analytics", requirePerm("analytics.view"), async (c) => c.json
 admin.get("/admin/game-profit", requirePerm("games.profit"), async (c) => c.json(await gameProfit(profitQuery.parse(c.req.query()))));
 
 // Feature switches: the coin games (all of them together) on or off for everyone.
-admin.get("/admin/features", requirePerm("features.manage"), async (c) => c.json({ games: await gamesOn(), freeSongUpload: await freeSongsOn() }));
+admin.get("/admin/features", requirePerm("features.manage"), async (c) => c.json({ games: await gamesOn(), freeSongUpload: await freeSongsOn(), songAutoApprove: await songsAutoApproveOn() }));
+// Song approval: songs users add go into the app at once (on), or wait for staff approval in Karaoke songs (off).
+admin.post("/admin/features/song-approval", requirePerm("features.manage"), async (c) => {
+  const { enabled } = await json(c, z.object({ enabled: z.boolean() }));
+  return c.json(await setSongsAutoApproveOn(enabled, c.get("user").id));
+});
 // Free song upload: everyone may add karaoke songs on the website, not only song uploaders.
 admin.post("/admin/features/free-songs", requirePerm("features.manage"), async (c) => {
   const { enabled } = await json(c, z.object({ enabled: z.boolean() }));
@@ -396,7 +402,9 @@ admin.post("/song-uploads", requireAuth, async (c) => {
   rateLimit(`songs:upload:${user.id}`, 20, 3_600_000); // 20 songs an hour
   const { fields, files } = await songForm(c);
   if (!fields.title || !fields.lyrics) throw new AppError("VALIDATION_ERROR", 400, "A song needs a title and lyrics");
-  return c.json(await songAdmin.createSong(user, { ...fields, enabled: true, title: fields.title, lyrics: fields.lyrics }, files), 201);
+  // Staff songs go in at once; everyone else's wait for approval unless Song approval is set to automatic.
+  const pending = (await songAdmin.uploadAccess(user)) !== "staff" && !(await songsAutoApproveOn());
+  return c.json({ ...(await songAdmin.createSong(user, { ...fields, enabled: true, pending, title: fields.title, lyrics: fields.lyrics }, files)), pending }, 201);
 });
 
 admin.post("/admin/songs", requirePerm("songs.manage"), async (c) => {

@@ -1135,6 +1135,13 @@
       "when": 1797498297325,
       "tag": "0161_video_covers",
       "breakpoints": true
+    },
+    {
+      "idx": 162,
+      "version": "7",
+      "when": 1797503121816,
+      "tag": "0162_song_approval",
+      "breakpoints": true
     }
   ]
 }

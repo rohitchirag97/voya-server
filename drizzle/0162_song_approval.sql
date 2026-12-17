@@ -1,0 +1,1 @@
+ALTER TABLE "songs" ADD COLUMN "pending" boolean DEFAULT false NOT NULL;

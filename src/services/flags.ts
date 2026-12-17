@@ -50,6 +50,19 @@ export async function freeSongsOn() {
   const [row] = await db.select({ enabled: featureFlags.enabled }).from(featureFlags).where(eq(featureFlags.key, FREE_SONGS));
   return !!row?.enabled;
 }
+// "songs.autoApprove": songs users add go into the app at once. Off (the default): they wait for staff approval.
+export const SONGS_AUTO_APPROVE = "songs.autoApprove";
+export async function songsAutoApproveOn() {
+  const [row] = await db.select({ enabled: featureFlags.enabled }).from(featureFlags).where(eq(featureFlags.key, SONGS_AUTO_APPROVE));
+  return !!row?.enabled;
+}
+export async function setSongsAutoApproveOn(enabled: boolean, by: string) {
+  await db
+    .insert(featureFlags)
+    .values({ key: SONGS_AUTO_APPROVE, enabled, updatedBy: by })
+    .onConflictDoUpdate({ target: featureFlags.key, set: { enabled, updatedBy: by, updatedAt: new Date() } });
+  return { songAutoApprove: enabled };
+}
 export async function setFreeSongsOn(enabled: boolean, by: string) {
   await db
     .insert(featureFlags)

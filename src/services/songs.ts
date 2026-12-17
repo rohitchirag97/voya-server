@@ -62,7 +62,7 @@ export async function songDetail(songId: string) {
 
 // ---------- admin ----------
 
-export type SongFields = { title?: string; artist?: string; durationMs?: number | null; enabled?: boolean; lyrics?: string };
+export type SongFields = { title?: string; artist?: string; durationMs?: number | null; enabled?: boolean; pending?: boolean; lyrics?: string };
 export type SongFiles = { track?: File; original?: File; cover?: File };
 
 function checkLyrics(lyrics: string) {
@@ -77,7 +77,7 @@ export async function listAll() {
     .leftJoin(uploader, eq(uploader.id, songs.uploadedBy))
     .orderBy(desc(songs.createdAt));
   return {
-    songs: rows.map(({ s, by }) => ({ ...card(s), enabled: s.enabled, plays: s.plays, givenDurationMs: s.durationMs, track: file(s.track), original: file(s.original), lyrics: s.lyrics, createdAt: s.createdAt, uploadedBy: by?.publicId ? by : null })),
+    songs: rows.map(({ s, by }) => ({ ...card(s), enabled: s.enabled, pending: s.pending, plays: s.plays, givenDurationMs: s.durationMs, track: file(s.track), original: file(s.original), lyrics: s.lyrics, createdAt: s.createdAt, uploadedBy: by?.publicId ? by : null })),
   };
 }
 
@@ -96,7 +96,7 @@ export async function assertCanUpload(user: User) {
 // The songs this person added, newest first.
 export async function mySongs(userId: string) {
   const rows = await db.select().from(songs).where(eq(songs.uploadedBy, userId)).orderBy(desc(songs.createdAt)).limit(200);
-  return { songs: rows.map((s) => ({ ...card(s), enabled: s.enabled, plays: s.plays, createdAt: s.createdAt })) };
+  return { songs: rows.map((s) => ({ ...card(s), enabled: s.enabled, pending: s.pending, plays: s.plays, createdAt: s.createdAt })) };
 }
 
 export async function createSong(actor: User, f: SongFields & { title: string; lyrics: string }, files: SongFiles) {
@@ -109,7 +109,8 @@ export async function createSong(actor: User, f: SongFields & { title: string; l
       artist: f.artist ?? "",
       lyrics: f.lyrics,
       durationMs: f.durationMs ?? null,
-      enabled: f.enabled ?? true,
+      enabled: !f.pending && (f.enabled ?? true),
+      pending: !!f.pending,
       track: await storeAudio(files.track),
       original: files.original ? await storeAudio(files.original) : null,
       cover: files.cover ? (await store(files.cover, ["image"])).name : null,
@@ -121,7 +122,8 @@ export async function createSong(actor: User, f: SongFields & { title: string; l
 
 export async function updateSong(_actor: User, songId: string, f: SongFields, files: SongFiles) {
   if (f.lyrics !== undefined) checkLyrics(f.lyrics);
-  const patch: Partial<typeof songs.$inferInsert> = { ...f };
+  // Showing or hiding a waiting song is the decision on it: approved, or turned down (stays hidden).
+  const patch: Partial<typeof songs.$inferInsert> = { ...f, ...(f.enabled !== undefined && { pending: false }) };
   if (files.track) patch.track = await storeAudio(files.track);
   if (files.original) patch.original = await storeAudio(files.original);
   if (files.cover) patch.cover = (await store(files.cover, ["image"])).name;
