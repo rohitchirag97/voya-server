@@ -410,6 +410,9 @@ export async function claimSpecialId(userId: string, voucherId: string, raw: str
   return { specialId, pending: true, expiresAt: null };
 }
 
+// How many picks wait for approval (the panel's sidebar count).
+export const specialIdWaitingCount = () => db.$count(specialIdVouchers, waiting);
+
 // Admin panel > Special IDs: picks waiting for approval, oldest first.
 export const specialIdRequests = () =>
   db

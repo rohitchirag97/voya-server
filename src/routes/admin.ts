@@ -2,10 +2,10 @@ import { eq, ilike, or, sql } from "drizzle-orm";
 import { Hono, type Context } from "hono";
 import { z } from "zod";
 import { db } from "../db";
-import { coinSellers, users, walletAccounts, SPECIAL_ID_STYLES } from "../db/schema";
-import { PERMISSIONS } from "../lib/permissions";
-import { decideSpecialId, deductFromUser, listItems, ownedByUsers, specialIdRequests } from "../services/items";
-import { assignRole, createRole, deleteRole, listRoles, requireAnyStaff, requirePerm, updateRole } from "../services/roles";
+import { coinSellers, teamMembers, users, walletAccounts, withdrawals, SPECIAL_ID_STYLES } from "../db/schema";
+import { PERMISSIONS, type Permission } from "../lib/permissions";
+import { decideSpecialId, deductFromUser, listItems, ownedByUsers, specialIdRequests, specialIdWaitingCount } from "../services/items";
+import { assignRole, createRole, deleteRole, listRoles, permissionsOf, requireAnyStaff, requirePerm, updateRole } from "../services/roles";
 import { io, userChannel } from "../io";
 import { json, requireAuth, schemas, type Env } from "../http";
 import * as chat from "../services/chat";
@@ -165,6 +165,19 @@ admin.delete("/admin/v-tags/:id", requirePerm("vTags.manage"), async (c) => c.js
 
 // Staff only: a 3-digit official ID (100-999) in place of the 9-digit one, or null for a regular 9-digit ID again.
 // Special IDs people picked with a voucher: they wait here for approval.
+// The panel's sidebar: how many things wait for this person's decision, only in the queues their role decides (0 otherwise).
+admin.get("/admin/waiting", async (c) => {
+  const mine = await permissionsOf(c.get("user"));
+  const n = (perm: Permission, q: () => Promise<number>) => (mine.includes(perm) ? q() : 0);
+  const [specialIds, sellers, payouts, team] = await Promise.all([
+    n("specialId.approve", specialIdWaitingCount),
+    n("sellers.manage", () => db.$count(coinSellers, eq(coinSellers.status, "PENDING"))),
+    n("withdrawals.decide", () => db.$count(withdrawals, eq(withdrawals.status, "PENDING"))),
+    n("team.approve", () => db.$count(teamMembers, eq(teamMembers.status, "PENDING"))),
+  ]);
+  return c.json({ specialIds, sellers, withdrawals: payouts, team });
+});
+
 admin.get("/admin/special-id-requests", requirePerm("specialId.approve"), async (c) => c.json({ requests: await specialIdRequests() }));
 admin.post("/admin/special-id-requests/:id/decision", requirePerm("specialId.approve"), async (c) => {
   const b = await json(c, z.object({ approve: z.boolean(), note: z.string().trim().max(200).nullable().optional() }));

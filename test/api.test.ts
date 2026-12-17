@@ -5267,6 +5267,10 @@ describe("give to user", () => {
     expect((await api("POST", `/admin/special-id-requests/${va.id}/decision`, setter.token, { approve: true })).status).toBe(403);
     const [req] = (await api("GET", "/admin/special-id-requests", boss.token)).body.requests;
     expect(req).toMatchObject({ id: va.id, specialId: "0000", userId: a.id });
+    // The sidebar's waiting counts: only the queues each person decides.
+    expect((await api("GET", "/admin/waiting", boss.token)).body.specialIds).toBe(1);
+    expect((await api("GET", "/admin/waiting", setter.token)).body).toEqual({ specialIds: 0, sellers: 0, withdrawals: 0, team: 0 });
+    expect((await api("GET", "/admin/waiting", a.token)).status).toBe(403);
 
     // Rejected: back to a voucher to use, with a message in their inbox.
     expect((await api("POST", `/admin/special-id-requests/${va.id}/decision`, boss.token, { approve: false, note: "Reserved" })).body.ok).toBe(true);
@@ -5280,6 +5284,7 @@ describe("give to user", () => {
     expect(me).toMatchObject({ specialId: "KING7", vouchers: [] });
     expect(new Date(me.specialIdExpiresAt).getTime()).toBeGreaterThan(Date.now() + 29 * 86_400_000);
     expect((await api("GET", "/admin/special-id-requests", boss.token)).body.requests).toEqual([]);
+    expect((await api("GET", "/admin/waiting", boss.token)).body.specialIds).toBe(0);
   });
 
   test("a Special ID voucher needs the Set Special IDs switch too, not just Give to user", async () => {
