@@ -6,9 +6,9 @@ import { roomParticipants, rooms, songs, users, type User } from "../db/schema";
 import { emitToRoom, io, roomChannel } from "../io";
 import { AppError, toSafeError } from "../lib/errors";
 import { rateLimit } from "../lib/rateLimit";
-import { add as addEntry, clap as addClaps, dropUnseated, giftCoins as addCoins, emptyState, finish as finishTurn, hasParts, joinDuet as joinEntry, playNext as playNextEntry, leaveDuet as leaveEntry, remove as removeEntry, RuleError, started as startTurn, timeout, type KaraokeState } from "../lib/karaoke";
+import { add as addEntry, clap as addClaps, dropUnseated, giftCoins as addCoins, setScore, emptyState, finish as finishTurn, hasParts, joinDuet as joinEntry, playNext as playNextEntry, leaveDuet as leaveEntry, remove as removeEntry, RuleError, started as startTurn, timeout, type KaraokeState } from "../lib/karaoke";
 import { assertMember, assertRoomAdmin, clearSeats, getRoom, getSeats, systemMessage, userSummary } from "./rooms";
-import { getSong, songLength } from "./songs";
+import { getSong, recordSing, songLength } from "./songs";
 
 // Karaoke mode for a room: owner/admins switch it on; seated people queue songs from the library and sing in turn. The
 // singer's phone plays the backing track into their own mic stream, so everyone hears voice and music together; the
@@ -20,7 +20,7 @@ import { getSong, songLength } from "./songs";
 
 export const entrySchema = z.object({ entryId: z.string().uuid() });
 export const clapSchema = z.object({ entryId: z.string().uuid(), n: z.number().int().min(1).max(10) });
-export const progressSchema = z.object({ entryId: z.string().uuid(), ms: z.number().int().min(0).max(3_600_000), playing: z.boolean() });
+export const progressSchema = z.object({ entryId: z.string().uuid(), ms: z.number().int().min(0).max(3_600_000), playing: z.boolean(), score: z.number().min(0).max(100).optional() });
 
 const games = new Map<string, KaraokeState>();
 const queues = new Map<string, Promise<unknown>>();
@@ -129,6 +129,7 @@ export const started = (user: User, roomId: string, entryId: string) =>
     const n = rule(() => startTurn(s, user.id, entryId, Date.now()));
     if (n === s) return s;
     await db.update(songs).set({ plays: sql`${songs.plays} + 1` }).where(eq(songs.id, n.current!.songId));
+    await recordSing([n.current!.userId, ...(n.current!.partner ? [n.current!.partner.userId] : [])], n.current!.songId).catch(toSafeError); // their Recents
     return save(roomId, n);
   });
 
@@ -185,6 +186,7 @@ export async function leaveDuet(user: User, roomId: string, entryId: string) {
 export async function progress(user: User, roomId: string, p: z.infer<typeof progressSchema>) {
   const c = games.get(roomId)?.current;
   if (!c || c.id !== p.entryId || c.userId !== user.id) return null; // stale: quietly ignored
+  if (p.score !== undefined) games.set(roomId, setScore(games.get(roomId)!, p.entryId, p.score)); // kept for the result card
   io.to(roomChannel(roomId)).volatile.emit("karaoke:progress", { roomId, ...p });
   return null;
 }

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { add, clap, dropUnseated, giftCoins, emptyState, finish, hasParts, joinDuet, leaveDuet, lrcTimes, PER_PERSON, playNext, READY_MS, remove, RuleError, SLACK_MS, started, timeout, type Entry } from "../src/lib/karaoke";
+import { add, clap, dropUnseated, giftCoins, setScore, emptyState, finish, hasParts, joinDuet, leaveDuet, lrcTimes, PER_PERSON, playNext, READY_MS, remove, RuleError, SLACK_MS, started, timeout, type Entry } from "../src/lib/karaoke";
 import { audioExt } from "../src/routes/posts";
 
 // Pure rules: no server, no database.
@@ -136,6 +136,27 @@ describe("solo claps, coins and the night's board", () => {
     s = sing(s, "a");
     s = finish(s, "a", s.current!.id, T0);
     expect(s.board!.map((r) => [r.userId, r.claps + r.coins, r.songs])).toEqual([["b", 100, 1], ["a", 15, 2]]);
+  });
+
+  test("gift coins count in plain Karaoke too (the meter), but only Solo keeps a card", () => {
+    let s = add(emptyState(), entry("a"), T0);
+    s = started(s, "a", s.current!.id, T0);
+    s = giftCoins(s, "a", 300);
+    expect(s.current!.coins).toBe(300);
+    s = finish(s, "a", s.current!.id, T0);
+    expect(s.last).toBeUndefined();
+  });
+
+  test("the singer's score is kept (0-100) and goes on the result card", () => {
+    let s = add({ ...emptyState(), solo: true }, entry("a"), T0);
+    expect(setScore(s, s.current!.id, 50)).toBe(s); // not started
+    s = started(s, "a", s.current!.id, T0);
+    expect(setScore(s, "other", 50)).toBe(s);
+    s = setScore(s, s.current!.id, 140);
+    expect(s.current!.score).toBe(100);
+    s = setScore(s, s.current!.id, 72.4);
+    s = finish(s, "a", s.current!.id, T0);
+    expect(s.last!.score).toBe(72);
   });
 
   test("a song skipped before it starts leaves no card", () => {

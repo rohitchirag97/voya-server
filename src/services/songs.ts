@@ -1,7 +1,7 @@
-import { and, asc, desc, eq, ilike, or } from "drizzle-orm";
+import { and, asc, desc, eq, ilike, or, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { db } from "../db";
-import { songs, users, type User } from "../db/schema";
+import { songFavorites, songs, songSings, users, type User } from "../db/schema";
 import { AppError } from "../lib/errors";
 import { hasParts, lrcTimes } from "../lib/karaoke";
 import { store, storeAudio } from "../routes/posts";
@@ -14,12 +14,39 @@ const file = (name: string | null) => (name ? `/v1/uploads/${name}` : null);
 export const songLength = (s: { durationMs: number | null; lyrics: string }) => s.durationMs ?? (lrcTimes(s.lyrics).at(-1) ?? 0) + 15_000;
 const card = (s: typeof songs.$inferSelect) => ({ songId: s.id, title: s.title, artist: s.artist, cover: file(s.cover), durationMs: songLength(s), hasOriginal: !!s.original, duet: hasParts(s.lyrics) });
 
-// Search by title or artist; no query = the most sung.
-export async function search(q: string) {
+// Search by title or artist; no query = the most sung. `list`: the person's Recents (newest first) or Favorites
+// (newest starred first) instead, still filtered by the query. Every song says whether they starred it.
+export type SongList = "all" | "recent" | "favorites";
+export async function search(q: string, userId: string, list: SongList = "all") {
   const like = q ? or(ilike(songs.title, `%${q}%`), ilike(songs.artist, `%${q}%`)) : undefined;
-  const rows = await db.select().from(songs).where(and(eq(songs.enabled, true), like)).orderBy(desc(songs.plays), asc(songs.title)).limit(50);
-  return { songs: rows.map(card) };
+  const fav = sql<boolean>`exists(select 1 from ${songFavorites} f where f.song_id = ${songs.id} and f.user_id = ${userId})`;
+  const base = db.select({ s: songs, fav }).from(songs);
+  const rows =
+    list === "recent"
+      ? await base.innerJoin(songSings, and(eq(songSings.songId, songs.id), eq(songSings.userId, userId))).where(and(eq(songs.enabled, true), like)).orderBy(desc(songSings.lastAt)).limit(50)
+      : list === "favorites"
+        ? await base.innerJoin(songFavorites, and(eq(songFavorites.songId, songs.id), eq(songFavorites.userId, userId))).where(and(eq(songs.enabled, true), like)).orderBy(desc(songFavorites.createdAt)).limit(100)
+        : await base.where(and(eq(songs.enabled, true), like)).orderBy(desc(songs.plays), asc(songs.title)).limit(50);
+  return { songs: rows.map((r) => ({ ...card(r.s), favorite: r.fav })) };
 }
+
+// Star a song (Favorites) or take the star off.
+export async function setFavorite(userId: string, songId: string, on: boolean) {
+  if (on) {
+    await getSong(songId);
+    await db.insert(songFavorites).values({ userId, songId }).onConflictDoNothing();
+  } else await db.delete(songFavorites).where(and(eq(songFavorites.userId, userId), eq(songFavorites.songId, songId)));
+  return { songId, favorite: on };
+}
+
+// A song was sung (it started): it goes to the top of the singer's Recents (and a duet partner's).
+export const recordSing = (userIds: string[], songId: string) =>
+  userIds.length
+    ? db
+        .insert(songSings)
+        .values(userIds.map((userId) => ({ userId, songId })))
+        .onConflictDoUpdate({ target: [songSings.userId, songSings.songId], set: { lastAt: sql`now()`, times: sql`${songSings.times} + 1` } })
+    : Promise.resolve();
 
 export async function getSong(songId: string) {
   const [s] = await db.select().from(songs).where(eq(songs.id, songId));

@@ -1636,6 +1636,27 @@ export const songs = pgTable("songs", {
   createdAt: createdAt(),
 });
 
+// Karaoke: the songs each person starred (their Favorites) and sang (their Recents, newest first).
+export const songFavorites = pgTable(
+  "song_favorites",
+  {
+    userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    songId: uuid("song_id").notNull().references(() => songs.id, { onDelete: "cascade" }),
+    createdAt: createdAt(),
+  },
+  (t) => [primaryKey({ columns: [t.userId, t.songId] })],
+);
+export const songSings = pgTable(
+  "song_sings",
+  {
+    userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    songId: uuid("song_id").notNull().references(() => songs.id, { onDelete: "cascade" }),
+    lastAt: ts("last_at").notNull().defaultNow(),
+    times: integer("times").notNull().default(1),
+  },
+  (t) => [primaryKey({ columns: [t.userId, t.songId] }), index("song_sings_recent").on(t.userId, t.lastAt)],
+);
+
 // Goat Dash runs (services/goatDash.ts): the bet is taken when the run starts (GOAT_BET), the win paid on cash-out or
 // at the last lane (GOAT_WIN), both referencing the run id. One open run per player; it waits for them if they leave.
 export const goatRuns = pgTable(

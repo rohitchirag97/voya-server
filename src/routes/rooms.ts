@@ -183,7 +183,14 @@ roomRoutes.post("/rooms/:roomId/karaoke", async (c) => {
 });
 
 // The karaoke song library: search (title or artist), and one song's files and lyrics.
-roomRoutes.get("/songs", async (c) => c.json(await songs.search(z.string().trim().max(60).catch("").parse(c.req.query("q") ?? ""))));
+roomRoutes.get("/songs", async (c) =>
+  c.json(await songs.search(z.string().trim().max(60).catch("").parse(c.req.query("q") ?? ""), c.get("user").id, z.enum(["all", "recent", "favorites"]).catch("all").parse(c.req.query("list")))),
+);
+// Star a song for your Favorites, or take the star off.
+roomRoutes.put("/songs/:songId/favorite", async (c) => {
+  const { on } = await json(c, z.object({ on: z.boolean() }));
+  return c.json(await songs.setFavorite(c.get("user").id, schemas.uuid.parse(c.req.param("songId")), on));
+});
 roomRoutes.get("/songs/:songId", async (c) => c.json(await songs.songDetail(schemas.uuid.parse(c.req.param("songId")))));
 // The cover studio's private audio session (recording goes through ZEGO, like a room only you are in).
 roomRoutes.get("/studio", async (c) => c.json(covers.studioCredentials(c.get("user").id)));

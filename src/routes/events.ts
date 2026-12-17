@@ -113,7 +113,7 @@ eventRoutes.patch("/admin/events/:id", async (c) => {
   return c.json(saved);
 });
 
-// Banner (wide, home lists), room banner (square or tall, inside rooms) or page header image (multipart "file").
+// Banner (wide, home lists), room banner (square, shown round inside rooms) or page header image (multipart "file").
 eventRoutes.post("/admin/events/:id/:slot{banner|room|header}", async (c) => {
   const id = schemas.uuid.parse(c.req.param("id"));
   const e = await ev.getEvent(id);

@@ -3418,6 +3418,16 @@ describe("solo mode", () => {
     expect(k.last).toMatchObject({ entryId, title: "Clap Song", singer: { userId: a.id }, claps: 4, coins: 2 * price });
     expect(k.last.listeners).toBeGreaterThanOrEqual(3);
     expect(k.board).toEqual([expect.objectContaining({ userId: a.id, claps: 4, coins: 2 * price, songs: 1 })]);
+    // The song is in the singer's Recents; anyone can star it for their Favorites.
+    const list = async (u: { token: string }, l: string) => (await api("GET", `/songs?list=${l}`, u.token)).body.songs.map((x: any) => x.songId);
+    expect(await list(a, "recent")).toEqual([song!.id]);
+    expect(await list(fan, "recent")).toEqual([]);
+    expect((await api("PUT", `/songs/${song!.id}/favorite`, fan.token, { on: true })).body).toEqual({ songId: song!.id, favorite: true });
+    expect(await list(fan, "favorites")).toEqual([song!.id]);
+    expect((await api("GET", "/songs?q=Clap", fan.token)).body.songs.find((x: any) => x.songId === song!.id).favorite).toBe(true);
+    expect((await api("GET", "/songs?q=Clap", a.token)).body.songs.find((x: any) => x.songId === song!.id).favorite).toBe(false);
+    await api("PUT", `/songs/${song!.id}/favorite`, fan.token, { on: false });
+    expect(await list(fan, "favorites")).toEqual([]);
     // Switching Solo on again starts a fresh night.
     await api("POST", `/rooms/${roomId}/karaoke`, host.token, { on: true });
     await api("POST", `/rooms/${roomId}/karaoke`, host.token, { on: true, solo: true });
