@@ -22,6 +22,7 @@ postRoutes.use("/users/:userId/posts", requireAuth);
 // shortcut: media files live on this server's disk; move to object storage (S3/R2) + CDN before running more than one instance.
 const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
 const MAX_VIDEO_BYTES = 60 * 1024 * 1024; // ~60s of phone video after on-device compression
+export const MAX_COVER_VIDEO_BYTES = 120 * 1024 * 1024; // a whole song on camera, 540p straight from the studio recorder
 const MAX_GIF_BYTES = 2 * 1024 * 1024; // animated profile pictures stay light: they play everywhere a face shows
 const MAX_AUDIO_BYTES = 30 * 1024 * 1024; // a karaoke track: ~15 min of 256 kbps MP3
 const FILE_NAME = /^[0-9a-f-]{36}\.(jpg|png|gif|mp4|mov|mp3|m4a)$/;
@@ -39,12 +40,12 @@ export function mediaExt(head: Uint8Array) {
 
 // Saves an uploaded photo/video under uploadsDir after sniffing its real type; also used for room covers.
 // "gif" is its own kind: only allowed where asked for (SVIP2+ profile pictures).
-export async function store(file: File, allowed: ("image" | "video" | "gif")[]) {
+export async function store(file: File, allowed: ("image" | "video" | "gif")[], maxVideoBytes = MAX_VIDEO_BYTES) {
   const ext = mediaExt(new Uint8Array(await file.slice(0, 16).arrayBuffer()));
   const isVideo = ext === "mp4" || ext === "mov";
   if (!ext || !allowed.includes(isVideo ? "video" : ext === "gif" ? "gif" : "image")) throw new AppError("BAD_MEDIA", 400, allowed.includes("video") ? "Only photos (JPEG/PNG) or videos (MP4)" : "Only JPEG or PNG images");
   if (ext === "gif" && file.size > MAX_GIF_BYTES) throw new AppError("MEDIA_TOO_LARGE", 413, "GIF is too large (max 2 MB)");
-  if (file.size > (isVideo ? MAX_VIDEO_BYTES : MAX_IMAGE_BYTES)) throw new AppError("MEDIA_TOO_LARGE", 413, isVideo ? "Video is too large (max 60 MB)" : "Photo is too large (max 10 MB)");
+  if (file.size > (isVideo ? maxVideoBytes : MAX_IMAGE_BYTES)) throw new AppError("MEDIA_TOO_LARGE", 413, isVideo ? `Video is too large (max ${Math.round(maxVideoBytes / 1024 / 1024)} MB)` : "Photo is too large (max 10 MB)");
   const name = `${randomUUID()}.${ext}`;
   await mkdir(config.uploadsDir, { recursive: true });
   await Bun.write(join(config.uploadsDir, name), file);
@@ -75,8 +76,8 @@ const url = (name: string | null) => (name ? `/v1/uploads/${name}` : null);
 const duetWith = sql<string | null>`(select u.display_name from posts d join users u on u.id = d.user_id where d.id = ${posts.duetOf})`;
 
 // Newest first; cursor is the last post's createdAt (ISO).
-// authorId: one person's posts, or everyone's.
-async function listPosts(me: string, authorId: string | undefined, cursor: string | undefined, limit: number) {
+// authorId: one person's posts, or everyone's. kind: only that kind (the Covers tab).
+async function listPosts(me: string, authorId: string | undefined, cursor: string | undefined, limit: number, kind?: "COVER") {
   const before = cursor ? new Date(cursor) : null;
   if (before && Number.isNaN(before.getTime())) throw new AppError("BAD_CURSOR", 400);
   const rows = await db
@@ -106,23 +107,25 @@ async function listPosts(me: string, authorId: string | undefined, cursor: strin
     .from(posts)
     .innerJoin(users, eq(users.id, posts.userId))
     .leftJoin(songs, eq(songs.id, posts.songId))
-    .where(and(authorId ? eq(posts.userId, authorId) : undefined, before ? lt(posts.createdAt, before) : undefined))
+    .where(and(authorId ? eq(posts.userId, authorId) : undefined, kind ? eq(posts.kind, kind) : undefined, before ? lt(posts.createdAt, before) : undefined))
     .orderBy(desc(posts.createdAt))
     .limit(limit + 1);
   // imageUrl = the photo, or a video's poster frame.
-  // A cover: its recording, the song, and for duets the part sung and who sang the other one.
+  // A cover: its recording, the song, and for duets the part sung and who sang the other one. A video cover's recording
+  // is its clip (videoUrl too), which plays as audio where only the sound is wanted (singing a duet over it).
   const page = rows.slice(0, limit).map(({ image, video, audio, songId, songTitle, songArtist, songCover, part, duetOpen, duetOf, duetWith, ...p }) => ({
     ...p,
     imageUrl: url(image),
     videoUrl: url(video),
-    cover: songId ? { audioUrl: url(audio)!, song: { songId, title: songTitle!, artist: songArtist ?? "", cover: url(songCover) }, part, duetOpen, duetOf, duetWith } : null,
+    cover: songId ? { audioUrl: url(audio ?? video)!, song: { songId, title: songTitle!, artist: songArtist ?? "", cover: url(songCover) }, part, duetOpen, duetOf, duetWith } : null,
   }));
   return { posts: page, nextCursor: rows.length > limit ? page.at(-1)!.createdAt.toISOString() : null };
 }
 
 postRoutes.get("/posts", async (c) => {
   const q = schemas.page.parse(c.req.query());
-  return c.json(await listPosts(c.get("user").id, undefined, q.cursor, q.limit));
+  const kind = z.enum(["COVER"]).optional().parse(c.req.query("kind") || undefined);
+  return c.json(await listPosts(c.get("user").id, undefined, q.cursor, q.limit, kind));
 });
 
 postRoutes.get("/users/:userId/posts", async (c) => {
@@ -143,12 +146,15 @@ postRoutes.post("/posts", async (c) => {
   const file = form.get("file");
 
   // A karaoke cover from the studio: kind=COVER, songId, file (the recording), and for duets part / duetOpen / duetOf.
+  // A video cover also sends thumb (its poster frame) with width/height.
   if (form.get("kind") === "COVER") {
     if (!(file instanceof File)) throw new AppError("BAD_UPLOAD", 400, "Attach the recording");
     const cover = z
       .object({ songId: z.string().uuid(), part: z.enum(["A", "B"]).optional(), duetOpen: z.enum(["true", "false"]).default("false"), duetOf: z.string().uuid().optional() })
       .parse(Object.fromEntries(["songId", "part", "duetOpen", "duetOf"].flatMap((k) => (typeof form.get(k) === "string" && form.get(k) ? [[k, form.get(k)]] : []))));
-    return c.json(await createCover(user, { ...cover, duetOpen: cover.duetOpen === "true", caption, file }), 201);
+    const thumb = form.get("thumb");
+    const video = thumb instanceof File ? { thumb, width: dims.parse(form.get("width")), height: dims.parse(form.get("height")) } : undefined;
+    return c.json(await createCover(user, { ...cover, duetOpen: cover.duetOpen === "true", caption, file, video }), 201);
   }
 
   if (!(file instanceof File)) {

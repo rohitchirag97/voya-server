@@ -3436,6 +3436,44 @@ describe("solo mode", () => {
   });
 });
 
+describe("covers", () => {
+  test("audio and video covers post to the feed; the Covers tab lists only covers; a video cover can be sung over as a duet", async () => {
+    const a = await signup("cova"), b = await signup("covb");
+    const [song] = await db.execute<{ id: string }>(sql`insert into songs (title, track, lyrics, duration_ms) values ('Cover Song', 't.mp3', '[00:01.00][A]la\n[00:03.00][B]lo', 60000) returning id`).then((r) => r.rows);
+    const m4a = new Uint8Array([0, 0, 0, 0x18, ...new TextEncoder().encode("ftypM4A "), ...new Array(64).fill(0)]);
+    const mp4 = new Uint8Array([0, 0, 0, 0x18, ...new TextEncoder().encode("ftypisom"), ...new Array(64).fill(0)]);
+    const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, ...new Array(64).fill(0)]);
+    const post = (who: { token: string }, f: Record<string, string | File>) => {
+      const form = new FormData();
+      for (const [k, v] of Object.entries(f)) form.append(k, v);
+      return fetch(`${base}/v1/posts`, { method: "POST", headers: { authorization: `Bearer ${who.token}` }, body: form }).then(async (r) => ({ status: r.status, body: (await r.json()) as any }));
+    };
+    const audio = await post(a, { kind: "COVER", songId: song!.id, caption: "voice", file: new File([m4a], "c.m4a") });
+    expect(audio.status).toBe(201);
+    const video = await post(a, { kind: "COVER", songId: song!.id, caption: "camera", file: new File([mp4], "c.mp4"), thumb: new File([png], "p.png"), width: "540", height: "960", part: "A", duetOpen: "true" });
+    expect(video.status).toBe(201);
+    // A video cover needs a real clip and its size.
+    expect((await post(a, { kind: "COVER", songId: song!.id, caption: "", file: new File([m4a], "c.m4a"), thumb: new File([png], "p.png") })).status).toBe(400);
+    expect((await post(a, { caption: "just text" })).status).toBe(201);
+
+    const covers = (await api("GET", "/posts?kind=COVER&limit=50", a.token)).body.posts.filter((p: any) => p.author.userId === a.id);
+    expect(covers.map((p: any) => p.caption)).toEqual(["camera", "voice"]);
+    const [cam, voice] = covers;
+    expect(cam).toMatchObject({ kind: "COVER", width: 540, height: 960 });
+    expect(cam.videoUrl).toMatch(/\.mp4$/);
+    expect(cam.imageUrl).toMatch(/\.png$/);
+    expect(cam.cover.audioUrl).toBe(cam.videoUrl);
+    expect(voice.videoUrl).toBeNull();
+    expect(voice.cover.audioUrl).toMatch(/\.m4a$/);
+    expect((await api("GET", "/posts?kind=VIDEO", a.token)).status).toBe(400);
+
+    // The open video duet plays as the backing track for whoever joins it.
+    const duet = (await api("GET", `/duets?songId=${song!.id}`, b.token)).body.duets[0];
+    expect(duet).toMatchObject({ postId: video.body.postId, part: "A", audioUrl: cam.videoUrl });
+    expect((await post(b, { kind: "COVER", songId: song!.id, caption: "joined", file: new File([m4a], "j.m4a"), duetOf: video.body.postId })).status).toBe(201);
+  });
+});
+
 describe("live streams", () => {
   test("go live (alongside your audio room), listed separately, co-host seats, host ending or leaving ends it", async () => {
     const { host, roomId: audioRoom } = await liveRoom();

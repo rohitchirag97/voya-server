@@ -676,7 +676,7 @@ export const posts = pgTable(
     id: uuid("id").primaryKey().defaultRandom(),
     userId: uuid("user_id").notNull().references(() => users.id),
     // IMAGE: image = the photo. VIDEO: video = the clip, image = its poster frame. TEXT: caption only.
-    // COVER: a karaoke recording (voice + backing track) of song_id, in `audio`.
+    // COVER: a karaoke recording (voice + backing track) of song_id, in `audio`; a video cover has video + image instead.
     kind: text("kind").notNull().default("IMAGE"),
     image: text("image"),
     video: text("video"),
@@ -698,7 +698,7 @@ export const posts = pgTable(
     index("posts_open_duets").on(t.songId, t.createdAt).where(sql`${t.duetOpen}`),
     index("posts_user").on(t.userId, t.createdAt),
     check("posts_kind", sql`${t.kind} in ('IMAGE', 'VIDEO', 'TEXT', 'COVER')`),
-    check("posts_has_content", sql`(${t.kind} = 'TEXT' and ${t.caption} <> '') or (${t.kind} = 'IMAGE' and ${t.image} is not null) or (${t.kind} = 'VIDEO' and ${t.video} is not null and ${t.image} is not null) or (${t.kind} = 'COVER' and ${t.audio} is not null and ${t.songId} is not null)`),
+    check("posts_has_content", sql`(${t.kind} = 'TEXT' and ${t.caption} <> '') or (${t.kind} = 'IMAGE' and ${t.image} is not null) or (${t.kind} = 'VIDEO' and ${t.video} is not null and ${t.image} is not null) or (${t.kind} = 'COVER' and ${t.songId} is not null and (${t.audio} is not null or (${t.video} is not null and ${t.image} is not null)))`),
     check("posts_part", sql`${t.part} is null or ${t.part} in ('A', 'B')`),
   ],
 );

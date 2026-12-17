@@ -1,0 +1,2 @@
+ALTER TABLE "posts" DROP CONSTRAINT "posts_has_content";--> statement-breakpoint
+ALTER TABLE "posts" ADD CONSTRAINT "posts_has_content" CHECK (("posts"."kind" = 'TEXT' and "posts"."caption" <> '') or ("posts"."kind" = 'IMAGE' and "posts"."image" is not null) or ("posts"."kind" = 'VIDEO' and "posts"."video" is not null and "posts"."image" is not null) or ("posts"."kind" = 'COVER' and "posts"."song_id" is not null and ("posts"."audio" is not null or ("posts"."video" is not null and "posts"."image" is not null))));
