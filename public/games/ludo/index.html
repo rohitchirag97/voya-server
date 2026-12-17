@@ -32,12 +32,18 @@
   .seat .kick { position: absolute; top: 2.5%; right: 2.5%; width: 6.4vmin; height: 6.4vmin; border-radius: 50%; border: .4vmin solid #fff; background: #1d1838; color: #fff; font-size: 3.4vmin; font-weight: 900; line-height: 1; display: flex; align-items: center; justify-content: center; pointer-events: auto; cursor: pointer; box-shadow: 0 2px 5px rgba(0,0,0,.35); padding: 0; }
   .seat.mine .av { box-shadow: 0 0 0 1vmin rgba(255,255,255,.75), 0 2px 6px rgba(0,0,0,.3); }
   @keyframes breathe { 50% { transform: scale(1.08); } }
-  #lobby { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 6; width: 64%; max-height: 17%; padding: 1.4vmin 2vmin; border-radius: 2.6vmin; background: rgba(29,24,56,.9); color: #fff; text-align: center; box-shadow: 0 6px 16px rgba(0,0,0,.35); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1.2vmin; }
+  #lobby { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 6; width: 64%; max-height: 24%; padding: 1.4vmin 2vmin; border-radius: 2.6vmin; background: rgba(29,24,56,.9); color: #fff; text-align: center; box-shadow: 0 6px 16px rgba(0,0,0,.35); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1.2vmin; }
   #lobby[hidden] { display: none; }
   #lobby p { margin: 0; font-size: 2.7vmin; font-weight: 800; }
   #lobby .btns { gap: 1.4vmin; flex-wrap: nowrap; }
   #lobby .btns[hidden] { display: none; }
   #lobby .btn { padding: 1.3vmin 2.8vmin; font-size: 2.7vmin; border-radius: 99px; white-space: nowrap; }
+  /* Game type, picked by the owner/admins in the lobby: Quick and 2 vs 2 switches. */
+  #lobby .opts { display: flex; gap: 1.2vmin; }
+  #lobby .opts[hidden] { display: none; }
+  #lobby .opt { padding: .9vmin 2.2vmin; font-size: 2.4vmin; font-weight: 800; border-radius: 99px; border: .3vmin solid rgba(255,255,255,.35); background: transparent; color: rgba(255,255,255,.8); white-space: nowrap; }
+  #lobby .opt[aria-pressed="true"] { background: #FFC94D; border-color: #FFC94D; color: #1d1838; }
+  #lobby small { font-size: 2.2vmin; font-weight: 700; color: rgba(255,255,255,.7); }
   .seat .tag { position: absolute; top: 17%; right: 17%; font-size: 2.3vmin; font-weight: 900; color: #fff; background: rgba(0,0,0,.5); padding: .2vmin 1.2vmin; border-radius: 99px; }
   @keyframes pulse { 50% { box-shadow: 0 0 0 1.4vmin rgba(255,255,255,.45); } }
   /* One dice per player, in the outer corner of their base: dimmed until it's their turn. A real 3D cube: six ivory
@@ -82,7 +88,7 @@
   <div id="board"><svg id="svg" viewBox="0 0 15 15" aria-hidden="true"></svg></div>
   <div id="layer"></div>
   <div id="hint" aria-live="polite"></div>
-  <div id="lobby" hidden aria-live="polite"><p id="lobbyText"></p><div class="btns" id="lobbyBtns"></div></div>
+  <div id="lobby" hidden aria-live="polite"><p id="lobbyText"></p><div class="opts" id="lobbyOpts"></div><div class="btns" id="lobbyBtns"></div></div>
   <div id="panel"><div class="card" id="card"><h2>🎲 Ludo</h2><p>Connecting…</p></div></div>
   <div id="toast" role="status"></div>
 </div>
@@ -207,6 +213,7 @@ function place() {
     (stacks.get(cell) ?? stacks.set(cell, []).get(cell)).push({ p, i, x, y, pos });
   });
   const mine = state?.phase === 'playing' && state.step === 'move' && state.players[state.turn]?.userId === me?.userId;
+  const moving = state?.playingFor ?? me?.userId; // 2 vs 2: once you're done, you move your partner's tokens
   for (const list of stacks.values()) list.forEach(({ p, i, x, y, pos }, k) => {
     const key = `${p.userId}:${i}`; keys.add(key);
     let el = tokenEls.get(key);
@@ -218,7 +225,7 @@ function place() {
     const spread = list.length > 1 ? (k - (list.length - 1) / 2) * .26 : 0;
     el.style.left = `${((x + spread) / 15) * 100}%`; el.style.top = `${((y + (list.length > 1 ? spread * .3 : 0)) / 15) * 100}%`;
     el.style.setProperty('--s', list.length > 1 ? .78 : 1); el.style.transform = `scale(${list.length > 1 ? .78 : 1})`;
-    el.classList.toggle('movable', !busy && mine && p.userId === me.userId && state.legal.includes(i));
+    el.classList.toggle('movable', !busy && mine && p.userId === moving && state.legal.includes(i));
     el.classList.toggle('home', pos === HOME);
     el.setAttribute('aria-label', `${p.displayName ?? 'Player'} token ${i + 1}`);
   });
@@ -249,7 +256,8 @@ function seats() {
     const initial = esc((p.displayName ?? '?').slice(0, 1).toUpperCase());
     // Owner/admins: a ✕ on everyone else's base in the lobby takes them out (the server applies the room's moderation rules).
     const canRemove = picking() && admin && p.userId !== me?.userId;
-    el.innerHTML = `${canRemove ? `<button class="kick" aria-label="Remove ${esc(p.displayName ?? 'player')} from the game">✕</button>` : ''}${p.auto ? '<span class="tag">AUTO</span>' : ''}<div class="av" style="${p.avatarUrl ? `background-image:url('${esc(p.avatarUrl)}')` : ''}">${p.avatarUrl ? '' : initial}</div><div class="nm">${p.userId === me?.userId ? 'You' : esc(p.displayName ?? 'Player')}</div><div class="bar"><i></i></div>`;
+    const team = state.options?.teams ? (p.color % 2 ? ' · Team B' : ' · Team A') : ''; // facing colours are partners
+    el.innerHTML = `${canRemove ? `<button class="kick" aria-label="Remove ${esc(p.displayName ?? 'player')} from the game">✕</button>` : ''}${p.auto ? '<span class="tag">AUTO</span>' : ''}<div class="av" style="${p.avatarUrl ? `background-image:url('${esc(p.avatarUrl)}')` : ''}">${p.avatarUrl ? '' : initial}</div><div class="nm">${p.userId === me?.userId ? 'You' : esc(p.displayName ?? 'Player')}${team}</div><div class="bar"><i></i></div>`;
     el.dataset.user = p.userId;
     const kick = el.querySelector('.kick');
     if (kick) kick.onclick = () => { if (confirm(`Remove ${p.displayName ?? 'this player'} from the game?`)) act('ludo:remove', { userId: p.userId }); };
@@ -310,7 +318,10 @@ function render() {
     d.style.setProperty('--c', HEX[p.color]);
     if (on && !busy) face(d, s.dice ?? (s.last?.userId === p.userId ? s.last.dice : 0)); // the roll waiting to be used, else their last one
   }
-  $('hint').textContent = !playing ? '' : myTurn ? (s.step === 'roll' ? 'Your turn · tap your dice' : 'Tap a glowing token') : cur.auto ? `${cur.displayName} (auto) is playing` : `${cur.displayName}'s turn`;
+  const forName = s?.playingFor ? s.players.find((p) => p.userId === s.playingFor)?.displayName ?? 'your partner' : null;
+  $('hint').textContent = !playing ? ''
+    : myTurn ? (forName ? `You're done! Play for ${forName} · ` : '') + (s.step === 'roll' ? 'Tap your dice' : 'Tap a glowing token')
+    : cur.auto ? `${cur.displayName} (auto) is playing` : `${cur.displayName}'s turn${forName ? ` · playing for ${forName}` : ''}`;
   panel();
 }
 
@@ -322,8 +333,9 @@ function panel() {
   if (s && (s.phase === 'playing' || picking())) { $('panel').hidden = true; return; }
   $('panel').hidden = false;
   if (!s) { card.innerHTML = '<h2>Ludo is off</h2><p>The owner or an admin can turn it on.</p>'; return; }
-  const winner = s.players.find((p) => p.userId === s.winner);
-  card.innerHTML = `<h2>🏆 ${winner?.userId === me?.userId ? 'You won!' : esc(winner?.displayName ?? 'Someone') + ' won!'}</h2><p>Pick your colour for the next game.</p><div style="height:4vmin"></div><div class="btns"><button class="btn" id="again">Play again</button></div>`;
+  const ids = s.winners?.length ? s.winners : [s.winner];
+  const names = ids.map((id) => (id === me?.userId ? 'You' : esc(s.players.find((p) => p.userId === id)?.displayName ?? 'Someone')));
+  card.innerHTML = `<h2>🏆 ${names.join(' & ')} won!</h2><p>Pick your colour for the next game.</p><div style="height:4vmin"></div><div class="btns"><button class="btn" id="again">Play again</button></div>`;
   $('again').onclick = () => { winnerSeen = s.v; render(); };
 }
 
@@ -334,12 +346,28 @@ function lobbyBar() {
   $('lobby').hidden = false;
   const lobby = s.phase === 'lobby' ? s.lobby : [];
   const joined = lobby.some((p) => p.userId === me?.userId);
+  const o = s.options ?? { quick: false, teams: false };
+  const need = o.teams ? 4 : 2;
   $('lobbyText').textContent = !joined
-    ? lobby.length >= 4 ? 'This game is full' : 'Tap a colour to join · 2 to 4 seated players'
-    : lobby.length < 2 ? 'Waiting for players · tap another colour to switch' : admin ? 'Ready when you are' : 'Waiting for the owner or an admin to start';
+    ? lobby.length >= 4 ? 'This game is full' : o.teams ? 'Tap a colour to join · 2 vs 2: facing colours are partners' : 'Tap a colour to join · 2 to 4 seated players'
+    : lobby.length < need ? (o.teams ? `2 vs 2 needs 4 players · ${4 - lobby.length} more` : 'Waiting for players · tap another colour to switch') : admin ? 'Ready when you are' : 'Waiting for the owner or an admin to start';
+  // Game type: switches for the owner/admins, a line for everyone else.
+  $('lobbyOpts').hidden = false;
+  $('lobbyOpts').innerHTML = admin
+    ? `<button class="opt" data-opt="quick" aria-pressed="${o.quick}">⚡ Quick</button><button class="opt" data-opt="teams" aria-pressed="${o.teams}">👥 2 vs 2</button>`
+    : o.quick || o.teams ? `<small>${[o.quick && '⚡ Quick: tokens start out, 2 home wins', o.teams && '👥 2 vs 2'].filter(Boolean).join(' · ')}</small>` : '';
+  $('lobbyOpts').hidden = !$('lobbyOpts').innerHTML;
+  $('lobbyOpts').querySelectorAll('[data-opt]').forEach((b) => (b.onclick = async () => {
+    const next = { ...o, [b.dataset.opt]: !o[b.dataset.opt] };
+    const r = await act('ludo:options', { options: next });
+    const said = b.dataset.opt === 'quick'
+      ? (next.quick ? 'Quick: tokens start out, first to 2 home wins' : 'Classic: all 4 tokens home')
+      : (next.teams ? '2 vs 2: facing colours are partners' : 'Everyone for themselves');
+    if (r?.ok) toast(said);
+  }));
   const btns = [
     joined ? `<button class="btn ghost" data-act="leave">Leave</button>` : '',
-    admin ? `<button class="btn" data-act="start" ${lobby.length < 2 ? 'disabled' : ''}>Start</button>` : '',
+    admin ? `<button class="btn" data-act="start" ${lobby.length < need || (o.teams && lobby.length !== 4) ? 'disabled' : ''}>Start</button>` : '',
     joined && lobby.length < 4 ? `<button class="btn ghost" data-act="discover">🔍 Find players</button>` : '',
   ].join('');
   $('lobbyBtns').innerHTML = btns;
@@ -356,7 +384,7 @@ function frame() {
   const bar = document.querySelector('.seat.turn .bar i');
   if (bar && s?.deadline) {
     const left = Math.max(0, new Date(s.deadline).getTime() - (Date.now() + offset));
-    bar.style.transform = `scaleX(${Math.min(1, left / 15000)})`;
+    bar.style.transform = `scaleX(${Math.min(1, left / (s.options?.quick ? 10000 : 15000))})`;
   }
   requestAnimationFrame(frame);
 }
@@ -375,7 +403,7 @@ function rollTap(color) {
 }
 function tap(userId, token) {
   const s = state;
-  if (busy || s?.phase !== 'playing' || s.step !== 'move' || userId !== me?.userId || s.players[s.turn]?.userId !== me?.userId) return;
+  if (busy || s?.phase !== 'playing' || s.step !== 'move' || userId !== (s.playingFor ?? me?.userId) || s.players[s.turn]?.userId !== me?.userId) return;
   if (s.legal.includes(token)) act('ludo:move', { token });
 }
 

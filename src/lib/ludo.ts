@@ -10,6 +10,10 @@
 //   - starts and star squares are safe; tokens never block each other
 //   - a 6, a capture or reaching home earns another roll; a third 6 in a row loses the turn
 //   - the first player with all 4 tokens home wins and the game ends
+// Options, picked in the lobby:
+//   - quick: every token starts on its start square (no waiting for a 6), 2 tokens home wins
+//   - teams (2 vs 2, 4 players): opposite colours are partners (red+yellow, green+blue) and never capture each other; a
+//     player who is done plays their partner's tokens on their own turns; the team wins when both partners are done
 
 export const COLORS = ["red", "green", "yellow", "blue"] as const;
 export const LOOP = 52;
@@ -31,7 +35,10 @@ export type Player = {
 export type LastAction =
   | { kind: "roll"; userId: string; dice: number; auto: boolean }
   | { kind: "pass"; userId: string; dice: number; reason: "NO_MOVE" | "THREE_SIXES"; auto: boolean }
-  | { kind: "move"; userId: string; dice: number; token: number; from: number; to: number; captured: { userId: string; token: number; from: number }[]; auto: boolean };
+  // userId: whose token moved (the partner's, when playing for them); by: who played it, when that's someone else.
+  | { kind: "move"; userId: string; by?: string; dice: number; token: number; from: number; to: number; captured: { userId: string; token: number; from: number }[]; auto: boolean };
+
+export type LudoOptions = { quick: boolean; teams: boolean };
 
 export type LudoState = {
   v: number; // bumps on every change, so clients drop stale updates
@@ -48,9 +55,29 @@ export type LudoState = {
   deadline: string | null; // when the server takes over this step (ISO)
   last: LastAction | null;
   winner: string | null; // userId
+  winners?: string[]; // everyone who won: the winner, or both partners in 2 vs 2
+  options?: LudoOptions; // missing in games saved before options: classic
+  playingFor?: string | null; // 2 vs 2: the partner whose tokens the player on turn moves (they're done)
 };
 
-export const lobbyState = (v = 0): LudoState => ({ v, phase: "lobby", lobby: [], players: [], turn: 0, step: "roll", dice: null, sixes: 0, legal: [], deadline: null, last: null, winner: null });
+export const lobbyState = (v = 0, options?: LudoOptions): LudoState => ({ v, phase: "lobby", lobby: [], players: [], turn: 0, step: "roll", dice: null, sixes: 0, legal: [], deadline: null, last: null, winner: null, ...(options && { options }) });
+
+// Tokens home to be done: all 4, or 2 in a quick game.
+export const goal = (s: Pick<LudoState, "options">) => (s.options?.quick ? 2 : TOKENS);
+const done = (s: LudoState, p: Player) => p.tokens.filter((t) => t === HOME).length >= goal(s);
+// Partners in 2 vs 2 sit opposite: colours 0 and 2, 1 and 3.
+const sameSide = (s: LudoState, a: Player, b: Player) => a === b || (!!s.options?.teams && a.color % 2 === b.color % 2);
+// Whose tokens the player on turn moves: their own, or (2 vs 2, once they're done) their partner's.
+export function moverIndex(s: LudoState) {
+  const p = s.players[s.turn]!;
+  if (!s.options?.teams || !done(s, p)) return s.turn;
+  const partner = s.players.findIndex((o) => o !== p && sameSide(s, o, p));
+  return partner < 0 ? s.turn : partner;
+}
+const withFor = (s: LudoState): LudoState => {
+  const i = s.phase === "playing" ? moverIndex(s) : s.turn;
+  return { ...s, playingFor: i === s.turn ? null : s.players[i]!.userId };
+};
 
 // A free colour for someone who didn't pick one: opposite seats first, so two players face each other.
 export const freeColor = (taken: Iterable<number>) => {
@@ -70,7 +97,7 @@ export function startGame(state: LudoState, people: LudoState["lobby"]): LudoSta
     ...state,
     v: state.v + 1,
     phase: "playing",
-    players: seated.sort((a, b) => a.color - b.color).map((p) => ({ ...p, tokens: Array(TOKENS).fill(-1), auto: false })),
+    players: seated.sort((a, b) => a.color - b.color).map((p) => ({ ...p, tokens: Array(TOKENS).fill(state.options?.quick ? 0 : -1), auto: false })),
     turn: 0,
     step: "roll",
     dice: null,
@@ -78,6 +105,8 @@ export function startGame(state: LudoState, people: LudoState["lobby"]): LudoSta
     legal: [],
     last: null,
     winner: null,
+    winners: [],
+    playingFor: null,
   };
 }
 
@@ -96,7 +125,7 @@ export const legalTokens = (p: Player, dice: number) => p.tokens.flatMap((pos, i
 function capturesAt(state: LudoState, mover: Player, to: number) {
   const sq = globalSquare(mover.color, to);
   if (sq === null || SAFE.has(sq)) return [];
-  return state.players.flatMap((o) => (o === mover ? [] : o.tokens.flatMap((pos, token) => (globalSquare(o.color, pos) === sq ? [{ userId: o.userId, token, from: pos }] : []))));
+  return state.players.flatMap((o) => (sameSide(state, o, mover) ? [] : o.tokens.flatMap((pos, token) => (globalSquare(o.color, pos) === sq ? [{ userId: o.userId, token, from: pos }] : []))));
 }
 
 const nextTurn = (state: LudoState) => (state.turn + 1) % state.players.length;
@@ -105,9 +134,9 @@ const nextTurn = (state: LudoState) => (state.turn + 1) % state.players.length;
 export function roll(state: LudoState, dice: number, auto = false): LudoState {
   const p = state.players[state.turn]!;
   const sixes = dice === 6 ? state.sixes + 1 : 0;
-  if (sixes === 3) return { ...state, v: state.v + 1, turn: nextTurn(state), step: "roll", dice: null, sixes: 0, legal: [], last: { kind: "pass", userId: p.userId, dice, reason: "THREE_SIXES", auto } };
-  const legal = legalTokens(p, dice);
-  if (!legal.length) return { ...state, v: state.v + 1, turn: nextTurn(state), step: "roll", dice: null, sixes: 0, legal: [], last: { kind: "pass", userId: p.userId, dice, reason: "NO_MOVE", auto } };
+  if (sixes === 3) return withFor({ ...state, v: state.v + 1, turn: nextTurn(state), step: "roll", dice: null, sixes: 0, legal: [], last: { kind: "pass", userId: p.userId, dice, reason: "THREE_SIXES", auto } });
+  const legal = legalTokens(state.players[moverIndex(state)]!, dice);
+  if (!legal.length) return withFor({ ...state, v: state.v + 1, turn: nextTurn(state), step: "roll", dice: null, sixes: 0, legal: [], last: { kind: "pass", userId: p.userId, dice, reason: "NO_MOVE", auto } });
   return { ...state, v: state.v + 1, step: "move", dice, sixes, legal, last: { kind: "roll", userId: p.userId, dice, auto } };
 }
 
@@ -115,7 +144,8 @@ export function roll(state: LudoState, dice: number, auto = false): LudoState {
 export function move(state: LudoState, token: number, auto = false): LudoState {
   if (state.step !== "move" || state.dice === null || !state.legal.includes(token)) throw new Error("illegal move");
   const dice = state.dice;
-  const mover = state.players[state.turn]!;
+  const by = state.players[state.turn]!;
+  const mover = state.players[moverIndex(state)]!; // whose token moves
   const from = mover.tokens[token]!;
   const to = target(from, dice)!;
   const captured = capturesAt(state, mover, to);
@@ -124,16 +154,21 @@ export function move(state: LudoState, token: number, auto = false): LudoState {
     const lost = captured.filter((c) => c.userId === p.userId).map((c) => c.token);
     return lost.length ? { ...p, tokens: p.tokens.map((t, i) => (lost.includes(i) ? -1 : t)) } : p;
   });
-  const last: LastAction = { kind: "move", userId: mover.userId, dice, token, from, to, captured, auto };
-  const won = players[state.turn]!.tokens.every((t) => t === HOME);
-  if (won) return { ...state, v: state.v + 1, players, phase: "finished", step: "roll", dice: null, sixes: 0, legal: [], deadline: null, last, winner: mover.userId };
+  const last: LastAction = { kind: "move", userId: mover.userId, ...(by !== mover && { by: by.userId }), dice, token, from, to, captured, auto };
+  // The game ends when the mover's side is done: just them, or both partners in 2 vs 2.
+  const after = { ...state, players };
+  const side = players.filter((p) => sameSide(after, p, players[state.players.indexOf(mover)]!));
+  if (side.every((p) => done(after, p))) {
+    const winners = side.map((p) => p.userId);
+    return { ...after, v: state.v + 1, phase: "finished", step: "roll", dice: null, sixes: 0, legal: [], deadline: null, last, winner: winners.includes(by.userId) ? by.userId : winners[0]!, winners, playingFor: null };
+  }
   const again = dice === 6 || captured.length > 0 || to === HOME;
-  return { ...state, v: state.v + 1, players, turn: again ? state.turn : nextTurn(state), step: "roll", dice: null, sixes: again ? state.sixes : 0, legal: [], last };
+  return withFor({ ...after, v: state.v + 1, turn: again ? state.turn : nextTurn(state), step: "roll", dice: null, sixes: again ? state.sixes : 0, legal: [], last });
 }
 
 // What the server plays for an absent or timed-out player: capture > reach home > leave base > land safe > furthest along.
 export function autoToken(state: LudoState) {
-  const p = state.players[state.turn]!;
+  const p = state.players[moverIndex(state)]!;
   const dice = state.dice!;
   const score = (i: number) => {
     const from = p.tokens[i]!;

@@ -95,3 +95,50 @@ describe("ludo rules", () => {
     expect(autoToken(outFirst)).toBe(1);
   });
 });
+
+describe("ludo options", () => {
+  const quick = (n = 2) => startGame(lobbyState(0, { quick: true, teams: false }), people(n));
+  const teams = (q = false) => startGame(lobbyState(0, { quick: q, teams: true }), people(4)); // no picks: u0 red, u2 green, u1 yellow (u0's partner), u3 blue
+
+  test("quick: tokens start out, any roll moves, 2 home wins", () => {
+    let s = quick();
+    expect(s.players.every((p) => p.tokens.every((t) => t === 0))).toBe(true);
+    s = roll(s, 3);
+    expect(s).toMatchObject({ step: "move", legal: [0, 1, 2, 3] });
+    s = move(roll(withTokens(quick(), [[HOME, 54, 10, 0]]), 2), 1);
+    expect(s).toMatchObject({ phase: "finished", winner: "u0", winners: ["u0"] });
+  });
+
+  test("2 vs 2: partners never capture each other", () => {
+    const sq = (color: number, pos: number) => globalSquare(color, pos);
+    const yellowPos = 5; // yellow (colour 2) 5 steps in
+    const redPos = [...Array(51).keys()].find((p) => sq(0, p) === sq(2, yellowPos))!;
+    const greenPos = [...Array(51).keys()].find((p) => sq(1, p) === sq(2, yellowPos))!;
+    // Red lands on its partner: nobody goes back.
+    let s = move(roll(withTokens(teams(), [[redPos - 2, -1, -1, -1], [-1, -1, -1, -1], [yellowPos, -1, -1, -1]]), 2), 0);
+    expect(s.players[2]!.tokens[0]).toBe(yellowPos);
+    // Green (other side) landing there captures.
+    s = { ...withTokens(teams(), [[-1, -1, -1, -1], [greenPos - 2, -1, -1, -1], [yellowPos, -1, -1, -1]]), turn: 1 };
+    s = move(roll(s, 2), 0);
+    expect(s.players[2]!.tokens[0]).toBe(-1);
+  });
+
+  test("2 vs 2: a player who is done plays the partner's tokens; the side wins when both are done", () => {
+    let s = withTokens(teams(), [[HOME, HOME, HOME, HOME], [-1, -1, -1, -1], [HOME, HOME, HOME, 53], [-1, -1, -1, -1]]);
+    s = roll(s, 2); // red is done: it moves yellow's last token
+    expect(s).toMatchObject({ step: "move", legal: [3] });
+    s = move(s, 3);
+    expect(s.last).toMatchObject({ kind: "move", userId: "u1", by: "u0", to: 55 });
+    expect(s.phase).toBe("playing");
+    s = { ...s, turn: 0, step: "roll" };
+    expect(roll(s, 6).last).toMatchObject({ kind: "pass", reason: "NO_MOVE" }); // exact roll still needed
+    s = move(roll(s, 1), 3);
+    expect(s).toMatchObject({ phase: "finished", winner: "u0", winners: ["u0", "u1"] });
+  });
+
+  test("2 vs 2 quick: done at 2 home, then playing for the partner shows on the turn", () => {
+    let s = withTokens(teams(true), [[HOME, 55, 0, 0], [0, 0, 0, 0], [5, 5, 5, 5], [0, 0, 0, 0]]);
+    s = move(roll(s, 1), 1); // red's second token home: done, rolls again for reaching home
+    expect(s).toMatchObject({ phase: "playing", turn: 0, playingFor: "u1" });
+  });
+});

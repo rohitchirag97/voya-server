@@ -2197,6 +2197,30 @@ describe("ludo", () => {
     expect((await off).state).toBeNull();
     expect((await emit(sh, "ludo:join", { roomId })).error.code).toBe("LUDO_OFF");
   }, 60_000);
+
+  test("game type: owner/admins pick Quick and 2 vs 2 in the lobby; 2 vs 2 needs 4; quick tokens start out", async () => {
+    const { host, roomId } = await liveRoom();
+    const b = await joined(roomId, "lqb");
+    const sh = socketFor(host.token), sb = socketFor(b.token);
+    await Promise.all([sh, sb].map((s) => nextEvent(s, "connect")));
+    await emit(sh, "room:join", { roomId });
+    await emit(sb, "room:join", { roomId });
+    expect((await emit(sb, "room:seat:claim", { roomId, seatIndex: 1 })).ok).toBe(true);
+    await api("POST", `/rooms/${roomId}/ludo`, host.token, { on: true });
+    expect((await emit(sb, "ludo:options", { roomId, options: { quick: true, teams: true } })).error.code).toBe("NOT_ROOM_ADMIN");
+    expect((await emit(sh, "ludo:options", { roomId, options: { quick: true, teams: true } })).data.options).toEqual({ quick: true, teams: true });
+    await emit(sh, "ludo:join", { roomId });
+    await emit(sb, "ludo:join", { roomId });
+    expect((await emit(sh, "ludo:start", { roomId })).error.code).toBe("LUDO_TEAMS_NEED_4");
+    await emit(sh, "ludo:options", { roomId, options: { quick: true, teams: false } });
+    const s = (await emit(sh, "ludo:start", { roomId })).data;
+    expect(s).toMatchObject({ phase: "playing", options: { quick: true, teams: false } });
+    expect(s.players.every((p: any) => p.tokens.every((t: number) => t === 0))).toBe(true);
+    expect(Date.parse(s.deadline) - Date.now()).toBeLessThanOrEqual(ludo.QUICK_TURN_MS + 1000);
+    expect((await emit(sh, "ludo:options", { roomId, options: { quick: false, teams: false } })).error.code).toBe("LUDO_IN_PROGRESS");
+    const hist = (await api("GET", `/rooms/${roomId}/messages`, host.token)).body.messages;
+    expect(hist.some((m: any) => m.body.startsWith("Quick Ludo started"))).toBe(true);
+  }, 30_000);
 });
 
 describe("greedy game", () => {

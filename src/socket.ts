@@ -186,6 +186,7 @@ io.on("connection", (socket: Socket) => {
   handle("ludo:leave", (user, p) => ludo.leaveLobby(user, id(p)));
   handle("ludo:remove", (user, p) => ludo.removeFromLobby(user, id(p), schemas.uuid.parse(p.userId)));
   handle("ludo:start", (user, p) => ludo.start(user, id(p)));
+  handle("ludo:options", (user, p) => ludo.setOptions(user, id(p), ludo.optionsSchema.parse(p.options)));
   handle("ludo:discover", (user, p) => ludo.discover(user, id(p)));
   handle("ludo:roll", (user, p) => ludo.rollDice(user, id(p)));
   handle("ludo:move", (user, p) => ludo.moveToken(user, id(p), ludo.tokenSchema.parse(p.token)));

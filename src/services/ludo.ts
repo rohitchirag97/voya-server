@@ -5,7 +5,7 @@ import { db } from "../db";
 import { rooms, users, type User } from "../db/schema";
 import { emitToRoom, io } from "../io";
 import { AppError, toSafeError } from "../lib/errors";
-import { autoToken, COLORS, freeColor, lobbyState, move, roll, startGame, TOKENS, type LudoState } from "../lib/ludo";
+import { autoToken, COLORS, freeColor, lobbyState, move, roll, startGame, TOKENS, type LudoOptions, type LudoState } from "../lib/ludo";
 import { assertCanModerateIn, assertMember, assertRoomAdmin, getRoom, getSeats, systemMessage, userSummary } from "./rooms";
 import { announceToAllRooms } from "./svip";
 
@@ -17,6 +17,8 @@ import { announceToAllRooms } from "./svip";
 // ticker, so this is only correct with one server instance; move the clock to a shared scheduler before scaling out.
 
 export const TURN_MS = Number(process.env.LUDO_TURN_MS ?? 15_000);
+export const QUICK_TURN_MS = Number(process.env.LUDO_QUICK_TURN_MS ?? 10_000);
+const turnMs = (s: LudoState) => (s.options?.quick ? QUICK_TURN_MS : TURN_MS);
 const AUTO_MS = Number(process.env.LUDO_AUTO_MS ?? 1_200); // pace of server-played moves, so watchers can follow them
 const MAX_PLAYERS = 4;
 export const channel = (roomId: string) => `ludo:${roomId}`;
@@ -114,7 +116,7 @@ export const join = (user: User, roomId: string, color?: number) =>
   serial(roomId, async () => {
     let s = await need(roomId);
     if (s.phase === "playing") throw new AppError("LUDO_IN_PROGRESS", 409, "A game is being played. Join the next one.");
-    if (s.phase === "finished") s = { ...lobbyState(s.v) }; // the first join after a game opens the next lobby
+    if (s.phase === "finished") s = lobbyState(s.v, s.options); // the first join after a game opens the next lobby (same options)
     if (!(await seatedIds(roomId)).has(user.id)) throw new AppError("LUDO_SEAT_REQUIRED", 403, "Take a seat to play");
     const me = s.lobby.find((p) => p.userId === user.id);
     const others = s.lobby.filter((p) => p.userId !== user.id);
@@ -161,6 +163,18 @@ export async function discover(user: User, roomId: string) {
   return { open };
 }
 
+// The owner/admins pick the kind of game before starting: Quick and/or 2 vs 2.
+export const optionsSchema = z.object({ quick: z.boolean(), teams: z.boolean() });
+export async function setOptions(actor: User, roomId: string, options: LudoOptions) {
+  await assertRoomAdmin(roomId, actor.id);
+  return serial(roomId, async () => {
+    let s = await need(roomId);
+    if (s.phase === "playing") throw new AppError("LUDO_IN_PROGRESS", 409, "Change the game type after this game");
+    if (s.phase === "finished") s = lobbyState(s.v, s.options);
+    return save(roomId, { ...s, v: s.v + 1, options });
+  });
+}
+
 export async function start(actor: User, roomId: string) {
   await assertRoomAdmin(roomId, actor.id);
   const s = await serial(roomId, async () => {
@@ -169,9 +183,12 @@ export async function start(actor: User, roomId: string) {
     const seated = await seatedIds(roomId);
     const people = cur.lobby.filter((p) => seated.has(p.userId)); // anyone who left their seat since joining is out
     if (people.length < 2) throw new AppError("LUDO_NEED_PLAYERS", 409, "At least 2 seated players must join");
+    if (cur.options?.teams && people.length !== 4) throw new AppError("LUDO_TEAMS_NEED_4", 409, "2 vs 2 needs 4 seated players");
     return next(roomId, startGame(cur, people));
   });
-  await systemMessage(roomId, `Ludo started: ${s!.players.map((p) => p.displayName).join(" vs ")}`, { kind: "LUDO", userId: actor.id });
+  const name = (c: number) => s!.players.find((p) => p.color === c)?.displayName ?? "?";
+  const who = s!.options?.teams ? `${name(0)} & ${name(2)} vs ${name(1)} & ${name(3)}` : s!.players.map((p) => p.displayName).join(" vs ");
+  await systemMessage(roomId, `${s!.options?.quick ? "Quick Ludo" : "Ludo"} started: ${who}`, { kind: "LUDO", userId: actor.id });
   return s;
 }
 
@@ -212,15 +229,15 @@ async function next(roomId: string, s: LudoState) {
   if (s.phase === "finished") {
     takeover.delete(roomId);
     await save(roomId, s);
-    const w = s.players.find((p) => p.userId === s.winner);
-    await systemMessage(roomId, `🏆 ${w?.displayName ?? "Someone"} won the Ludo game!`, { kind: "LUDO", userId: s.winner });
+    const names = (s.winners?.length ? s.winners : [s.winner]).map((id) => s.players.find((p) => p.userId === id)?.displayName ?? "Someone");
+    await systemMessage(roomId, `🏆 ${names.join(" & ")} won the Ludo game!`, { kind: "LUDO", userId: s.winner });
     return s;
   }
   if (s.last && s.last.kind !== "roll") takeover.delete(roomId); // that turn is over
   const seated = await seatedIds(roomId);
   const players = s.players.map((p, i) => (i === s.turn && !p.auto && !seated.has(p.userId) ? { ...p, auto: true } : p));
   const fast = players[s.turn]!.auto || takeover.has(roomId);
-  return save(roomId, { ...s, players, deadline: new Date(Date.now() + (fast ? AUTO_MS : TURN_MS)).toISOString() });
+  return save(roomId, { ...s, players, deadline: new Date(Date.now() + (fast ? AUTO_MS : turnMs(s))).toISOString() });
 }
 
 // Plays the current step for the server: an absent player, or one whose 15 seconds ran out.
@@ -243,7 +260,7 @@ export async function tick(now = Date.now()) {
 export async function runLudoLoop() {
   for (const r of await db.select({ id: rooms.id, ludo: rooms.ludo }).from(rooms).where(isNotNull(rooms.ludo))) {
     const s = r.ludo!;
-    games.set(r.id, s.phase === "playing" ? { ...s, deadline: new Date(Date.now() + TURN_MS).toISOString() } : s);
+    games.set(r.id, s.phase === "playing" ? { ...s, deadline: new Date(Date.now() + turnMs(s)).toISOString() } : s);
   }
   setInterval(() => tick().catch(toSafeError), 250);
 }
