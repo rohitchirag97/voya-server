@@ -51,11 +51,11 @@
   .an.flip img { transform: scaleX(-1); }
   .an .w { position: absolute; top: -2px; left: 50%; transform: translateX(-50%); font-size: 9px; font-weight: 900; padding: 0 4px; border-radius: 6px; color: #fff; }
   .dust { position: absolute; bottom: 10%; width: 30px; height: 30px; margin-left: -15px; pointer-events: none;
-    background: url(art/dust.webp) center / contain no-repeat; animation: puff 300ms ease-in-out infinite alternate; }
+    background: url(art/puff.webp) center / contain no-repeat; animation: puff 300ms ease-in-out infinite alternate; }
   @keyframes puff { to { transform: scale(1.25); opacity: .7; } }
 
-  .over { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; background: rgba(20,10,30,.55); z-index: 5; padding: 10px; }
-  .card { width: 100%; max-width: 320px; border-radius: 20px; padding: 14px; text-align: center; color: #2a1200; background: linear-gradient(160deg, #f6c46a, #d98a2a); }
+  .over { position: absolute; inset: 0; display: flex; align-items: safe center; justify-content: center; background: rgba(20,10,30,.55); z-index: 5; padding: 10px; }
+  .card { width: 100%; max-width: 320px; max-height: 100%; overflow-y: auto; scrollbar-width: none; border-radius: 20px; padding: 14px; text-align: center; color: #2a1200; background: linear-gradient(160deg, #f6c46a, #d98a2a); }
   .card .hero { height: 84px; display: block; margin: -4px auto 2px; filter: drop-shadow(0 3px 3px rgba(0,0,0,.3)); }
   .card h2 { margin: 2px 0; font-size: 22px; font-weight: 900; }
   .card p { margin: 4px 0; font-size: 12px; }
@@ -89,17 +89,18 @@
   .toast.show { opacity: 1; }
 
   /* a member's match-3 board */
-  body.member .fieldwrap { flex: 0 0 24% !important; min-height: 80px !important; }
+  body.member .fieldwrap { flex: 0 0 15% !important; min-height: 48px !important; }
+  body.member #hint { display: none; } /* the window is short: every pixel goes to the tiles */
+  .m3 .bar { font-size: 10px; } .m3 .bar img { height: 14px; }
   .m3 { flex: 1; min-height: 0; display: flex; flex-direction: column; align-items: center; gap: 4px; }
   .m3 .bar { display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--muted); }
   .m3 .bar img { height: 18px; }
-  .grid { position: relative; touch-action: none; border-radius: 12px; background: rgba(0,0,0,.28); box-shadow: inset 0 0 0 2px rgba(255,255,255,.08); }
-  .tile { position: absolute; display: grid; place-items: center; border-radius: 22%; transition: transform 160ms ease, opacity 180ms; will-change: transform; }
-  .tile i { font-style: normal; line-height: 1; }
-  .tile.k0 { background: linear-gradient(#ffd75e, #f0a91f); } .tile.k1 { background: linear-gradient(#b6e36a, #6fae2c); }
-  .tile.k2 { background: linear-gradient(#ffb3c8, #e2588a); } .tile.k3 { background: linear-gradient(#ffb36b, #e46a1c); }
-  .tile.k4 { background: linear-gradient(#9fd0ff, #3d82e0); }
-  .tile.sel { box-shadow: 0 0 0 3px #fff; }
+  .grid { position: relative; touch-action: none; background: url(art/board.webp) center / 100% 100% no-repeat; }
+  .tile { position: absolute; transition: transform 160ms ease, opacity 180ms; will-change: transform; }
+  .tile img { width: 100%; height: 100%; display: block; pointer-events: none; }
+  .tile.sel { filter: brightness(1.25) drop-shadow(0 0 4px #fff); transform: scale(1.08); }
+  .burst { position: absolute; pointer-events: none; background: url(art/burst.webp) center / contain no-repeat; animation: burst 380ms ease-out forwards; }
+  @keyframes burst { from { transform: scale(.3); opacity: 1; } to { transform: scale(1.5); opacity: 0; } }
   .tile.gone { opacity: 0; transform: scale(.3) !important; }
   .tile.drop { animation: drop 220ms ease-in; }
   @keyframes drop { from { translate: 0 -120%; opacity: .2; } }
@@ -112,6 +113,9 @@
   .tm .ld, .tm .mb { display: flex; align-items: center; gap: 5px; font-size: 11px; font-weight: 800; padding: 2px; text-align: left; }
   .tm .ld img, .tm .mb img { width: 22px; height: 22px; border-radius: 50%; object-fit: cover; flex: none; background: #a77; }
   .tm .ld img { width: 26px; height: 26px; border: 2px solid var(--gold); }
+  .tm .ld .crown { width: 18px; height: auto; border: 0; border-radius: 0; background: none; margin-left: -2px; }
+  .banner { display: block; height: 52px; margin: -6px auto 0; }
+  .card.lobby { padding: 10px; } .card.lobby h2 { font-size: 18px; } .card.lobby .teams { margin: 6px 0; }
   .tm .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .tm .open { opacity: .55; }
   .tm .btn { padding: 6px 0; font-size: 12px; margin-top: 4px; }
@@ -276,14 +280,23 @@ async function sendTo(lane) {
 // ---------- a member: the match-3 board ----------
 let busy = false, picked = null;
 const grid = $('grid');
-function tileSize() {
+// Where the 7x6 slots sit on art/board.webp (900x792): measured from the picture.
+const BOARD = { w: 900, h: 792, x: 64, y: 97, cw: 110.3, ch: 112.6 };
+let G = { ox: 0, oy: 0, cw: 30, ch: 30 };
+function layout() {
   const box = $('m3').getBoundingClientRect();
-  return Math.max(24, Math.floor(Math.min((box.width - 4) / COLS, (box.height - 26) / ROWS)));
+  const w = Math.max(200, Math.min(box.width - 4, (box.height - 18) * BOARD.w / BOARD.h)), k = w / BOARD.w;
+  grid.style.width = `${w}px`; grid.style.height = `${w * BOARD.h / BOARD.w}px`;
+  G = { ox: BOARD.x * k, oy: BOARD.y * k, cw: BOARD.cw * k, ch: BOARD.ch * k };
 }
+const cellBox = (i, pad = .05) => `left:${G.ox + (i % COLS) * G.cw + G.cw * pad}px;top:${G.oy + Math.floor(i / COLS) * G.ch + G.ch * pad}px;width:${G.cw * (1 - 2 * pad)}px;height:${G.ch * (1 - 2 * pad)}px`;
 function drawBoard(dropIn) {
-  const t = tileSize();
-  grid.style.width = `${t * COLS}px`; grid.style.height = `${t * ROWS}px`;
-  grid.innerHTML = board.map((k, i) => `<div class="tile k${k}${dropIn?.has(i) ? ' drop' : ''}" data-i="${i}" role="gridcell" aria-label="${TILES[k]}" style="width:${t - 4}px;height:${t - 4}px;left:${(i % COLS) * t + 2}px;top:${Math.floor(i / COLS) * t + 2}px;font-size:${Math.round(t * .52)}px"><i>${TILES[k]}</i></div>`).join('');
+  layout();
+  grid.innerHTML = board.map((k, i) => `<div class="tile${dropIn?.has(i) ? ' drop' : ''}" data-i="${i}" role="gridcell" aria-label="${TILES[k]}" style="${cellBox(i)}"><img src="art/tile${k}.webp" alt=""></div>`).join('');
+}
+function burst(i) {
+  const b = document.createElement('div'); b.className = 'burst'; b.style.cssText = cellBox(i, -.3);
+  grid.appendChild(b); setTimeout(() => b.remove(), 400);
 }
 function drawMember() {
   const r = role(), on = live() && r && !r.leader && board;
@@ -294,12 +307,12 @@ function drawMember() {
   $('m3bar').innerHTML = `<span>Leader's animals:</span>${q.slice(0, 6).map((w) => `<img src="${art(r.side, w)}" alt="${NAME[r.side][w]}">`).join('') || '<span>none yet</span>'}<span>· you made ${mine}</span>`;
   if (!grid.children.length) drawBoard();
 }
-const cellAt = (x, y) => { const b = grid.getBoundingClientRect(), t = b.width / COLS, c = Math.floor((x - b.left) / t), r = Math.floor((y - b.top) / t); return c >= 0 && c < COLS && r >= 0 && r < ROWS ? r * COLS + c : -1; };
+const cellAt = (x, y) => { const b = grid.getBoundingClientRect(), c = Math.floor((x - b.left - G.ox) / G.cw), r = Math.floor((y - b.top - G.oy) / G.ch); return c >= 0 && c < COLS && r >= 0 && r < ROWS ? r * COLS + c : -1; };
 let start = null;
 grid.addEventListener('pointerdown', (e) => { const i = cellAt(e.clientX, e.clientY); if (i < 0) return; start = { i, x: e.clientX, y: e.clientY }; grid.setPointerCapture(e.pointerId); });
 grid.addEventListener('pointermove', (e) => {
   if (!start) return;
-  const dx = e.clientX - start.x, dy = e.clientY - start.y, t = grid.getBoundingClientRect().width / COLS;
+  const dx = e.clientX - start.x, dy = e.clientY - start.y, t = G.cw;
   if (Math.max(Math.abs(dx), Math.abs(dy)) < t * .35) return;
   const i = start.i, j = Math.abs(dx) > Math.abs(dy) ? (dx > 0 && (i + 1) % COLS ? i + 1 : dx < 0 && i % COLS ? i - 1 : -1) : (dy > 0 ? i + COLS : i - COLS);
   start = null;
@@ -321,8 +334,8 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 async function trySwap(a, b) {
   if (busy || !s || s.phase !== 'playing') return;
   busy = true;
-  const ea = tileEl(a), eb = tileEl(b), t = grid.getBoundingClientRect().width / COLS;
-  const dx = ((b % COLS) - (a % COLS)) * t, dy = (Math.floor(b / COLS) - Math.floor(a / COLS)) * t;
+  const ea = tileEl(a), eb = tileEl(b);
+  const dx = ((b % COLS) - (a % COLS)) * G.cw, dy = (Math.floor(b / COLS) - Math.floor(a / COLS)) * G.ch;
   ea.style.transform = `translate(${dx}px,${dy}px)`; eb.style.transform = `translate(${-dx}px,${-dy}px)`;
   const r = await socket.timeout(8000).emitWithAck('horn:swap', { key: ROOM, a, b }).catch(() => null);
   if (!r?.ok) { // no line there (or no connection): slide back
@@ -333,7 +346,7 @@ async function trySwap(a, b) {
   await wait(120);
   const { steps, made, kept } = r.data;
   for (const [n, st] of steps.entries()) {
-    st.cleared.forEach((i) => tileEl(i)?.classList.add('gone'));
+    st.cleared.forEach((i) => { tileEl(i)?.classList.add('gone'); burst(i); });
     if (st.cleared.length) sound.pop(n);
     await wait(st.cleared.length ? 190 : 0);
     const fell = new Set();
@@ -365,7 +378,7 @@ const person = (p, cls) => `<div class="${cls}"><img src="${pic(p)}" alt=""><spa
 function teamHtml(side) {
   const t = s.teams[side], r = role(), here = r?.side === side;
   const open = (txt) => `<div class="mb open"><img alt="" src="${pic({ displayName: '+' })}"><span class="nm">${txt}</span></div>`;
-  const rows = (t.leader ? person(t.leader, 'ld') : open('Leader: open'))
+  const rows = (t.leader ? person(t.leader, 'ld').replace('<span class="nm">', '<img class="crown" src="art/crown.webp" alt="Leader"><span class="nm">') : open('Leader: open'))
     + t.members.map((m) => person(m, 'mb')).join('') + Array.from({ length: 4 - t.members.length }, () => open('Member: open')).join('');
   const lead = !t.leader ? `<button class="btn go" data-join="${side}" data-lead="1">Lead${here ? '' : ' (seat)'}</button>` : '';
   const join = t.members.length < 4 && !(here && !r.leader) ? `<button class="btn soft" data-join="${side}" data-lead="0">Play match-3</button>` : '';
@@ -378,7 +391,7 @@ function drawOver() {
   if (s.phase === 'lobby') {
     const r = role(), ready = s.teams.every((t) => t.leader && t.members.length);
     const canStart = r?.leader || me?.admin;
-    o.innerHTML = `<div class="card"><h2>HORN CLASH · TEAMS</h2><p>Leaders send the animals. Members line up 3+ tiles to make them: 4 makes a bigger one, 5 the biggest.</p>
+    o.innerHTML = `<div class="card lobby"><img class="banner" src="art/banner.webp" alt=""><h2>HORN CLASH · TEAMS</h2><p>Leaders send animals. Members match 3+ tiles to make them.</p>
       <div class="teams">${teamHtml(0)}${teamHtml(1)}</div>
       ${canStart ? `<button class="btn go" id="start" ${ready ? '' : 'disabled style="opacity:.5"'}>START</button>` : ''}
       ${r ? '<button class="btn soft" id="leave">Leave team</button>' : ''}
@@ -418,7 +431,7 @@ function receive(state) {
   if (!prev || prev.phase !== s.phase || JSON.stringify(prev.teams) !== JSON.stringify(s.teams) || String(prev.readyAt) !== String(s.readyAt)) { drawQueue(); drawMember(); }
   else if (r && !r.leader && prev.made[me.userId] !== s.made[me.userId]) drawMember();
   drawScore(prev); drawAnimals(); drawClock();
-  $('hint').textContent = !live() ? '' : !r ? 'Watching' : r.leader ? (s.teams[r.side].queue.length ? `Tap a lane to send your ${NAME[r.side][s.teams[r.side].queue[slot] ?? 1]}` : 'Your team is making animals…') : 'Swipe tiles to line up 3+ · 4 = bigger, 5 = biggest';
+  $('hint').textContent = !live() ? '' : !r ? 'Watching' : r.leader ? (s.teams[r.side].queue.length ? `Tap a lane to send your ${NAME[r.side][s.teams[r.side].queue[slot] ?? 1]}` : '') : 'Swipe tiles to line up 3+ · 4 = bigger, 5 = biggest';
 }
 // A member's board: given when the match starts (and again after a reconnect).
 async function fetchBoard() {
