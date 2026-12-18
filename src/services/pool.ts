@@ -5,6 +5,8 @@ import { rooms, users, type User } from "../db/schema";
 import { emitToRoom, io } from "../io";
 import { AppError, toSafeError } from "../lib/errors";
 import { canPlace, forfeit, lobbyState, PLAYERS, startGame, takeShot, timeout, type PoolState } from "../lib/pool";
+import { timeBonusMs } from "../lib/poolCues";
+import { cueFor } from "./poolCues";
 import { assertCanModerateIn, assertMember, assertRoomAdmin, getRoom, getSeats, systemMessage, userSummary } from "./rooms";
 
 // 8 Ball Pool mode for a room, run like Ludo mode: the owner/admins switch it on, two seated people join, the
@@ -131,7 +133,8 @@ export async function removeFromLobby(actor: User, roomId: string, userId: strin
   });
 }
 
-const clock = (s: PoolState, readyAt: number) => ({ ...s, readyAt: new Date(readyAt).toISOString(), deadline: new Date(readyAt + TURN_MS).toISOString() });
+// The shooter's cue can add a few seconds to their turn.
+const clock = (s: PoolState, readyAt: number) => ({ ...s, readyAt: new Date(readyAt).toISOString(), deadline: new Date(readyAt + TURN_MS + timeBonusMs(s.players[s.turn]?.cue)).toISOString() });
 
 export async function start(actor: User, roomId: string) {
   await assertRoomAdmin(roomId, actor.id);
@@ -141,7 +144,9 @@ export async function start(actor: User, roomId: string) {
     const seated = await seatedIds(roomId);
     const people = cur.lobby.filter((p) => seated.has(p.userId)); // anyone who left their seat since joining is out
     if (people.length < PLAYERS) throw new AppError("POOL_NEED_PLAYERS", 409, "2 seated players must join");
-    return save(roomId, clock(startGame(cur, people), Date.now()));
+    const g = startGame(cur, people);
+    const cues = await Promise.all(g.players.map((p) => cueFor(p.userId))); // each plays the whole game with the cue they started with
+    return save(roomId, clock({ ...g, players: g.players.map((p, i) => ({ ...p, cue: cues[i] })) }, Date.now()));
   });
   await systemMessage(roomId, `8 Ball Pool started: ${s!.players.map((p) => p.displayName).join(" vs ")}`, { kind: "POOL", userId: actor.id });
   return s;

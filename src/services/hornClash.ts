@@ -2,32 +2,33 @@ import { eq, sql } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "../db";
 import { hornStats, rooms, users, type User } from "../db/schema";
-import { emitToRoom, io, userChannel } from "../io";
+import { emitToRoom, io } from "../io";
 import { AppError, toSafeError } from "../lib/errors";
-import { forfeit, lobbyState, RuleError, send as sendAnimal, startMatch, tick as step, TICK_MS, wire, type HornState, type Player } from "../lib/horn";
+import { forfeit, give, joinTeam, leaveTeam, lobbyState, roleOf, RuleError, send as sendAnimal, startMatch, tick as step, TICK_MS, wire, type HornState, type Player, type Side } from "../lib/horn";
+import { newBoard, swap as playSwap, SwapError, type Board } from "../lib/match3";
 import { assertMember, assertRoomAdmin, getRoom, getSeats, systemMessage } from "./rooms";
 
-// Horn Clash, a free 2-player game, played two ways:
-// - In a room (Horn Clash mode, switched on by the owner/admins): a seated person opens a challenge, the next seated
-//   person to join accepts, and the match starts after a short countdown. Everyone in the room watches.
-//   Leaving your seat forfeits.
-// - Quick match (Games tab): the first two people waiting are paired. A player whose phone drops has 15 s to come back.
-// Matches are keyed by room id or "q:<uuid>"; every watcher listens on `horn:<key>`. Results go to horn_stats.
+// Horn Clash, a free team game in rooms (switched on by the owner/admins). Two teams, Rams and Bulls: a leader on a
+// seat and up to 4 members from anywhere in the room. Members play match-3 on their own boards; every line they clear
+// puts an animal in their leader's queue, and the leader sends them down the lanes. A leader or an admin starts the
+// match once both teams have a leader and a member. Everyone in the room watches. A leader leaving their seat loses
+// the match for their team; a member leaving the room just leaves.
+// The server keeps every member's board and plays every swap (lib/match3.ts), so a changed app can't cheat.
 //
 // shortcut: matches live in memory with one in-process clock, so a restart ends running matches with no result and
 // this is only correct with one server instance; move the clock to a shared scheduler before scaling out.
 
 export const channel = (key: string) => `horn:${key}`;
-export const sendSchema = z.object({ key: z.string().max(60), slot: z.number().int(), lane: z.number().int() });
-export const keySchema = z.object({ key: z.string().max(60) });
-const QUEUE_MS = 60_000;
-const GRACE_MS = Number(process.env.HORN_GRACE_MS ?? 15_000);
+export const sendSchema = z.object({ key: z.string().uuid(), slot: z.number().int(), lane: z.number().int() });
+export const swapSchema = z.object({ key: z.string().uuid(), a: z.number().int(), b: z.number().int() });
+export const keySchema = z.object({ key: z.string().uuid() });
+export const joinSchema = z.object({ side: z.union([z.literal(0), z.literal(1)]), leader: z.boolean() });
 const SEAT_CHECK_MS = 2000;
+const SWAP_GAP_MS = 250; // quicker than a person can swap: stops a script from grinding the board
 
-const matches = new Map<string, HornState>();
-const roomKey = (key: string) => (key.startsWith("q:") ? null : key);
-let waiting: { player: Player; timer: Timer } | null = null;
-const graces = new Map<string, Timer>(); // `${key}:${userId}`
+const matches = new Map<string, HornState>(); // room id -> match
+const boards = new Map<string, Board>(); // `${roomId}:${userId}` -> a member's board, this match
+const lastSwap = new Map<string, number>();
 
 const view = (key: string, s: HornState | null) => ({ key, state: s && wire(s), serverNow: Date.now() });
 const emit = (key: string, s: HornState | null) => io.to(channel(key)).emit("horn:state", view(key, s));
@@ -36,7 +37,7 @@ function rule<T>(fn: () => T): T {
   try {
     return fn();
   } catch (e) {
-    if (e instanceof RuleError) throw new AppError("HORN_NOT_ALLOWED", 409, e.message);
+    if (e instanceof RuleError || e instanceof SwapError) throw new AppError("HORN_NOT_ALLOWED", 409, e.message);
     throw e;
   }
 }
@@ -54,19 +55,26 @@ function put(key: string, s: HornState) {
   if (s.phase === "finished" && before && before.phase !== "finished") void ended(key, s).catch(toSafeError);
 }
 
-const REASON = { POINTS: "", TIME: " on time", LEFT: " (the other player left)" } as const;
+const TEAM = ["Rams", "Bulls"] as const;
+const REASON = { POINTS: "", TIME: " on time", LEFT: " (the other leader left)" } as const;
 async function ended(key: string, s: HornState) {
-  for (const p of s.players)
-    await db
-      .insert(hornStats)
-      .values({ userId: p.userId, games: 1, wins: p.userId === s.winner ? 1 : 0 })
-      .onConflictDoUpdate({ target: hornStats.userId, set: { games: sql`${hornStats.games} + 1`, wins: sql`${hornStats.wins} + ${p.userId === s.winner ? 1 : 0}`, updatedAt: sql`now()` } });
-  const roomId = roomKey(key);
-  if (roomId) {
-    const w = s.players.find((p) => p.userId === s.winner);
-    const score = `${s.score[0]}–${s.score[1]}`;
-    await systemMessage(roomId, w ? `🐏 ${w.displayName ?? "Someone"} won Horn Clash ${score}${REASON[s.reason!]}!` : `🐏 Horn Clash ended in a draw (${score})`, { kind: "HORN", userId: s.winner });
-  } else setTimeout(() => matches.get(key) === s && matches.delete(key), 60_000); // quick matches: room for the result screen
+  for (const k of [...boards.keys()]) if (k.startsWith(`${key}:`)) boards.delete(k);
+  for (const side of [0, 1] as const)
+    for (const p of [s.teams[side].leader, ...s.teams[side].members]) {
+      if (!p) continue;
+      const won = s.winner === side ? 1 : 0;
+      await db
+        .insert(hornStats)
+        .values({ userId: p.userId, games: 1, wins: won })
+        .onConflictDoUpdate({ target: hornStats.userId, set: { games: sql`${hornStats.games} + 1`, wins: sql`${hornStats.wins} + ${won}`, updatedAt: sql`now()` } });
+    }
+  const score = `${s.score[0]}–${s.score[1]}`;
+  const w = s.winner === null ? null : s.teams[s.winner].leader;
+  await systemMessage(
+    key,
+    s.winner === null ? `🐏 Horn Clash ended in a draw (${score})` : `🐏 Team ${TEAM[s.winner]} (${w?.displayName ?? "leader"}) won Horn Clash ${score}${REASON[s.reason!]}!`,
+    { kind: "HORN", userId: w?.userId ?? null },
+  );
 }
 
 export async function winsOf(userId: string) {
@@ -91,7 +99,7 @@ export async function setMode(actor: User, roomId: string, on: boolean) {
   if (on) put(roomId, lobbyState());
   else matches.delete(roomId), emit(roomId, null);
   emitToRoom(roomId, "room:horn", { roomId, on });
-  await systemMessage(roomId, on ? `${actor.displayName} switched the room to Horn Clash. Take a seat and open a challenge!` : `${actor.displayName} turned Horn Clash off`, { kind: "HORN", userId: actor.id });
+  await systemMessage(roomId, on ? `${actor.displayName} switched the room to Horn Clash. Pick a team: lead it from a seat, or play match-3 for your leader!` : `${actor.displayName} turned Horn Clash off`, { kind: "HORN", userId: actor.id });
   return { on };
 }
 
@@ -104,74 +112,50 @@ async function roomMatch(roomId: string) {
   return s;
 }
 
-// Join the lobby: the first person opens the challenge, the second accepts and the match begins.
-export async function join(user: User, roomId: string) {
-  let s = await roomMatch(roomId);
-  if (!(await seatedIds(roomId)).has(user.id)) throw new AppError("HORN_SEAT_REQUIRED", 403, "Take a seat to play");
+// Take a leader spot (needs a seat) or a member spot (anyone in the room), before the match. After a match, the
+// first join opens the next lobby with the same teams.
+export async function join(user: User, roomId: string, side: Side, leader: boolean) {
+  await roomMatch(roomId);
+  if (leader && !(await seatedIds(roomId)).has(user.id)) throw new AppError("HORN_SEAT_REQUIRED", 403, "Take a seat to lead a team");
+  await assertMember(roomId, user.id);
   const me = await person(user.id);
-  s = matches.get(roomId)!; // re-read after the awaits: no await from here, so this is atomic
-  if (s.phase === "countdown" || s.phase === "playing") throw new AppError("HORN_IN_PROGRESS", 409, "A match is being played. Join the next one.");
-  if (s.phase === "finished") s = lobbyState(s.v + 1);
-  if (s.lobby.some((p) => p.userId === user.id)) return wire(s);
-  const lobby = [...s.lobby, me];
-  if (lobby.length < 2) {
-    put(roomId, { ...s, v: s.v + 1, lobby });
-    await systemMessage(roomId, `🐏 ${user.displayName} opened a Horn Clash challenge. Take a seat and join!`, { kind: "HORN", userId: user.id });
-  } else put(roomId, startMatch(s, [lobby[0]!, lobby[1]!], Date.now()));
+  let s = matches.get(roomId)!; // re-read after the awaits: no await from here, so this is atomic
+  if (s.phase === "finished") s = lobbyState(s.v + 1, s.teams);
+  put(roomId, rule(() => joinTeam(s, me, side, leader)));
   return wire(matches.get(roomId)!);
 }
 
-// Before the match: withdraw the challenge. During it: give up (the other player wins).
+// Before the match: leave your team. During it: a leader gives up (their team loses), a member just leaves.
 export async function leave(user: User, roomId: string) {
   const s = await roomMatch(roomId);
-  if (s.phase === "lobby") put(roomId, { ...s, v: s.v + 1, lobby: s.lobby.filter((p) => p.userId !== user.id) });
-  else put(roomId, forfeit(s, user.id));
+  const r = roleOf(s, user.id);
+  if (!r) return wire(s);
+  if (s.phase !== "lobby" && s.phase !== "finished" && r.leader) put(roomId, forfeit(s, user.id));
+  else put(roomId, leaveTeam(s, user.id)), boards.delete(`${roomId}:${user.id}`);
   return wire(matches.get(roomId)!);
 }
 
-// ---------- quick match ----------
-
-export async function queue(user: User) {
-  const me = await person(user.id);
-  const live = [...matches].find(([, s]) => (s.phase === "countdown" || s.phase === "playing") && s.players.some((p) => p.userId === user.id));
-  // Reopened the game mid quick match: put them back in it.
-  if (live?.[0].startsWith("q:")) return { waiting: false, key: live[0] };
-  if (live) throw new AppError("HORN_IN_MATCH", 409, "You're already in a match");
-  if (!waiting || waiting.player.userId === user.id) {
-    if (waiting) clearTimeout(waiting.timer);
-    waiting = { player: me, timer: setTimeout(() => cancel(user.id, true), QUEUE_MS) };
-    return { waiting: true };
-  }
-  const other = waiting;
-  clearTimeout(other.timer);
-  waiting = null;
-  const key = `q:${crypto.randomUUID()}`;
-  const players: [Player, Player] = Math.random() < 0.5 ? [other.player, me] : [me, other.player];
-  put(key, startMatch(lobbyState(), players, Date.now()));
-  for (const p of players) io.to(userChannel(p.userId)).emit("horn:matched", { key });
-  return { waiting: false, key };
-}
-
-export function cancel(userId: string, timedOut = false) {
-  if (waiting?.player.userId !== userId) return { cancelled: false };
-  clearTimeout(waiting.timer);
-  waiting = null;
-  if (timedOut) io.to(userChannel(userId)).emit("horn:queue:timeout", {});
-  return { cancelled: true };
+// A team's leader or a room admin starts it once both teams have a leader and a member. Every member gets a board.
+export async function start(user: User, roomId: string) {
+  const s = await roomMatch(roomId);
+  if (!roleOf(s, user.id)?.leader) await assertRoomAdmin(roomId, user.id);
+  const cur = matches.get(roomId)!;
+  const next = rule(() => startMatch(cur, Date.now()));
+  for (const t of next.teams) for (const m of t.members) boards.set(`${roomId}:${m.userId}`, newBoard());
+  put(roomId, next);
+  const names = (side: 0 | 1) => [next.teams[side].leader!, ...next.teams[side].members].map((p) => p.displayName ?? "Player").join(", ");
+  await systemMessage(roomId, `🐏 Horn Clash started! Rams: ${names(0)} vs Bulls: ${names(1)}`, { kind: "HORN", userId: user.id });
+  return wire(next);
 }
 
 // ---------- watching and playing ----------
 
-// Room matches: anyone in the room. Quick matches: only their two players.
+// Anyone in the room. A member also gets their board.
 export async function watch(user: User, key: string) {
-  const roomId = roomKey(key);
-  if (roomId) {
-    z.string().uuid().parse(roomId);
-    await assertMember(roomId, user.id);
-    await roomMatch(roomId);
-  } else if (!matches.get(key)?.players.some((p) => p.userId === user.id)) throw new AppError("HORN_NO_MATCH", 404, "That match is over");
-  graces.get(`${key}:${user.id}`) && (clearTimeout(graces.get(`${key}:${user.id}`)), graces.delete(`${key}:${user.id}`)); // back in time
-  return { ...view(key, matches.get(key) ?? null), me: { userId: user.id, ...(await winsOf(user.id)) } };
+  await assertMember(key, user.id);
+  await roomMatch(key);
+  const admin = await assertRoomAdmin(key, user.id).then(() => true, () => false); // shows Start; the server checks again
+  return { ...view(key, matches.get(key) ?? null), me: { userId: user.id, admin, ...(await winsOf(user.id)) }, board: boards.get(`${key}:${user.id}`) ?? null };
 }
 
 export function send(user: User, input: z.infer<typeof sendSchema>) {
@@ -181,33 +165,45 @@ export function send(user: User, input: z.infer<typeof sendSchema>) {
   return { ok: true };
 }
 
-// A quick-match player's phone dropped: they lose unless they're back within GRACE_MS.
-export function dropped(key: string, userId: string) {
-  if (roomKey(key)) return; // rooms: leaving the seat decides
-  const k = `${key}:${userId}`;
-  clearTimeout(graces.get(k));
-  graces.set(k, setTimeout(async () => {
-    graces.delete(k);
-    const still = (await io.in(channel(key)).fetchSockets()).some((s) => s.data.userId === userId);
-    const s = matches.get(key);
-    if (!still && s) put(key, forfeit(s, userId));
-  }, GRACE_MS));
+// A member swaps two tiles: the server plays it, the animals go to their leader, and the phone gets every step to
+// animate (and the board to keep).
+export function swap(user: User, input: z.infer<typeof swapSchema>) {
+  const s = matches.get(input.key);
+  const k = `${input.key}:${user.id}`;
+  const b = boards.get(k);
+  if (!s || s.phase !== "playing" || !b) throw new AppError("HORN_NOT_ALLOWED", 409, s?.phase === "countdown" ? "Get ready…" : "You're not playing in this match");
+  const now = Date.now();
+  if (now - (lastSwap.get(k) ?? 0) < SWAP_GAP_MS) throw new AppError("HORN_NOT_ALLOWED", 409, "Too fast");
+  const r = rule(() => playSwap(b, input.a, input.b));
+  lastSwap.set(k, now);
+  boards.set(k, r.board);
+  const before = s.teams[roleOf(s, user.id)!.side].queue.length;
+  const next = give(s, user.id, r.made);
+  put(input.key, next);
+  const kept = next.teams[roleOf(next, user.id)!.side].queue.length - before;
+  return { steps: r.steps, made: r.made, kept, board: r.board };
 }
 
 // ---------- the clock ----------
 
 let lastSeatCheck = 0;
+const inRoom = (roomId: string, userId: string) => assertMember(roomId, userId).then(() => true, () => false);
 export async function tick(now = Date.now()) {
   for (const [key, s] of matches) if (s.phase === "countdown" || s.phase === "playing") put(key, step(s, now));
   if (now - lastSeatCheck < SEAT_CHECK_MS) return;
   lastSeatCheck = now;
+  // Leaders must keep their seat (or their team loses); members must stay in the room (or they're out of the team).
   for (const [key, s] of matches) {
-    const roomId = roomKey(key);
-    if (!roomId || (s.phase !== "countdown" && s.phase !== "playing")) continue;
-    const seated = await seatedIds(roomId);
-    const gone = s.players.find((p) => !seated.has(p.userId));
-    const cur = matches.get(key)!;
-    if (gone && cur.phase !== "finished") put(key, forfeit(cur, gone.userId));
+    if (s.phase !== "countdown" && s.phase !== "playing") continue;
+    const seated = await seatedIds(key);
+    const leaderGone = s.teams.map((t) => t.leader).find((p) => p && !seated.has(p.userId));
+    const membersGone: string[] = [];
+    for (const t of s.teams) for (const m of t.members) if (!(await inRoom(key, m.userId))) membersGone.push(m.userId);
+    let cur = matches.get(key)!;
+    if (cur.phase === "finished") continue;
+    for (const id of membersGone) (cur = leaveTeam(cur, id)), boards.delete(`${key}:${id}`);
+    if (leaderGone) cur = forfeit(cur, leaderGone.userId);
+    if (cur !== matches.get(key)) put(key, cur);
   }
 }
 

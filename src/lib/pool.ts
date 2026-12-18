@@ -11,6 +11,7 @@
 //   - pocket one of your own balls without a foul and you shoot again
 // shortcut: no called pocket for the 8 (any pocket counts); add calling if players want tournament rules.
 import { HEAD, HEAD_X, FOOT, L, R, W, rack, simulate } from "../../public/games/pool/physics.js";
+import { boost, type CueStats } from "./poolCues";
 
 export type Group = "solid" | "stripe";
 export type Ball = { n: number; x: number; y: number };
@@ -25,7 +26,7 @@ export type PoolState = {
   v: number; // bumps on every change, so clients drop stale updates
   phase: "lobby" | "playing" | "finished";
   lobby: Person[]; // joined, waiting for the start (2 play)
-  players: (Person & { group: Group | null })[]; // players[0] breaks
+  players: (Person & { group: Group | null; cue?: CueStats })[]; // players[0] breaks; cue: the one they started with
   turn: number;
   balls: Ball[]; // on the table, cue ball (n 0) included
   inHand: "kitchen" | "table" | null; // the shooter may place the cue ball first
@@ -87,8 +88,8 @@ export function cleanShot(shot: Shot): Shot {
 // One shot by the player on turn, with the cue ball first moved to `cue` when they had ball in hand.
 export function takeShot(s: PoolState, raw: Shot, cue?: { x: number; y: number }): PoolState {
   if (s.phase !== "playing") throw new Error("not playing");
-  const shot = cleanShot(raw);
   const me = s.players[s.turn]!;
+  const shot = boost(cleanShot(raw), me.cue);
   const from = cue ? s.balls.map((b) => (b.n === 0 ? { n: 0, x: cue.x, y: cue.y } : b)) : s.balls;
   const r = simulate(from, shot);
   const onEight = me.group !== null && !from.some((b) => b.n !== 0 && groupOf(b.n) === me.group);

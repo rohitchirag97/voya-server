@@ -14,6 +14,8 @@ import * as greedy from "./services/greedy";
 import * as instantGame from "./services/instantGame";
 import * as ludo from "./services/ludo";
 import * as pool from "./services/pool";
+import * as poolCues from "./services/poolCues";
+import { z } from "zod";
 import * as draw from "./services/draw";
 import * as mafia from "./services/mafia";
 import * as karaoke from "./services/karaoke";
@@ -204,6 +206,9 @@ io.on("connection", (socket: Socket) => {
   handle("pool:start", (user, p) => pool.start(user, id(p)));
   handle("pool:aim", (user, p) => pool.aim(user, id(p), pool.aimSchema.parse(p)));
   handle("pool:shoot", (user, p) => pool.shoot(user, id(p), pool.shotSchema.parse(p)));
+  handle("pool:cues", (user) => poolCues.listCues(user.id));
+  handle("pool:buyCue", (user, p) => poolCues.buyCue(user, z.string().max(40).parse(p.cueId)));
+  handle("pool:useCue", (user, p) => poolCues.useCue(user, z.string().max(40).parse(p.cueId)));
 
   // Draw & Guess (rooms in Draw mode), same shape again. Guesses are room chat; only the drawer sends strokes.
   handle("draw:watch", async (user, p) => {
@@ -307,18 +312,21 @@ io.on("connection", (socket: Socket) => {
   handle("goat:step", (user, p) => goat.step(user, goat.stepSchema.parse(p)));
   handle("goat:cash", (user, p) => goat.cashOut(user, goat.cashSchema.parse(p)));
 
-  // Horn Clash (free): a room's match is keyed by the room id, a quick match by "q:<uuid>".
+  // Horn Clash (free team game in rooms): a match is keyed by its room id.
   handle("horn:watch", async (user, p) => {
     const { key } = horn.keySchema.parse(p);
     const r = await horn.watch(user, key);
     socket.join(horn.channel(key));
     return r;
   });
-  handle("horn:join", (user, p) => horn.join(user, id(p)));
+  handle("horn:join", (user, p) => {
+    const { side, leader } = horn.joinSchema.parse(p);
+    return horn.join(user, id(p), side, leader);
+  });
   handle("horn:leave", (user, p) => horn.leave(user, id(p)));
+  handle("horn:start", (user, p) => horn.start(user, id(p)));
   handle("horn:send", async (user, p) => horn.send(user, horn.sendSchema.parse(p)));
-  handle("horn:queue", (user) => horn.queue(user));
-  handle("horn:cancel", async (user) => horn.cancel(user.id));
+  handle("horn:swap", async (user, p) => horn.swap(user, horn.swapSchema.parse(p)));
   // Roulette: same, one spin at a time.
   handle("roulette:join", async (user) => (await assertCanPlay(user), roulette.getState(user.id)));
   handle("roulette:spin", async (user, p) => (await assertCanPlay(user), roulette.spin(user, roulette.spinSchema.parse(p))));
@@ -332,14 +340,12 @@ io.on("connection", (socket: Socket) => {
 
   // Their last connection closed: that's when they were last seen.
   socket.on("disconnect", () => {
-    if (!isOnline(userId)) horn.cancel(userId); // stop looking for an opponent once their last connection is gone
     if (!isOnline(userId)) seen(userId);
   });
 
   socket.on("disconnecting", (reason) => {
     for (const ch of socket.rooms) {
       if (ch.startsWith("room:")) onDropped(ch.slice(5), userId, socket.id, reason).catch(toSafeError);
-      if (ch.startsWith("horn:")) horn.dropped(ch.slice(5), userId);
     }
   });
 });

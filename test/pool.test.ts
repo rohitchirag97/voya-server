@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { canPlace, forfeit, lobbyState, startGame, takeShot, timeout, type Ball, type PoolState } from "../src/lib/pool";
 import { HEAD, L, R, W, simulate } from "../public/games/pool/physics.js";
+import { CUES } from "../src/lib/poolCues";
 
 // Pure physics and rules: no server, no database.
 const people = [{ userId: "a", displayName: "A", avatarUrl: null }, { userId: "b", displayName: "B", avatarUrl: null }];
@@ -90,5 +91,20 @@ describe("8 ball rules", () => {
     expect([n.turn, n.inHand]).toEqual([1, "table"]);
     expect(timeout(n)).toMatchObject({ turn: 0, inHand: "table", last: { kind: "timeout", userId: "b" } });
     expect(forfeit(n, "a")).toMatchObject({ phase: "finished", winner: "b", reason: "LEFT" });
+  });
+});
+
+describe("pool cues", () => {
+  test("a better cue hits harder and spins more; the stored shot replays to the same result", () => {
+    const royal = CUES.find((c) => c.id === "royal")!;
+    const s = { ...game(), players: game().players.map((p, i) => (i === 0 ? { ...p, cue: royal } : p)) };
+    const n = takeShot(s, aim(HEAD, { x: 1.68, y: W / 2 + 0.01 }, 0.6, 0.3, 0.4), HEAD);
+    if (n.last?.kind !== "shot") throw new Error("no shot");
+    expect(n.last.shot.power).toBeCloseTo(0.6 * 1.15, 9);
+    expect(n.last.shot.sx).toBeCloseTo(0.3 * 1.3, 9);
+    expect(simulate(n.last.from, n.last.shot).to).toEqual(n.last.to);
+    const basic = takeShot(game(), aim(HEAD, { x: 1.68, y: W / 2 + 0.01 }, 0.6, 0.3, 0.4), HEAD);
+    if (basic.last?.kind !== "shot") throw new Error("no shot");
+    expect(basic.last.shot.power).toBe(0.6); // no cue = the basic one, unchanged
   });
 });

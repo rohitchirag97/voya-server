@@ -1,4 +1,8 @@
-// Horn Clash: a free 2-player lane-push game (rams vs bulls). Pure rules and physics; services/hornClash.ts runs matches.
+// Horn Clash: a free team lane-push game, rams vs bulls. Pure rules and physics; services/hornClash.ts runs matches.
+//
+// Each team has a leader (on a seat) and up to 4 members. Members play match-3 (lib/match3.ts): every line they clear
+// puts an animal in their leader's queue, and only the leader sends animals down the lanes. The team that makes bigger
+// animals and sends them well pushes more through and wins.
 //
 // Each lane runs from side 0's gate (x = 0) to side 1's gate (x = LEN). Side 0 walks toward +x and side 1 toward -x.
 // Neither side can walk through the other, so a lane always holds side 0's animals first and then side 1's. When the
@@ -10,11 +14,12 @@ export const LANES = 5;
 export const LEN = 1000;
 export const SPEED = 130; // units a second when walking freely; the field takes about 7.5 s to cross
 export const TICK_MS = 100;
-export const COOLDOWN_MS = 1500;
-export const TARGET = 25;
-export const MATCH_MS = 120_000;
+export const COOLDOWN_MS = 1000;
+export const TARGET = 40;
+export const MATCH_MS = 180_000;
 export const COUNTDOWN_MS = 3000;
-export const HAND = 3;
+export const QUEUE_MAX = 8; // animals waiting for the leader; more made while it's full are lost
+export const MEMBERS = 4;
 export const SIZE = [0, 100, 125, 150] as const; // body length by weight (the page draws them this size)
 const half = (w: Weight) => SIZE[w] / 2;
 
@@ -23,40 +28,34 @@ export type Side = 0 | 1;
 export type Animal = { id: number; side: Side; w: Weight; lane: number; x: number };
 export type Player = { userId: string; displayName: string | null; avatarUrl: string | null };
 export type Reason = "POINTS" | "TIME" | "LEFT";
+export type Team = { leader: Player | null; members: Player[]; queue: Weight[] };
 export type HornState = {
   v: number;
   phase: "lobby" | "countdown" | "playing" | "finished";
-  lobby: Player[];
-  players: Player[]; // [0] plays the Rams (side 0), [1] the Bulls (side 1)
+  teams: [Team, Team]; // [0] the Rams (side 0), [1] the Bulls (side 1)
   score: [number, number];
-  hands: [Weight[], Weight[]];
-  next: [Weight, Weight];
-  readyAt: [number, number]; // epoch ms when each side may send again
+  made: Record<string, number>; // animals each member made this match
+  readyAt: [number, number]; // epoch ms when each leader may send again
   animals: Animal[];
   seq: number;
   startsAt: number | null;
   endsAt: number | null;
   lastAt: number; // the last physics step
-  winner: string | null; // null when finished = a draw
+  winner: Side | null; // null when finished = a draw
   reason: Reason | null;
 };
 
 export class RuleError extends Error {}
 
-// Small animals come most often, so a big one is a choice worth waiting for.
-export function draw(rand = Math.random): Weight {
-  const r = rand();
-  return r < 0.45 ? 1 : r < 0.8 ? 2 : 3;
-}
+const emptyTeam = (): Team => ({ leader: null, members: [], queue: [] });
 
-export const lobbyState = (v = 0): HornState => ({
+// teams: carried over from the last match (the same people can go again), with empty queues.
+export const lobbyState = (v = 0, teams?: [Team, Team]): HornState => ({
   v,
   phase: "lobby",
-  lobby: [],
-  players: [],
+  teams: teams ? [{ ...teams[0], queue: [] }, { ...teams[1], queue: [] }] : [emptyTeam(), emptyTeam()],
   score: [0, 0],
-  hands: [[], []],
-  next: [1, 1],
+  made: {},
   readyAt: [0, 0],
   animals: [],
   seq: 0,
@@ -67,15 +66,41 @@ export const lobbyState = (v = 0): HornState => ({
   reason: null,
 });
 
-export function startMatch(prev: HornState, players: [Player, Player], now: number, rand = Math.random): HornState {
-  const hand = () => Array.from({ length: HAND }, () => draw(rand));
+// Where someone is: a team's leader or member, or neither.
+export function roleOf(s: HornState, userId: string): { side: Side; leader: boolean } | null {
+  for (const side of [0, 1] as const) {
+    const t = s.teams[side];
+    if (t.leader?.userId === userId) return { side, leader: true };
+    if (t.members.some((m) => m.userId === userId)) return { side, leader: false };
+  }
+  return null;
+}
+
+// Before a match: take a team's leader spot or a member spot (moving from wherever they were).
+export function joinTeam(s: HornState, p: Player, side: Side, leader: boolean): HornState {
+  if (s.phase !== "lobby") throw new RuleError("A match is being played. Join the next one.");
+  const teams = leaveTeams(s.teams, p.userId);
+  const t = teams[side];
+  if (leader && t.leader) throw new RuleError("This team already has a leader");
+  if (!leader && t.members.length >= MEMBERS) throw new RuleError(`This team already has ${MEMBERS} members`);
+  teams[side] = leader ? { ...t, leader: p } : { ...t, members: [...t.members, p] };
+  return { ...s, v: s.v + 1, teams };
+}
+function leaveTeams(teams: [Team, Team], userId: string): [Team, Team] {
+  const out = (t: Team): Team => ({ ...t, leader: t.leader?.userId === userId ? null : t.leader, members: t.members.filter((m) => m.userId !== userId) });
+  return [out(teams[0]), out(teams[1])];
+}
+// Out of the lobby, or a member gone mid-match (the team plays on). A leader gone mid-match: see forfeit.
+export const leaveTeam = (s: HornState, userId: string): HornState => ({ ...s, v: s.v + 1, teams: leaveTeams(s.teams, userId) });
+
+// Both teams need their leader and at least one member.
+export function startMatch(prev: HornState, now: number): HornState {
+  if (prev.phase !== "lobby") throw new RuleError("Open a new lobby first");
+  if (prev.teams.some((t) => !t.leader || !t.members.length)) throw new RuleError("Each team needs a leader and at least one member");
   const startsAt = now + COUNTDOWN_MS;
   return {
-    ...lobbyState(prev.v + 1),
+    ...lobbyState(prev.v + 1, prev.teams),
     phase: "countdown",
-    players,
-    hands: [hand(), hand()],
-    next: [draw(rand), draw(rand)],
     readyAt: [startsAt, startsAt],
     startsAt,
     endsAt: startsAt + MATCH_MS,
@@ -83,31 +108,36 @@ export function startMatch(prev: HornState, players: [Player, Player], now: numb
   };
 }
 
-export const sideOf = (s: HornState, userId: string): Side | null => {
-  const i = s.players.findIndex((p) => p.userId === userId);
-  return i === 0 || i === 1 ? i : null;
-};
+// A member's cleared lines: the animals go to the end of their leader's queue, as many as fit.
+export function give(s: HornState, userId: string, weights: Weight[]): HornState {
+  const r = roleOf(s, userId);
+  if (s.phase !== "playing" || !r || r.leader) return s;
+  const t = s.teams[r.side];
+  const queue = [...t.queue, ...weights].slice(0, QUEUE_MAX);
+  const teams: [Team, Team] = [...s.teams];
+  teams[r.side] = { ...t, queue };
+  return { ...s, v: s.v + 1, teams, made: { ...s.made, [userId]: (s.made[userId] ?? 0) + weights.length } };
+}
 
-// Sends the animal in hand slot `slot` down lane `lane`. It needs a clear spot at the player's own gate.
-export function send(s: HornState, userId: string, slot: number, lane: number, now: number, rand = Math.random): HornState {
+// The leader sends the animal at `slot` in their queue down `lane`. It needs a clear spot at their own gate.
+export function send(s: HornState, userId: string, slot: number, lane: number, now: number): HornState {
   if (s.phase !== "playing") throw new RuleError("The match isn't running");
-  const side = sideOf(s, userId);
-  if (side === null) throw new RuleError("You're not playing in this match");
-  if (!Number.isInteger(slot) || slot < 0 || slot >= HAND) throw new RuleError("Pick an animal");
+  const r = roleOf(s, userId);
+  if (!r?.leader) throw new RuleError("Only a team's leader sends animals");
+  const side = r.side, t = s.teams[side];
+  if (!Number.isInteger(slot) || slot < 0 || slot >= t.queue.length) throw new RuleError("No animal there yet. Your team makes them!");
   if (!Number.isInteger(lane) || lane < 0 || lane >= LANES) throw new RuleError("Pick a lane");
   if (now < s.readyAt[side]) throw new RuleError("Wait a moment");
-  const w = s.hands[side][slot]!;
+  const w = t.queue[slot]!;
   const x = side === 0 ? half(w) : LEN - half(w);
   // Anything (either side) within two bodies of this gate blocks the spawn.
   const crowded = s.animals.some((a) => a.lane === lane && (side === 0 ? a.x - half(a.w) < 2 * half(w) : a.x + half(a.w) > LEN - 2 * half(w)));
   if (crowded) throw new RuleError("That lane is crowded at your gate");
-  const hands: HornState["hands"] = [[...s.hands[0]], [...s.hands[1]]];
-  hands[side][slot] = s.next[side];
-  const next: HornState["next"] = [...s.next];
-  next[side] = draw(rand);
+  const teams: [Team, Team] = [...s.teams];
+  teams[side] = { ...t, queue: t.queue.filter((_, i) => i !== slot) };
   const readyAt: HornState["readyAt"] = [...s.readyAt];
   readyAt[side] = now + COOLDOWN_MS;
-  return { ...s, v: s.v + 1, hands, next, readyAt, seq: s.seq + 1, animals: [...s.animals, { id: s.seq + 1, side, w, lane, x }] };
+  return { ...s, v: s.v + 1, teams, readyAt, seq: s.seq + 1, animals: [...s.animals, { id: s.seq + 1, side, w, lane, x }] };
 }
 
 // One lane's physics for dt seconds. Mutates the animals; returns the points scored and which animals left the field.
@@ -184,26 +214,24 @@ export function tick(s: HornState, now: number): HornState {
 
 function finish(s: HornState, reason: Reason): HornState {
   const [a, b] = s.score;
-  return { ...s, phase: "finished", reason, winner: a === b ? null : s.players[a > b ? 0 : 1]!.userId };
+  return { ...s, phase: "finished", reason, winner: a === b ? null : a > b ? 0 : 1 };
 }
 
-// A player left (or lost their seat): the other one wins.
+// A leader left (or lost their seat): the other team wins. A member leaving only leaves (leaveTeam).
 export function forfeit(s: HornState, userId: string): HornState {
   if (s.phase !== "playing" && s.phase !== "countdown") return s;
-  const side = sideOf(s, userId);
-  if (side === null) return s;
-  return { ...s, v: s.v + 1, phase: "finished", reason: "LEFT", winner: s.players[1 - side]!.userId };
+  const r = roleOf(s, userId);
+  if (!r?.leader) return s;
+  return { ...s, v: s.v + 1, phase: "finished", reason: "LEFT", winner: r.side === 0 ? 1 : 0 };
 }
 
 // What phones get 10 times a second: animals as [id, side, weight, lane, x].
 export const wire = (s: HornState) => ({
   v: s.v,
   phase: s.phase,
-  lobby: s.lobby,
-  players: s.players,
+  teams: s.teams,
   score: s.score,
-  hands: s.hands,
-  next: s.next,
+  made: s.made,
   readyAt: s.readyAt,
   animals: s.animals.map((m) => [m.id, m.side, m.w, m.lane, Math.round(m.x)]),
   startsAt: s.startsAt,

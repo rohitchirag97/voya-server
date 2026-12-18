@@ -1398,63 +1398,66 @@ describe("presence sweep", () => {
 });
 
 describe("horn clash", () => {
-  test("room: owner switches it on, a seated person challenges, a second accepts; leaving the seat forfeits", async () => {
+  test("teams: seated leaders, members from the room; members' swaps fill the queue; a leader leaving loses", async () => {
     const { host, roomId } = await liveRoom();
     const p2 = await joined(roomId, "hornp2");
-    const fan = await joined(roomId, "hornfan");
+    const ma = await joined(roomId, "hornma");
+    const mb = await joined(roomId, "hornmb");
     await api("POST", `/rooms/${roomId}/seats/1/claim`, host.token);
     await api("POST", `/rooms/${roomId}/seats/2/claim`, p2.token);
-    expect((await api("POST", `/rooms/${roomId}/horn`, fan.token, { on: true })).status).toBe(403);
+    expect((await api("POST", `/rooms/${roomId}/horn`, ma.token, { on: true })).status).toBe(403);
     expect((await api("POST", `/rooms/${roomId}/horn`, host.token, { on: true })).body).toEqual({ on: true });
     expect((await api("POST", `/rooms/${roomId}/chess`, host.token, { on: true })).body.error.code).toBe("HORN_ON");
-    expect((await api("GET", `/rooms/${roomId}`, host.token)).body.horn).toBe(true);
 
-    const [sh, s2, sf] = [socketFor(host.token), socketFor(p2.token), socketFor(fan.token)];
-    const watched = await emit(sf, "horn:watch", { key: roomId });
-    expect(watched.data.state.phase).toBe("lobby");
-    for (const s of [sh, s2]) await emit(s, "horn:watch", { key: roomId });
-    expect((await emit(sf, "horn:join", { roomId })).error.code).toBe("HORN_SEAT_REQUIRED");
-    expect((await emit(sh, "horn:join", { roomId })).data.lobby).toHaveLength(1);
-    const started = nextEvent(sf, "horn:state");
-    expect((await emit(s2, "horn:join", { roomId })).data.phase).toBe("countdown");
-    expect((await started).state.players.map((p: any) => p.userId)).toEqual([host.id, p2.id]);
-    expect((await emit(sh, "horn:send", { key: roomId, slot: 0, lane: 0 })).error.code).toBe("HORN_NOT_ALLOWED"); // still counting down
+    const [sh, s2, sa, sb] = [socketFor(host.token), socketFor(p2.token), socketFor(ma.token), socketFor(mb.token)];
+    expect((await emit(sa, "horn:watch", { key: roomId })).data.state.phase).toBe("lobby");
+    for (const s of [sh, s2, sb]) await emit(s, "horn:watch", { key: roomId });
+    expect((await emit(sa, "horn:join", { roomId, side: 0, leader: true })).error.code).toBe("HORN_SEAT_REQUIRED"); // leaders sit
+    expect((await emit(sh, "horn:join", { roomId, side: 0, leader: true })).ok).toBe(true);
+    expect((await emit(s2, "horn:join", { roomId, side: 0, leader: true })).error.code).toBe("HORN_NOT_ALLOWED");
+    expect((await emit(s2, "horn:join", { roomId, side: 1, leader: true })).ok).toBe(true);
+    expect((await emit(sa, "horn:join", { roomId, side: 0, leader: false })).ok).toBe(true); // members need no seat
+    expect((await emit(sa, "horn:start", { roomId })).error.code).toBe("NOT_ROOM_ADMIN"); // a member can't start
+    expect((await emit(sh, "horn:start", { roomId })).error.code).toBe("HORN_NOT_ALLOWED"); // the Bulls have no member yet
+    expect((await emit(sb, "horn:join", { roomId, side: 1, leader: false })).ok).toBe(true);
+    expect((await emit(s2, "horn:start", { roomId })).data.phase).toBe("countdown");
 
-    await Bun.sleep(3100); // the 3 s countdown
+    const board = (await emit(sa, "horn:watch", { key: roomId })).data.board as number[];
+    expect(board).toHaveLength(42);
+    expect((await emit(sh, "horn:watch", { key: roomId })).data.board).toBeNull(); // leaders have no board
+    await Bun.sleep(3100);
     await horn.tick();
+    // Find a swap that makes a line, the way a player would.
+    const { groups } = await import("../src/lib/match3");
+    let move: [number, number] | null = null;
+    for (let i = 0; i < 42 && !move; i++)
+      for (const j of [i + 1, i + 7]) {
+        if (j >= 42 || (j === i + 1 && j % 7 === 0)) continue;
+        const t = [...board];
+        [t[i], t[j]] = [t[j]!, t[i]!];
+        if (groups(t).length) { move = [i, j]; break; }
+      }
+    const r = (await emit(sa, "horn:swap", { key: roomId, a: move![0], b: move![1] })).data;
+    expect(r.made.length).toBeGreaterThan(0);
+    expect(r.board).toHaveLength(42);
+    expect((await emit(sb, "horn:swap", { key: roomId, a: 0, b: 2 })).error.code).toBe("HORN_NOT_ALLOWED"); // not neighbours
+    const st = (await emit(sh, "horn:watch", { key: roomId })).data.state;
+    expect(st.teams[0].queue.length).toBe(r.kept);
+    expect(st.made[ma.id]).toBe(r.made.length);
+    expect((await emit(sa, "horn:send", { key: roomId, slot: 0, lane: 1 })).error.code).toBe("HORN_NOT_ALLOWED"); // members don't send
     expect((await emit(sh, "horn:send", { key: roomId, slot: 0, lane: 2 })).ok).toBe(true);
-    expect((await emit(sf, "horn:send", { key: roomId, slot: 0, lane: 1 })).error.code).toBe("HORN_NOT_ALLOWED"); // watchers can't play
 
     await api("POST", `/rooms/${roomId}/seats/2/release`, p2.token);
-    await Bun.sleep(2100); // the seat check runs every 2 s: p2 left their seat and forfeits
+    await Bun.sleep(2100); // the seat check runs every 2 s: the Bulls' leader left their seat, so the Rams win
     await horn.tick();
-    const end = (await emit(sf, "horn:watch", { key: roomId })).data.state;
-    expect(end).toMatchObject({ phase: "finished", winner: host.id, reason: "LEFT" });
+    const end = (await emit(sa, "horn:watch", { key: roomId })).data.state;
+    expect(end).toMatchObject({ phase: "finished", winner: 0, reason: "LEFT" });
     await Bun.sleep(100);
-    expect(await horn.winsOf(host.id)).toEqual({ wins: 1, games: 1 });
-    expect(await horn.winsOf(p2.id)).toEqual({ wins: 0, games: 1 });
+    expect(await horn.winsOf(ma.id)).toEqual({ wins: 1, games: 1 }); // the whole team's win
+    expect(await horn.winsOf(mb.id)).toEqual({ wins: 0, games: 1 });
     const { rows } = await db.execute<{ body: string }>(sql`select body from chat_messages where room_id = ${roomId} and type = 'SYSTEM' order by id desc limit 1`);
-    expect(rows[0]!.body).toContain("won Horn Clash");
+    expect(rows[0]!.body).toContain("Team Rams");
   }, 15_000);
-
-  test("quick match: the first two waiting are paired; only they can open the match", async () => {
-    const [a, b, c] = [await signup("hq1"), await signup("hq2"), await signup("hq3")];
-    const [sa, sb, sc] = [socketFor(a.token), socketFor(b.token), socketFor(c.token)];
-    await Promise.all([sa, sb, sc].map((s) => new Promise((r) => s.connected ? r(0) : s.once("connect", () => r(0)))));
-    expect((await emit(sa, "horn:queue", {})).data).toEqual({ waiting: true });
-    const matched = nextEvent(sa, "horn:matched");
-    const r = (await emit(sb, "horn:queue", {})).data;
-    expect(r.waiting).toBe(false);
-    expect((await matched).key).toBe(r.key);
-    const w = (await emit(sa, "horn:watch", { key: r.key })).data;
-    expect(w.state.phase).toBe("countdown");
-    expect(w.state.players.map((p: any) => p.userId).sort()).toEqual([a.id, b.id].sort());
-    expect((await emit(sc, "horn:watch", { key: r.key })).error.code).toBe("HORN_NO_MATCH");
-    expect((await emit(sa, "horn:queue", {})).data).toEqual({ waiting: false, key: r.key });
-    // Waiting alone, then cancelling.
-    expect((await emit(sc, "horn:queue", {})).data.waiting).toBe(true);
-    expect((await emit(sc, "horn:cancel", {})).data).toEqual({ cancelled: true });
-  });
 });
 
 describe("socket chat", () => {
@@ -2109,6 +2112,48 @@ describe("video mode", () => {
     } finally {
       globalThis.fetch = realFetch;
     }
+  });
+});
+
+describe("pool cues", () => {
+  test("buy with coins for 30 days, pick one, and play the game with the cue you started with", async () => {
+    const { host, roomId } = await liveRoom();
+    const b = await joined(roomId, "pc");
+    const sh = socketFor(host.token), sb = socketFor(b.token);
+    await Promise.all([sh, sb].map((s) => nextEvent(s, "connect")));
+    await emit(sh, "room:join", { roomId });
+    await emit(sb, "room:join", { roomId });
+
+    const shop = (await emit(sh, "pool:cues", {})).data;
+    expect(shop.equipped).toBe("classic");
+    expect(shop.cues.find((c: { id: string }) => c.id === "classic").ownedUntil).toBe("forever");
+    const ruby = shop.cues.find((c: { id: string }) => c.id === "ruby");
+    expect((await emit(sh, "pool:buyCue", { cueId: "ruby" })).error.code).toBe("INSUFFICIENT_COINS");
+    expect((await emit(sh, "pool:useCue", { cueId: "ruby" })).error.code).toBe("NOT_OWNED");
+    expect((await emit(sh, "pool:buyCue", { cueId: "classic" })).error.code).toBe("NOT_FOR_SALE");
+
+    await setCoins(host.id, ruby.price * 2 + 5);
+    const bought = (await emit(sh, "pool:buyCue", { cueId: "ruby" })).data;
+    expect(bought.balance).toBe(ruby.price + 5);
+    expect(bought.equipped).toBe("ruby"); // a new cue goes straight into play
+    const until = Date.parse(bought.cues.find((c: { id: string }) => c.id === "ruby").ownedUntil);
+    expect(Math.abs(until - Date.now() - 30 * 86_400_000)).toBeLessThan(60_000);
+    const again = (await emit(sh, "pool:buyCue", { cueId: "ruby" })).data; // buying again adds the days on
+    expect(Date.parse(again.cues.find((c: { id: string }) => c.id === "ruby").ownedUntil) - until).toBeGreaterThan(29.9 * 86_400_000);
+    expect((await emit(sh, "pool:useCue", { cueId: "classic" })).data.equipped).toBe("classic");
+    expect((await emit(sh, "pool:useCue", { cueId: "ruby" })).data.equipped).toBe("ruby");
+
+    // the game keeps each player's cue; the ruby's extra time is on the owner's clock
+    expect((await api("POST", `/rooms/${roomId}/pool`, host.token, { on: true })).status).toBe(200);
+    expect((await emit(sb, "room:seat:claim", { roomId, seatIndex: 1 })).ok).toBe(true);
+    expect((await emit(sh, "pool:join", { roomId })).ok).toBe(true);
+    expect((await emit(sb, "pool:join", { roomId })).ok).toBe(true);
+    const g = (await emit(sh, "pool:start", { roomId })).data;
+    const mine = g.players.find((p: { userId: string }) => p.userId === host.id), theirs = g.players.find((p: { userId: string }) => p.userId === b.id);
+    expect(mine.cue).toEqual({ id: "ruby", force: ruby.force, aim: ruby.aim, spin: ruby.spin, time: ruby.time });
+    expect(theirs.cue.id).toBe("classic");
+    const shooterBonus = g.players[g.turn].cue.time * 500;
+    expect(Date.parse(g.deadline) - Date.parse(g.readyAt)).toBe(30_000 + shooterBonus);
   });
 });
 

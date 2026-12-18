@@ -1451,6 +1451,19 @@ export const userCosmetics = pgTable(
   (t) => [primaryKey({ columns: [t.userId, t.cosmeticId] })],
 );
 
+// 8 Ball Pool cues bought in the game's cue shop (lib/poolCues.ts lists them). equipped: the one they play with
+// (at most one per person; none or an expired one = the basic cue).
+export const poolCuesOwned = pgTable(
+  "pool_cues_owned",
+  {
+    userId: uuid("user_id").notNull().references(() => users.id),
+    cueId: text("cue_id").notNull(),
+    expiresAt: ts("expires_at").notNull(),
+    equipped: boolean("equipped").notNull().default(false),
+  },
+  (t) => [primaryKey({ columns: [t.userId, t.cueId] })],
+);
+
 // SVIP given as a prize: the tier counts until expiresAt, on top of SVIP from recharges (the higher one applies).
 export const svipGrants = pgTable(
   "svip_grants",

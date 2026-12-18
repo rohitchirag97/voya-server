@@ -5,9 +5,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
 <title>Horn Clash</title>
 <style>
-  /* Horn Clash: a free 2-player lane push, rams vs bulls (rules: server/src/lib/horn.ts). The server runs every match
-     10 times a second; this page only draws it and sends "this animal, that lane". Players always see their own herd
-     on the left. ?room=<id>: the room's match (inside the room). No room: quick match (Games tab). */
+  /* Horn Clash: a free team lane push, rams vs bulls, in a room (rules: server/src/lib/horn.ts and lib/match3.ts).
+     Leaders send animals down the lanes; members play match-3 to make them. The server runs the match 10 times a
+     second and plays every swap; this page draws and animates. Your own team is always on the left. ?room=<id>. */
   :root { --bg: #1d1430; --panel: #2c2242; --hair: rgba(255,255,255,.12); --text: #fff7ee; --muted: #c9b8d6; --gold: #ffd45a;
     --go: #2fbf5a; --ram: #e5484d; --bull: #2b6ee8; --dirt: #d8ae70; --dirt-2: #cfa264; }
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; user-select: none; }
@@ -72,42 +72,67 @@
   .final { display: flex; justify-content: space-around; background: rgba(255,255,255,.4); border-radius: 12px; padding: 6px; margin: 8px 0; }
   .final big { display: block; font-size: 24px; font-weight: 900; }
 
-  /* hand */
-  .hand { display: flex; align-items: flex-end; gap: 8px; }
-  .slotc { flex: 1; height: 64px; border-radius: 14px; background: var(--panel); border: 2px solid rgba(255,255,255,.12); position: relative;
-    display: flex; flex-direction: column; align-items: center; justify-content: flex-end; padding-bottom: 3px; }
-  .slotc img { height: 60%; }
-  .slotc small { font-size: 10px; font-weight: 900; color: var(--gold); }
-  .slotc[aria-pressed="true"] { border-color: var(--gold); box-shadow: 0 0 0 3px rgba(255,212,90,.35); transform: translateY(-4px); }
-  .slotc.next { flex: .7; height: 50px; opacity: .65; border-style: dashed; }
-  .slotc.next::before { content: 'NEXT'; position: absolute; top: -13px; font-size: 9px; color: var(--muted); }
-  .cool { position: absolute; inset: 0; border-radius: 12px; background: rgba(10,5,20,.55); transform-origin: bottom; pointer-events: none; }
+  /* the leader's queue */
+  .queue { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; min-height: 58px; align-items: flex-end; }
+  .queue::-webkit-scrollbar { display: none; }
+  .qa { flex: none; width: 54px; height: 54px; border-radius: 12px; background: var(--panel); border: 2px solid rgba(255,255,255,.12); position: relative;
+    display: flex; flex-direction: column; align-items: center; justify-content: flex-end; padding-bottom: 2px; }
+  .qa img { height: 64%; }
+  .qa small { font-size: 9px; font-weight: 900; color: var(--gold); }
+  .qa[aria-pressed="true"] { border-color: var(--gold); box-shadow: 0 0 0 3px rgba(255,212,90,.35); transform: translateY(-3px); }
+  .qa.new { animation: qin .35s ease-out; }
+  @keyframes qin { from { transform: scale(.4); opacity: 0; } }
+  .qempty { color: var(--muted); font-size: 12px; padding: 0 4px 18px; }
+  .cool { position: absolute; inset: 0; border-radius: 10px; background: rgba(10,5,20,.55); transform-origin: bottom; pointer-events: none; }
   .hint { text-align: center; color: var(--muted); font-size: 12px; min-height: 16px; }
   .toast { position: fixed; left: 50%; bottom: 18%; transform: translateX(-50%); background: rgba(0,0,0,.8); color: #fff; padding: 8px 14px; border-radius: 16px; font-size: 13px; opacity: 0; transition: opacity .2s; pointer-events: none; z-index: 9; white-space: nowrap; }
   .toast.show { opacity: 1; }
+
+  /* a member's match-3 board */
+  body.member .fieldwrap { flex: 0 0 24% !important; min-height: 80px !important; }
+  .m3 { flex: 1; min-height: 0; display: flex; flex-direction: column; align-items: center; gap: 4px; }
+  .m3 .bar { display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--muted); }
+  .m3 .bar img { height: 18px; }
+  .grid { position: relative; touch-action: none; border-radius: 12px; background: rgba(0,0,0,.28); box-shadow: inset 0 0 0 2px rgba(255,255,255,.08); }
+  .tile { position: absolute; display: grid; place-items: center; border-radius: 22%; transition: transform 160ms ease, opacity 180ms; will-change: transform; }
+  .tile i { font-style: normal; line-height: 1; }
+  .tile.k0 { background: linear-gradient(#ffd75e, #f0a91f); } .tile.k1 { background: linear-gradient(#b6e36a, #6fae2c); }
+  .tile.k2 { background: linear-gradient(#ffb3c8, #e2588a); } .tile.k3 { background: linear-gradient(#ffb36b, #e46a1c); }
+  .tile.k4 { background: linear-gradient(#9fd0ff, #3d82e0); }
+  .tile.sel { box-shadow: 0 0 0 3px #fff; }
+  .tile.gone { opacity: 0; transform: scale(.3) !important; }
+  .tile.drop { animation: drop 220ms ease-in; }
+  @keyframes drop { from { translate: 0 -120%; opacity: .2; } }
+  .made { position: absolute; left: 50%; top: 40%; transform: translateX(-50%); pointer-events: none; font-weight: 900; color: var(--gold); text-shadow: 0 2px 0 rgba(0,0,0,.5); animation: pop 900ms ease-out forwards; white-space: nowrap; }
+
+  /* lobby teams */
+  .teams { display: flex; gap: 8px; margin: 8px 0; }
+  .tm { flex: 1; border-radius: 14px; padding: 6px; background: rgba(255,255,255,.4); text-align: center; }
+  .tm h3 { margin: 0 0 4px; font-size: 14px; font-weight: 900; }
+  .tm .ld, .tm .mb { display: flex; align-items: center; gap: 5px; font-size: 11px; font-weight: 800; padding: 2px; text-align: left; }
+  .tm .ld img, .tm .mb img { width: 22px; height: 22px; border-radius: 50%; object-fit: cover; flex: none; background: #a77; }
+  .tm .ld img { width: 26px; height: 26px; border: 2px solid var(--gold); }
+  .tm .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .tm .open { opacity: .55; }
+  .tm .btn { padding: 6px 0; font-size: 12px; margin-top: 4px; }
+  .mvp { font-size: 12px; margin: 4px 0; }
 </style>
 </head>
 <body>
-  <svg width="0" height="0" style="position:absolute"><defs>
-    <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
-    <symbol id="i-min" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
-  </defs></svg>
-
-  <div class="head px" id="head" hidden>
-    <b>Horn Clash</b><span class="pill" id="wins"></span>
-    <button class="ghost" id="minimizeGame" aria-label="Minimize game" hidden><svg class="i"><use href="#i-min"/></svg></button>
-    <button class="ghost" id="closeGame" aria-label="Close game" hidden><svg class="i"><use href="#i-close"/></svg></button>
-  </div>
   <div class="px"><div class="score" id="score" aria-live="polite">
     <div class="side" id="sideL"><img alt=""><div><div class="nm"></div><big>0</big></div></div>
-    <div class="clock" id="clock">2:00</div>
+    <div class="clock" id="clock">3:00</div>
     <div class="side r" id="sideR"><img alt=""><div><div class="nm"></div><big>0</big></div></div>
   </div></div>
-  <div class="px" style="flex:1;min-height:0;display:flex"><div class="field" id="field" aria-label="The field, 5 lanes">
+  <div class="px fieldwrap" style="flex:1;min-height:0;display:flex"><div class="field" id="field" aria-label="The field, 5 lanes">
     <div class="gate l" id="gateL"></div><div class="gate r" id="gateR"></div>
     <div class="over" id="over"></div>
   </div></div>
-  <div class="hand px" id="hand" role="group" aria-label="Your animals"></div>
+  <div class="queue px" id="queue" role="group" aria-label="Your animals" hidden></div>
+  <div class="m3 px" id="m3" hidden>
+    <div class="bar" id="m3bar"></div>
+    <div class="grid" id="grid" role="grid" aria-label="Match 3 board: swap two tiles next to each other to line up 3 or more"></div>
+  </div>
   <div class="hint px" id="hint"></div>
   <div class="toast" id="toast" role="status"></div>
 
@@ -116,24 +141,35 @@
 const $ = (id) => document.getElementById(id);
 const ROOM = new URLSearchParams(location.search).get('room');
 const LEN = 1000, LANES = 5, SIZE = [0, 100, 125, 150]; // as in lib/horn.ts: drawn at their real length, so they touch when they meet
+const COLS = 7, ROWS = 6, TILES = ['🌼', '🌾', '🌸', '🥕', '💧']; // as in lib/match3.ts
 const NAME = { 0: ['', 'Kid', 'Ram', 'Big Ram'], 1: ['', 'Calf', 'Bull', 'Big Bull'] };
+const TEAM = ['Rams', 'Bulls'];
 const art = (side, w) => `art/${side ? 'bull' : 'ram'}${w}.webp`;
 const esc = (t) => String(t ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 // Their picture, or a coloured circle with their initial.
 const pic = (p) => p?.avatarUrl || (p ? `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40"><circle cx="20" cy="20" r="20" fill="#7a5ab8"/><text x="20" y="26" font-size="18" font-family="sans-serif" font-weight="700" fill="#fff" text-anchor="middle">${esc((p.displayName ?? '?').slice(0, 1).toUpperCase())}</text></svg>`)}` : '');
 
-let me = null, key = ROOM, s = null, offset = 0, slot = 0, searching = null;
-if (!ROOM) document.body.classList.add('full'), ($('head').hidden = false);
+let me = null, s = null, offset = 0, slot = 0, board = null;
 
 function toast(msg) { const t = $('toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove('show'), 2200); }
 const now = () => Date.now() + offset;
-const mySide = () => (s && me ? s.players.findIndex((p) => p.userId === me.userId) : -1);
-const flipped = () => mySide() === 1; // players see themselves on the left
+// My place: { side, leader } or null (watching).
+function role() {
+  if (!s || !me) return null;
+  for (const side of [0, 1]) {
+    const t = s.teams[side];
+    if (t.leader?.userId === me.userId) return { side, leader: true };
+    if (t.members.some((m) => m.userId === me.userId)) return { side, leader: false };
+  }
+  return null;
+}
+const flipped = () => role()?.side === 1; // your own team on the left
 const leftSide = () => (flipped() ? 1 : 0);
+const live = () => s && (s.phase === 'playing' || s.phase === 'countdown');
 
 // ---------- sound (tiny, made in code) ----------
 const sound = (() => { let ctx; const tone = (f, d, type = 'triangle', v = .12) => { try { ctx ??= new AudioContext(); const o = ctx.createOscillator(), g = ctx.createGain(); o.type = type; o.frequency.value = f; g.gain.setValueAtTime(v, ctx.currentTime); g.gain.exponentialRampToValueAtTime(.001, ctx.currentTime + d); o.connect(g).connect(ctx.destination); o.start(); o.stop(ctx.currentTime + d); } catch {} };
-  return { send: () => tone(180, .12, 'square', .06), score: () => (tone(660, .12), setTimeout(() => tone(880, .15), 90)), tick: () => tone(520, .08) }; })();
+  return { send: () => tone(180, .12, 'square', .06), score: () => (tone(660, .12), setTimeout(() => tone(880, .15), 90)), tick: () => tone(520, .08), pop: (n) => tone(500 + n * 90, .1), no: () => tone(140, .15, 'sawtooth', .05) }; })();
 
 // ---------- field ----------
 for (let l = 0; l < LANES; l++) {
@@ -163,7 +199,6 @@ function place(a) {
   const width = L.clientWidth, px = (dx / LEN) * width, size = (SIZE[w] / LEN) * width * 1.35; // a little over true size, so heads meet in a clash
   el.style.width = `${size}px`; el.style.height = `${Math.min(L.clientHeight * .95, size * .8)}px`;
   el.style.transform = `translateX(${px - size / 2}px)`;
-  el.dataset.x = dx;
 }
 
 function drawAnimals() {
@@ -185,102 +220,189 @@ function drawAnimals() {
   }
 }
 
-// ---------- score, clock, hand ----------
+// ---------- score, clock ----------
 function drawScore(prev) {
   const L = leftSide(), R = 1 - L;
   for (const [el, side] of [[$('sideL'), L], [$('sideR'), R]]) {
-    const p = s.players[side] ?? s.lobby[side];
-    el.querySelector('img').src = pic(p) || pic({ displayName: side ? 'B' : 'R' });
-    el.querySelector('.nm').textContent = p ? (p.userId === me?.userId ? 'You' : p.displayName ?? 'Player') + (side ? ' · Bulls' : ' · Rams') : side ? 'Bulls' : 'Rams';
+    const p = s.teams[side].leader;
+    el.querySelector('img').src = pic(p) || pic({ displayName: TEAM[side] });
+    el.querySelector('.nm').textContent = `${role()?.side === side ? 'Your team' : 'Team'} ${TEAM[side]}`;
     el.querySelector('big').textContent = s.score[side];
     if (prev && s.score[side] > prev.score[side] && s.phase !== 'lobby') {
       const pop = document.createElement('span'); pop.className = 'pop'; pop.textContent = `+${s.score[side] - prev.score[side]}`;
       el.appendChild(pop); setTimeout(() => pop.remove(), 900); sound.score();
     }
   }
-  document.documentElement.style.setProperty('--lc', L ? 'var(--bull)' : 'var(--ram)');
-  document.documentElement.style.setProperty('--rc', R ? 'var(--bull)' : 'var(--ram)');
   document.documentElement.style.setProperty('--lg', `url(art/gate-${L ? 'blue' : 'red'}.webp)`);
   document.documentElement.style.setProperty('--rg', `url(art/gate-${R ? 'blue' : 'red'}.webp)`);
 }
 function drawClock() {
   if (!s) return;
-  const left = s.phase === 'playing' ? s.endsAt - now() : s.phase === 'countdown' ? s.endsAt - s.startsAt : 120000;
+  const left = s.phase === 'playing' ? s.endsAt - now() : s.phase === 'countdown' ? s.endsAt - s.startsAt : 180000;
   const sec = Math.max(0, Math.ceil(left / 1000));
   $('clock').textContent = `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`;
 }
-function drawHand() {
-  const side = mySide();
-  const playing = s && (s.phase === 'playing' || s.phase === 'countdown') && side >= 0;
-  $('hand').hidden = !playing;
-  document.body.classList.toggle('picking', playing);
-  lanes.forEach((l) => l.classList.toggle('can', playing));
-  if (!playing) { $('hint').textContent = s && s.phase === 'playing' ? 'Watching' : ''; return; }
-  const hand = s.hands[side];
-  $('hand').innerHTML = hand.map((w, i) => `<button class="slotc" data-i="${i}" aria-pressed="${i === slot}" aria-label="${NAME[side][w]}, weight ${w}"><img src="${art(side, w)}" alt=""><small>${NAME[side][w].toUpperCase()} · ${w}</small><div class="cool"></div></button>`).join('')
-    + `<div class="slotc next" aria-label="Next: ${NAME[side][s.next[side]]}"><img src="${art(side, s.next[side])}" alt=""></div>`;
-  $('hand').querySelectorAll('button').forEach((b) => (b.onclick = () => { slot = +b.dataset.i; drawHand(); }));
-  $('hint').textContent = `Tap a lane to send your ${NAME[side][hand[slot]]}`;
+
+// ---------- the leader: queue and lanes ----------
+let shownQueue = 0;
+function drawQueue() {
+  const r = role(), lead = live() && r?.leader;
+  $('queue').hidden = !lead;
+  document.body.classList.toggle('picking', !!lead);
+  lanes.forEach((l) => l.classList.toggle('can', !!lead));
+  if (!lead) return;
+  const q = s.teams[r.side].queue;
+  if (slot >= q.length) slot = 0;
+  $('queue').innerHTML = q.length
+    ? q.map((w, i) => `<button class="qa${i >= shownQueue ? ' new' : ''}" data-i="${i}" aria-pressed="${i === slot}" aria-label="${NAME[r.side][w]}, weight ${w}"><img src="${art(r.side, w)}" alt=""><small>${w}</small><div class="cool"></div></button>`).join('')
+    : `<div class="qempty">Your team's matches make animals here</div>`;
+  shownQueue = q.length;
+  $('queue').querySelectorAll('button').forEach((b) => (b.onclick = () => { slot = +b.dataset.i; drawQueue(); }));
   drawCooldown();
 }
 function drawCooldown() {
-  const side = mySide(); if (side < 0 || !s) return;
-  const left = Math.max(0, s.readyAt[side] - now());
-  $('hand').querySelectorAll('.cool').forEach((c) => (c.style.transform = `scaleY(${Math.min(1, left / 1500)})`));
+  const r = role(); if (!r?.leader || !s) return;
+  const left = Math.max(0, s.readyAt[r.side] - now());
+  $('queue').querySelectorAll('.cool').forEach((c) => (c.style.transform = `scaleY(${Math.min(1, left / 1000)})`));
 }
+async function sendTo(lane) {
+  const r = role();
+  if (!s || s.phase !== 'playing' || !r?.leader) return;
+  if (!s.teams[r.side].queue.length) return toast('Wait for your team to make an animal');
+  const ok = await call('horn:send', { key: ROOM, slot, lane });
+  if (ok) sound.send();
+}
+
+// ---------- a member: the match-3 board ----------
+let busy = false, picked = null;
+const grid = $('grid');
+function tileSize() {
+  const box = $('m3').getBoundingClientRect();
+  return Math.max(24, Math.floor(Math.min((box.width - 4) / COLS, (box.height - 26) / ROWS)));
+}
+function drawBoard(dropIn) {
+  const t = tileSize();
+  grid.style.width = `${t * COLS}px`; grid.style.height = `${t * ROWS}px`;
+  grid.innerHTML = board.map((k, i) => `<div class="tile k${k}${dropIn?.has(i) ? ' drop' : ''}" data-i="${i}" role="gridcell" aria-label="${TILES[k]}" style="width:${t - 4}px;height:${t - 4}px;left:${(i % COLS) * t + 2}px;top:${Math.floor(i / COLS) * t + 2}px;font-size:${Math.round(t * .52)}px"><i>${TILES[k]}</i></div>`).join('');
+}
+function drawMember() {
+  const r = role(), on = live() && r && !r.leader && board;
+  $('m3').hidden = !on;
+  document.body.classList.toggle('member', !!on);
+  if (!on) return;
+  const q = s.teams[r.side].queue, mine = s.made[me.userId] ?? 0;
+  $('m3bar').innerHTML = `<span>Leader's animals:</span>${q.slice(0, 6).map((w) => `<img src="${art(r.side, w)}" alt="${NAME[r.side][w]}">`).join('') || '<span>none yet</span>'}<span>· you made ${mine}</span>`;
+  if (!grid.children.length) drawBoard();
+}
+const cellAt = (x, y) => { const b = grid.getBoundingClientRect(), t = b.width / COLS, c = Math.floor((x - b.left) / t), r = Math.floor((y - b.top) / t); return c >= 0 && c < COLS && r >= 0 && r < ROWS ? r * COLS + c : -1; };
+let start = null;
+grid.addEventListener('pointerdown', (e) => { const i = cellAt(e.clientX, e.clientY); if (i < 0) return; start = { i, x: e.clientX, y: e.clientY }; grid.setPointerCapture(e.pointerId); });
+grid.addEventListener('pointermove', (e) => {
+  if (!start) return;
+  const dx = e.clientX - start.x, dy = e.clientY - start.y, t = grid.getBoundingClientRect().width / COLS;
+  if (Math.max(Math.abs(dx), Math.abs(dy)) < t * .35) return;
+  const i = start.i, j = Math.abs(dx) > Math.abs(dy) ? (dx > 0 && (i + 1) % COLS ? i + 1 : dx < 0 && i % COLS ? i - 1 : -1) : (dy > 0 ? i + COLS : i - COLS);
+  start = null;
+  if (j >= 0 && j < COLS * ROWS) trySwap(i, j);
+});
+grid.addEventListener('pointerup', () => {
+  if (!start) return;
+  const i = start.i; start = null;
+  // Tap one tile, then a tile next to it.
+  if (picked === null || picked === i) { picked = picked === i ? null : i; mark(); return; }
+  const j = picked; picked = null; mark();
+  if (Math.abs(i - j) === COLS || (Math.abs(i - j) === 1 && Math.floor(i / COLS) === Math.floor(j / COLS))) trySwap(j, i);
+  else { picked = i; mark(); }
+});
+function mark() { grid.querySelectorAll('.tile').forEach((el) => el.classList.toggle('sel', +el.dataset.i === picked)); }
+const tileEl = (i) => grid.querySelector(`[data-i="${i}"]`);
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+
+async function trySwap(a, b) {
+  if (busy || !s || s.phase !== 'playing') return;
+  busy = true;
+  const ea = tileEl(a), eb = tileEl(b), t = grid.getBoundingClientRect().width / COLS;
+  const dx = ((b % COLS) - (a % COLS)) * t, dy = (Math.floor(b / COLS) - Math.floor(a / COLS)) * t;
+  ea.style.transform = `translate(${dx}px,${dy}px)`; eb.style.transform = `translate(${-dx}px,${-dy}px)`;
+  const r = await socket.timeout(8000).emitWithAck('horn:swap', { key: ROOM, a, b }).catch(() => null);
+  if (!r?.ok) { // no line there (or no connection): slide back
+    await wait(170); ea.style.transform = eb.style.transform = ''; sound.no();
+    if (r?.error?.message && r.error.message !== 'No match there') toast(r.error.message);
+    await wait(170); busy = false; return;
+  }
+  await wait(120);
+  const { steps, made, kept } = r.data;
+  for (const [n, st] of steps.entries()) {
+    st.cleared.forEach((i) => tileEl(i)?.classList.add('gone'));
+    if (st.cleared.length) sound.pop(n);
+    await wait(st.cleared.length ? 190 : 0);
+    const fell = new Set();
+    for (let c = 0; c < COLS; c++) { const k = st.cleared.filter((i) => i % COLS === c).length; for (let row = 0; row < (st.cleared.length ? k : ROWS); row++) fell.add(row * COLS + c); }
+    board = st.board; drawBoard(fell);
+    await wait(230);
+  }
+  if (made.length) madePop(made, kept);
+  busy = false;
+}
+function madePop(made, kept) {
+  const r = role(), el = document.createElement('div');
+  const big = Math.max(...made);
+  el.className = 'made';
+  el.textContent = kept < made.length ? (kept ? `+${kept} · leader's line is full!` : "Leader's line is full!") : `+${made.length} ${made.length === 1 ? NAME[r.side][big] : 'animals'}${big === 3 ? '!' : ''}`;
+  $('m3').appendChild(el); setTimeout(() => el.remove(), 900);
+}
+
 setInterval(() => { drawClock(); drawCooldown(); drawCountdown(); }, 100);
 
-async function sendTo(lane) {
-  if (!s || s.phase !== 'playing' || mySide() < 0) return;
-  const r = await call('horn:send', { key, slot, lane });
-  if (r) sound.send();
-}
-
-// ---------- overlays: lobby, countdown, result, quick match ----------
+// ---------- overlays: lobby, countdown, result ----------
 let lastCount = null;
 function drawCountdown() {
   if (!s || s.phase !== 'countdown') return;
   const n = Math.max(1, Math.ceil((s.startsAt - now()) / 1000));
   if (n !== lastCount) { lastCount = n; $('over').innerHTML = `<div class="big">${n}</div>`; sound.tick(); }
 }
-const slotHtml = (p, empty) => p ? `<div class="slot"><img src="${pic(p)}" alt=""><div class="nm">${esc(p.userId === me?.userId ? 'You' : p.displayName)}</div></div>` : `<div class="slot empty"><div style="font-size:22px">?</div>${empty}</div>`;
-
+const person = (p, cls) => `<div class="${cls}"><img src="${pic(p)}" alt=""><span class="nm">${esc(p.userId === me?.userId ? 'You' : p.displayName ?? 'Player')}</span></div>`;
+function teamHtml(side) {
+  const t = s.teams[side], r = role(), here = r?.side === side;
+  const open = (txt) => `<div class="mb open"><img alt="" src="${pic({ displayName: '+' })}"><span class="nm">${txt}</span></div>`;
+  const rows = (t.leader ? person(t.leader, 'ld') : open('Leader: open'))
+    + t.members.map((m) => person(m, 'mb')).join('') + Array.from({ length: 4 - t.members.length }, () => open('Member: open')).join('');
+  const lead = !t.leader ? `<button class="btn go" data-join="${side}" data-lead="1">Lead${here ? '' : ' (seat)'}</button>` : '';
+  const join = t.members.length < 4 && !(here && !r.leader) ? `<button class="btn soft" data-join="${side}" data-lead="0">Play match-3</button>` : '';
+  return `<div class="tm"><h3>${side ? '🐂' : '🐏'} ${TEAM[side]}</h3>${rows}${lead}${join}</div>`;
+}
 function drawOver() {
   const o = $('over');
   o.hidden = false;
-  if (!ROOM && !s) {
-    o.innerHTML = searching
-      ? `<div class="card"><h2>Looking for a player…</h2><p id="wait">Up to a minute</p><button class="btn soft" id="cancelQ">Cancel</button></div>`
-      : `<div class="card"><h2>HORN CLASH</h2><p>Rams vs bulls. Send your herd down 5 lanes; heavier groups push lighter ones back. Push animals through the other gate for points: first to 25, or ahead after 2 minutes, wins. Free to play.</p><button class="btn go" id="play">PLAY</button></div>`;
-    $('play') && ($('play').onclick = queue);
-    $('cancelQ') && ($('cancelQ').onclick = cancelQueue);
-    return;
-  }
   if (!s) { o.innerHTML = '<div class="card"><p>Loading…</p></div>'; return; }
   if (s.phase === 'lobby') {
-    const mine = s.lobby.some((p) => p.userId === me?.userId);
-    o.innerHTML = `<div class="card"><h2>HORN CLASH</h2><p>Rams vs bulls · first to 25 points wins</p>
-      <div class="vs">${slotHtml(s.lobby[0], 'Open a<br>challenge')}<b>VS</b>${slotHtml(s.lobby[1], s.lobby[0] ? 'Waiting…' : '')}</div>
-      ${mine ? '<button class="btn soft" id="leave">Withdraw</button>' : `<button class="btn go" id="join">${s.lobby.length ? 'ACCEPT CHALLENGE' : 'OPEN A CHALLENGE'}</button>`}
-      <p>${mine ? 'Waiting for someone on a seat to accept' : 'Take a seat to play · everyone else watches'}</p></div>`;
-    $('join') && ($('join').onclick = () => call('horn:join', { roomId: ROOM }));
+    const r = role(), ready = s.teams.every((t) => t.leader && t.members.length);
+    const canStart = r?.leader || me?.admin;
+    o.innerHTML = `<div class="card"><h2>HORN CLASH · TEAMS</h2><p>Leaders send the animals. Members line up 3+ tiles to make them: 4 makes a bigger one, 5 the biggest.</p>
+      <div class="teams">${teamHtml(0)}${teamHtml(1)}</div>
+      ${canStart ? `<button class="btn go" id="start" ${ready ? '' : 'disabled style="opacity:.5"'}>START</button>` : ''}
+      ${r ? '<button class="btn soft" id="leave">Leave team</button>' : ''}
+      <p>${ready ? (canStart ? 'Both teams are ready' : 'Waiting for a leader to start') : 'Each team needs a leader (on a seat) and at least 1 member'}</p></div>`;
+    o.querySelectorAll('[data-join]').forEach((b) => (b.onclick = () => call('horn:join', { roomId: ROOM, side: +b.dataset.join, leader: b.dataset.lead === '1' })));
+    $('start') && ($('start').onclick = () => call('horn:start', { roomId: ROOM }));
     $('leave') && ($('leave').onclick = () => call('horn:leave', { roomId: ROOM }));
     return;
   }
   if (s.phase === 'countdown') { lastCount = null; drawCountdown(); return; }
   if (s.phase === 'playing') { o.hidden = true; o.innerHTML = ''; return; }
   // finished
-  const side = mySide(), L = leftSide();
-  const won = s.winner && s.winner === me?.userId, lost = s.winner && side >= 0 && !won;
-  const winner = s.players.find((p) => p.userId === s.winner);
-  const title = !s.winner ? 'DRAW!' : won ? 'YOU WIN!' : lost ? 'YOU LOSE' : `${esc(winner?.displayName ?? 'Someone')} wins!`;
-  const why = s.reason === 'LEFT' ? (won ? 'The other player left' : 'Left the match') : s.reason === 'TIME' ? 'Time is up' : 'First to 25 points';
-  const name = (i) => esc(s.players[i]?.userId === me?.userId ? 'You' : s.players[i]?.displayName ?? 'Player');
-  o.innerHTML = `<div class="card"><img class="hero" alt="" src="${won || !s.winner ? 'art/trophy.webp' : art(s.players.findIndex((p) => p.userId === s.winner), 3)}"><h2>${title}</h2><p>${why}</p>
-    <div class="final"><div>${name(L)}<big>${s.score[L]}</big></div><div>${name(1 - L)}<big>${s.score[1 - L]}</big></div></div>
-    ${me?.wins != null && side >= 0 ? `<p>Horn Clash wins: ${me.wins}</p>` : ''}
-    ${ROOM ? '<button class="btn go" id="again">NEW CHALLENGE</button>' : '<button class="btn go" id="again">PLAY AGAIN</button>'}</div>`;
-  $('again').onclick = () => (ROOM ? call('horn:join', { roomId: ROOM }) : (s = null, key = null, els.forEach((e) => e.remove()), els.clear(), queue()));
+  const r = role(), L = leftSide();
+  const won = s.winner !== null && r && r.side === s.winner, lost = s.winner !== null && r && !won;
+  const title = s.winner === null ? 'DRAW!' : won ? 'YOUR TEAM WINS!' : lost ? 'YOUR TEAM LOST' : `TEAM ${TEAM[s.winner].toUpperCase()} WINS!`;
+  const why = s.reason === 'LEFT' ? 'A leader left' : s.reason === 'TIME' ? 'Time is up' : 'First to 40 points';
+  const all = s.teams.flatMap((t) => t.members);
+  const mvp = all.sort((a, b) => (s.made[b.userId] ?? 0) - (s.made[a.userId] ?? 0))[0];
+  o.innerHTML = `<div class="card"><img class="hero" alt="" src="${won || s.winner === null ? 'art/trophy.webp' : art(s.winner, 3)}"><h2>${title}</h2><p>${why}</p>
+    <div class="final"><div>${TEAM[L]}<big>${s.score[L]}</big></div><div>${TEAM[1 - L]}<big>${s.score[1 - L]}</big></div></div>
+    ${mvp && s.made[mvp.userId] ? `<p class="mvp">⭐ Best maker: ${esc(mvp.userId === me?.userId ? 'You' : mvp.displayName)} · ${s.made[mvp.userId]} animals</p>` : ''}
+    ${me?.wins != null && r ? `<p>Your Horn Clash wins: ${me.wins}</p>` : ''}
+    <button class="btn go" id="again">PLAY AGAIN</button></div>`;
+  $('again').onclick = () => { const rr = role(); call('horn:join', rr ? { roomId: ROOM, side: rr.side, leader: rr.leader } : { roomId: ROOM, side: 0, leader: false }); };
 }
 
 // ---------- state from the server ----------
@@ -288,12 +410,21 @@ function receive(state) {
   const prev = s;
   s = state;
   if (!s) { drawOver(); return; }
-  if (prev && prev.phase !== 'finished' && s.phase === 'finished' && s.winner === me?.userId) me.wins = (me.wins ?? 0) + 1;
-  if (!prev || prev.phase !== s.phase || (s.phase === 'lobby' && JSON.stringify(prev.lobby) !== JSON.stringify(s.lobby))) drawOver();
-  if (!prev || prev.phase !== s.phase) { els.forEach((e) => e.remove()); els.clear(); }
+  if (prev && prev.phase !== 'finished' && s.phase === 'finished' && role() && s.winner === role().side) me.wins = (me.wins ?? 0) + 1;
+  if (!prev || prev.phase !== s.phase || (s.phase === 'lobby' && JSON.stringify(prev.teams) !== JSON.stringify(s.teams))) drawOver();
+  if (!prev || prev.phase !== s.phase) { els.forEach((e) => e.remove()); els.clear(); if (s.phase === 'countdown') fetchBoard(); }
+  const r = role();
+  // Layout first (a member's field is smaller), then the animals are placed on it.
+  if (!prev || prev.phase !== s.phase || JSON.stringify(prev.teams) !== JSON.stringify(s.teams) || String(prev.readyAt) !== String(s.readyAt)) { drawQueue(); drawMember(); }
+  else if (r && !r.leader && prev.made[me.userId] !== s.made[me.userId]) drawMember();
   drawScore(prev); drawAnimals(); drawClock();
-  if (!prev || JSON.stringify(prev.hands) !== JSON.stringify(s.hands) || prev.phase !== s.phase || prev.readyAt !== s.readyAt) drawHand();
-  if (!ROOM) $('wins').textContent = `${me?.wins ?? 0} ${me?.wins === 1 ? 'win' : 'wins'}`;
+  $('hint').textContent = !live() ? '' : !r ? 'Watching' : r.leader ? (s.teams[r.side].queue.length ? `Tap a lane to send your ${NAME[r.side][s.teams[r.side].queue[slot] ?? 1]}` : 'Your team is making animals…') : 'Swipe tiles to line up 3+ · 4 = bigger, 5 = biggest';
+}
+// A member's board: given when the match starts (and again after a reconnect).
+async function fetchBoard() {
+  const r = await call('horn:watch', { key: ROOM });
+  if (!r) return;
+  board = r.board; grid.innerHTML = ''; drawMember();
 }
 
 async function call(ev, body) {
@@ -302,24 +433,12 @@ async function call(ev, body) {
   if (!r.ok) { toast(r.error?.message ?? 'Something went wrong'); return null; }
   return r.data;
 }
-async function watch(k) {
-  const r = await call('horn:watch', { key: k });
+async function watch() {
+  const r = await call('horn:watch', { key: ROOM });
   if (!r) return;
-  key = k; me = r.me; offset = r.serverNow - Date.now();
-  receive(r.state);
+  me = r.me; offset = r.serverNow - Date.now(); board = r.board; grid.innerHTML = '';
+  s = null; receive(r.state);
 }
-
-// Quick match
-let waitTimer;
-async function queue() {
-  searching = Date.now(); drawOver();
-  const r = await call('horn:queue', {});
-  if (!r) { searching = null; drawOver(); return; }
-  if (!r.waiting) return watch(r.key);
-  clearInterval(waitTimer);
-  waitTimer = setInterval(() => { const w = $('wait'); if (w && searching) w.textContent = `Up to ${Math.max(0, 60 - Math.floor((Date.now() - searching) / 1000))}s`; }, 1000);
-}
-async function cancelQueue() { searching = null; clearInterval(waitTimer); drawOver(); await call('horn:cancel', {}); }
 
 // ---------- host app ----------
 const pendingToken = [];
@@ -328,22 +447,12 @@ function getToken() {
   if (!window.ReactNativeWebView) return Promise.resolve(new URLSearchParams(location.hash.slice(1)).get('token') || '');
   return new Promise((r) => { pendingToken.push(r); window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'token' })); });
 }
-if (window.ReactNativeWebView && !ROOM) {
-  $('closeGame').hidden = false; $('closeGame').onclick = () => window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'close' }));
-  $('minimizeGame').hidden = false; $('minimizeGame').onclick = () => window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'minimize' }));
-}
 
 const socket = io({ path: '/socket.io/', transports: ['websocket'], auth: (cb) => getToken().then((token) => cb({ token })) });
-socket.on('connect', async () => {
-  if (key) return watch(key); // the room, or a quick match we were in (back within the grace time)
-  if (searching) return queue();
-  drawOver();
-});
+socket.on('connect', () => (ROOM ? watch() : drawOver()));
 socket.on('connect_error', () => toast("Can't reach the game. Retrying…"));
-socket.on('horn:state', (e) => { if (e.key !== key) return; offset = e.serverNow - Date.now(); receive(e.state); });
-socket.on('horn:matched', (e) => { searching = null; clearInterval(waitTimer); watch(e.key); });
-socket.on('horn:queue:timeout', () => { searching = null; clearInterval(waitTimer); drawOver(); toast('Nobody is free right now. Try again soon.'); });
-addEventListener('resize', () => s && (els.forEach((e) => e.remove()), els.clear(), drawAnimals()));
+socket.on('horn:state', (e) => { if (e.key !== ROOM) return; offset = e.serverNow - Date.now(); receive(e.state); });
+addEventListener('resize', () => { if (!s) return; els.forEach((e) => e.remove()); els.clear(); drawAnimals(); if (board && !$('m3').hidden) drawBoard(); });
 drawOver();
 </script>
 </body>

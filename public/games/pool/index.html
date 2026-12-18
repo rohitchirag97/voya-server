@@ -11,7 +11,7 @@
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
   html, body { margin: 0; height: 100%; background: transparent; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: var(--ink); overflow: hidden; user-select: none; -webkit-user-select: none; touch-action: none; }
   #app { position: relative; width: 100vw; height: 100vh; display: flex; flex-direction: column; border-radius: 18px; overflow: hidden;
-    background: radial-gradient(120% 80% at 50% 40%, #23302b 0%, #101614 70%); box-shadow: 0 6px 24px rgba(0,0,0,.35); }
+    background: url(art/room.webp) center top / cover, radial-gradient(120% 80% at 50% 40%, #23302b 0%, #101614 70%); box-shadow: 0 6px 24px rgba(0,0,0,.35); }
   #hud { height: 48px; flex: none; display: flex; align-items: center; justify-content: space-between; padding: 0 8px; gap: 6px; }
   .pl { flex: 1; min-width: 0; display: flex; align-items: center; gap: 7px; opacity: .55; transition: opacity .2s; }
   .pl.r { flex-direction: row-reverse; text-align: right; }
@@ -65,6 +65,22 @@
   .btn.ghost { background: rgba(255,255,255,.1); }
   .btn.small { padding: 5px 12px; font-size: 11px; }
   .btn[disabled] { opacity: .4; }
+  .winimg { display: block; width: 78%; margin: -6px auto 2px; }
+  #shop { position: absolute; inset: 0; z-index: 15; display: flex; align-items: center; justify-content: center; background: rgba(6,10,9,.6); }
+  #shop[hidden] { display: none; }
+  #shop .card { width: min(94%, 380px); max-height: 92%; display: flex; flex-direction: column; padding: 12px 10px; }
+  #shop .top { display: flex; align-items: center; justify-content: space-between; padding: 0 4px 8px; }
+  #shop .coins { font-size: 12px; font-weight: 800; color: var(--gold); }
+  #shop .list { overflow-y: auto; display: flex; flex-direction: column; gap: 8px; }
+  .cue { border-radius: 12px; padding: 8px 10px; background: rgba(255,255,255,.06); text-align: left; }
+  .cue.on { box-shadow: inset 0 0 0 1.5px var(--gold); }
+  .cue .art { height: 16px; margin: 2px 0 6px; background: center / 100% 100% no-repeat; }
+  .cue .row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .cue .nm { font-size: 13px; }
+  .cue small { display: block; font-size: 10px; color: var(--muted); font-weight: 700; }
+  .stats { display: grid; grid-template-columns: auto 1fr; gap: 3px 8px; align-items: center; margin-top: 6px; font-size: 9px; font-weight: 800; color: var(--muted); letter-spacing: .05em; }
+  .bar { height: 5px; border-radius: 3px; background: rgba(255,255,255,.1); overflow: hidden; }
+  .bar i { display: block; height: 100%; background: linear-gradient(90deg, #f2c14e, #f08a24); }
   #toast { position: absolute; left: 50%; top: 56px; transform: translateX(-50%) translateY(-8px); opacity: 0; visibility: hidden; z-index: 20; background: rgba(0,0,0,.82); color: #fff; padding: 8px 14px; border-radius: 12px; font-size: 12px; font-weight: 800; transition: transform .25s, opacity .25s, visibility .25s; max-width: 90%; text-align: center; }
   #toast.show { transform: translateX(-50%) translateY(0); opacity: 1; visibility: visible; }
 </style>
@@ -83,6 +99,7 @@
     <div id="hint" aria-live="polite"></div>
   </div>
   <div id="panel"><div class="card" id="card"><h2>🎱 8 Ball Pool</h2><p>Connecting…</p></div></div>
+  <div id="shop" hidden><div class="card" id="shopcard"></div></div>
   <div id="toast" role="status"></div>
 </div>
 <script src="/games/socket.io.min.js"></script>
@@ -114,6 +131,25 @@ const cv = $('c'), ctx = cv.getContext('2d');
 const RAIL = 0.065; // wooden rail outside the cushions
 const BORDER = P.JAW + RAIL; // cushion + wooden rail around the cloth
 let k = { s: 1, ox: 0, oy: 0, dpr: 1, w: 0, h: 0 };
+// Cues (the server's lib/poolCues.ts): the catalogue, and each one's picture once loaded.
+let cues = [], shopData = null;
+const cueImg = {};
+const cueOf = (id) => cues.find((c) => c.id === id) ?? cues[0];
+const shooterCue = () => state?.players?.[state.turn]?.cue; // the stats they started the game with
+// As the server's boost(): the shooter's phone must play exactly the shot the server will.
+function boost(shot, c) {
+  if (!c) return shot;
+  const sp = 1 + 0.03 * c.spin;
+  return { ...shot, power: shot.power * (1 + 0.015 * c.force), sx: shot.sx * sp, sy: shot.sy * sp };
+}
+function setCues(list) {
+  cues = list;
+  for (const c of list) if (c.image && !cueImg[c.id]) { const im = new Image(); im.onload = () => (cueImg[c.id] = im); im.src = `art/${c.image}`; }
+}
+// Pictures for the table; until one loads (or if it fails) the table is drawn without it.
+const art = {};
+const loadArt = (name, file) => new Promise((ok) => { const im = new Image(); im.onload = () => { art[name] = im; ok(); }; im.onerror = ok; im.src = `art/${file}`; });
+Promise.all([loadArt('frame', 'frame.webp'), loadArt('cloth', 'cloth.webp'), loadArt('pocket', 'pocket.webp')]).then(() => layout());
 const sx = (x, y) => k.ox + (W - y) * k.s; // the head rail at the bottom, the rack at the top
 const sy = (x, y) => k.oy + (L - x) * k.s;
 const toTable = (X, Y) => ({ x: L - (Y - k.oy) / k.s, y: W - (X - k.ox) / k.s });
@@ -163,10 +199,19 @@ function drawCloth() {
   c.restore();
   rrect(c, -B + 0.006, -B + 0.006, L + 2 * B - 0.012, W + 2 * B - 0.012, 0.055); c.strokeStyle = 'rgba(255,210,160,.25)'; c.lineWidth = 0.004; c.stroke();
   // the cloth: lit from a lamp above the middle
+  const cloth = art.cloth && c.createPattern(art.cloth, 'repeat');
+  if (cloth) {
+    cloth.setTransform(new DOMMatrix().scale(150 / (art.cloth.width * k.s))); // one tile ≈ 150 px across
+    c.fillStyle = cloth; c.fillRect(-J, -J, L + 2 * J, W + 2 * J);
+    const lamp = c.createRadialGradient(L / 2, W / 2, 0.05, L / 2, W / 2, L * 0.62);
+    lamp.addColorStop(0, 'rgba(255,255,220,.12)'); lamp.addColorStop(0.55, 'rgba(0,0,0,0)'); lamp.addColorStop(1, 'rgba(0,0,0,.35)');
+    c.fillStyle = lamp; c.fillRect(-J, -J, L + 2 * J, W + 2 * J);
+  } else {
   c.fillStyle = '#0b4f34'; c.fillRect(-J, -J, L + 2 * J, W + 2 * J);
   const lamp = c.createRadialGradient(L / 2, W / 2, 0.05, L / 2, W / 2, L * 0.62);
   lamp.addColorStop(0, '#1d9a63'); lamp.addColorStop(0.55, '#147a4d'); lamp.addColorStop(1, '#0a5134');
   c.fillStyle = lamp; c.fillRect(0, 0, L, W);
+  }
   // felt texture
   c.save(); c.setTransform(1, 0, 0, 1, 0, 0);
   const n = document.createElement('canvas'); n.width = n.height = 96;
@@ -174,7 +219,7 @@ function drawCloth() {
   for (let i = 0; i < id.data.length; i += 4) { const v = rnd() * 255; id.data[i] = id.data[i + 1] = id.data[i + 2] = v; id.data[i + 3] = 14; }
   nc.putImageData(id, 0, 0);
   c.globalCompositeOperation = 'overlay'; c.fillStyle = c.createPattern(n, 'repeat');
-  c.fillRect(k.dpr * (k.ox - J * k.s), k.dpr * (k.oy - J * k.s), k.dpr * (W + 2 * J) * k.s, k.dpr * (L + 2 * J) * k.s);
+  if (!cloth) c.fillRect(k.dpr * (k.ox - J * k.s), k.dpr * (k.oy - J * k.s), k.dpr * (W + 2 * J) * k.s, k.dpr * (L + 2 * J) * k.s);
   c.restore(); tableT(c);
   // cushions, with the jaws the physics uses
   const C = P.CORNER, S = P.SIDE, h = L / 2;
@@ -184,7 +229,8 @@ function drawCloth() {
     [[0, C], [0, W - C], [-J, W - C + J], [-J, C - J]], [[L, C], [L, W - C], [L + J, W - C + J], [L + J, C - J]],
   ];
   for (const q of cushions) {
-    poly(c, q); c.fillStyle = '#0d6040'; c.fill();
+    poly(c, q); c.fillStyle = cloth || '#0d6040'; c.fill();
+    if (cloth) { c.fillStyle = 'rgba(0,0,0,.18)'; c.fill(); }
     c.beginPath(); c.moveTo(...q[0]); c.lineTo(...q[1]); c.strokeStyle = 'rgba(120,230,170,.35)'; c.lineWidth = 0.005; c.stroke(); // the lit nose
     c.beginPath(); c.moveTo(...q[2]); c.lineTo(...q[3]); c.strokeStyle = 'rgba(0,0,0,.35)'; c.lineWidth = 0.006; c.stroke();
   }
@@ -203,11 +249,23 @@ function drawCloth() {
     hole.addColorStop(0, '#000'); hole.addColorStop(1, '#0b0a09');
     c.beginPath(); c.arc(p.x, p.y, r * 0.86, 0, Math.PI * 2); c.fillStyle = hole; c.fill();
   }
+  if (art.frame) { // the picture frame over the wooden rail, corners kept square, rails stretched
+    c.save(); c.setTransform(1, 0, 0, 1, 0, 0);
+    const f = art.frame, st = 86, t = RAIL * k.s * k.dpr * 1.08, x0 = k.dpr * (k.ox - B * k.s), y0 = k.dpr * (k.oy - B * k.s);
+    const w = k.dpr * (W + 2 * B) * k.s, h = k.dpr * (L + 2 * B) * k.s, fw = f.width, fh = f.height;
+    const part = (sx0, sy0, sw, sh, dx, dy, dw, dh) => c.drawImage(f, sx0, sy0, sw, sh, dx, dy, dw, dh);
+    part(0, 0, st, st, x0, y0, t, t); part(fw - st, 0, st, st, x0 + w - t, y0, t, t);
+    part(0, fh - st, st, st, x0, y0 + h - t, t, t); part(fw - st, fh - st, st, st, x0 + w - t, y0 + h - t, t, t);
+    part(st, 0, fw - 2 * st, st, x0 + t, y0, w - 2 * t, t); part(st, fh - st, fw - 2 * st, st, x0 + t, y0 + h - t, w - 2 * t, t);
+    part(0, st, st, fh - 2 * st, x0, y0 + t, t, h - 2 * t); part(fw - st, st, st, fh - 2 * st, x0 + w - t, y0 + t, t, h - 2 * t);
+    c.restore();
+  }
+  if (art.pocket) for (const p of P.POCKETS) { const d = p.r * 2.45; c.drawImage(art.pocket, p.x - d / 2, p.y - d / 2, d, d); } // over the rail's edge
   // diamonds on the rails
   const mid = J + RAIL / 2;
   const diamond = (x, y) => { c.beginPath(); c.moveTo(x - 0.011, y); c.lineTo(x, y - 0.006); c.lineTo(x + 0.011, y); c.lineTo(x, y + 0.006); c.closePath(); c.fillStyle = '#f3ead2'; c.fill(); };
-  for (let i = 1; i < 8; i++) if (i !== 4) { diamond((L * i) / 8, -mid); diamond((L * i) / 8, W + mid); }
-  for (let i = 1; i < 4; i++) { c.save(); c.translate(-mid, (W * i) / 4); c.rotate(Math.PI / 2); diamond(0, 0); c.restore(); c.save(); c.translate(L + mid, (W * i) / 4); c.rotate(Math.PI / 2); diamond(0, 0); c.restore(); }
+  if (!art.frame) for (let i = 1; i < 8; i++) if (i !== 4) { diamond((L * i) / 8, -mid); diamond((L * i) / 8, W + mid); }
+  if (!art.frame) for (let i = 1; i < 4; i++) { c.save(); c.translate(-mid, (W * i) / 4); c.rotate(Math.PI / 2); diamond(0, 0); c.restore(); c.save(); c.translate(L + mid, (W * i) / 4); c.rotate(Math.PI / 2); diamond(0, 0); c.restore(); }
   // head string and spots
   c.strokeStyle = 'rgba(255,255,255,.12)'; c.lineWidth = 0.002; c.beginPath(); c.moveTo(P.HEAD_X, 0); c.lineTo(P.HEAD_X, W); c.stroke();
   for (const p of [P.HEAD, P.FOOT]) { c.beginPath(); c.arc(p.x, p.y, 0.005, 0, Math.PI * 2); c.fillStyle = 'rgba(255,255,255,.35)'; c.fill(); }
@@ -353,11 +411,12 @@ function drawAim(cue, d, pull, guide) {
     const ok = !hit.ball || legalTarget(hit.ball.n);
     ctx.beginPath(); ctx.arc(GX, GY, rp, 0, Math.PI * 2); ctx.strokeStyle = ok ? 'rgba(255,255,255,.85)' : '#ff5a4e'; ctx.stroke();
     if (!ok) { ctx.beginPath(); ctx.moveTo(GX - rp * 0.6, GY - rp * 0.6); ctx.lineTo(GX + rp * 0.6, GY + rp * 0.6); ctx.moveTo(GX + rp * 0.6, GY - rp * 0.6); ctx.lineTo(GX - rp * 0.6, GY + rp * 0.6); ctx.stroke(); }
+    const reach = 1 + 0.1 * (shooterCue()?.aim ?? 0); // better cues show longer lines
     if (hit.ball && ok) { // where the object ball goes, and where the cue ball glances off
       const nx = (hit.ball.x - gx) / (2 * R), ny = (hit.ball.y - gy) / (2 * R), cos = nx * d.dx + ny * d.dy;
-      const BX = sx(hit.ball.x, hit.ball.y), BY = sy(hit.ball.x, hit.ball.y), len = (0.08 + 0.3 * cos) * k.s;
+      const BX = sx(hit.ball.x, hit.ball.y), BY = sy(hit.ball.x, hit.ball.y), len = (0.08 + 0.3 * cos) * k.s * reach;
       ctx.beginPath(); ctx.moveTo(BX, BY); ctx.lineTo(BX - ny * len, BY - nx * len); ctx.stroke();
-      const tx = d.dx - cos * nx, ty = d.dy - cos * ny, tl = Math.sqrt(tx * tx + ty * ty) || 1, tlen = (0.06 + 0.12 * (1 - cos)) * k.s;
+      const tx = d.dx - cos * nx, ty = d.dy - cos * ny, tl = Math.sqrt(tx * tx + ty * ty) || 1, tlen = (0.06 + 0.12 * (1 - cos)) * k.s * reach;
       ctx.strokeStyle = 'rgba(255,255,255,.45)';
       ctx.beginPath(); ctx.moveTo(GX, GY); ctx.lineTo(GX - (ty / tl) * tlen, GY - (tx / tl) * tlen); ctx.stroke();
     }
@@ -372,14 +431,29 @@ function drawAim(cue, d, pull, guide) {
     g.addColorStop(0, col[0]); g.addColorStop(0.45, col[1]); g.addColorStop(1, col[2]);
     ctx.fillStyle = g; ctx.beginPath(); ctx.moveTo(gap + a, -wa / 2); ctx.lineTo(gap + b, -wb / 2); ctx.lineTo(gap + b, wb / 2); ctx.lineTo(gap + a, wa / 2); ctx.closePath(); ctx.fill();
   };
+  const look = cueOf(shooterCue()?.id), pic = look && cueImg[look.id];
+  if (pic) { // the cue's picture: tip on its left, so it reads outward from the ball
+    const h = len * (pic.height / pic.width) * 0.8;
+    ctx.drawImage(pic, gap, -h / 2, len, h);
+    ctx.restore();
+    return;
+  }
+  const [shaft, joint, butt] = look?.colors ?? ['#f1dcae', '#5a5a5a', '#8a3a17'];
+  const tri = (hex) => [mix(hex, '#000', 0.25), hex, mix(hex, '#000', 0.4)];
   seg(0, 0.004 * k.s, ['#3a6ea5', '#6fa3dc', '#244a72']);
   seg(0.004 * k.s, 0.03 * k.s, ['#e8e4da', '#ffffff', '#b8b2a4']);
   ctx.shadowColor = 'transparent';
-  seg(0.03 * k.s, len * 0.62, ['#c9a46a', '#f1dcae', '#a07a43']);
-  seg(len * 0.62, len * 0.66, ['#1b1b1b', '#5a5a5a', '#111']);
+  seg(0.03 * k.s, len * 0.62, tri(shaft));
+  seg(len * 0.62, len * 0.66, tri(joint));
   seg(len * 0.66, len * 0.82, ['#151515', '#3b3b3b', '#0c0c0c']); // wrap
-  seg(len * 0.82, len, ['#3d1608', '#8a3a17', '#2a0e04']);
+  seg(len * 0.82, len, tri(butt));
   ctx.restore();
+}
+
+function mix(a, b, t) {
+  const p = (h) => [1, 3, 5].map((i) => parseInt(h.length === 4 ? h[(i + 1) / 2].repeat(2) : h.slice(i, i + 2), 16));
+  const x = p(a), y = p(b);
+  return `rgb(${x.map((v, i) => Math.round(v + (y[i] - v) * t)).join()})`;
 }
 
 // ---------- the frame loop ----------
@@ -550,8 +624,9 @@ function panel() {
   if (s.phase === 'finished') {
     const w = s.players.find((p) => p.userId === s.winner), l = s.players.find((p) => p.userId !== s.winner);
     const why = { EIGHT: 'Potted the 8 ball', EIGHT_EARLY: `${esc(l?.displayName)} potted the 8 too early`, EIGHT_FOUL: `${esc(l?.displayName)} fouled on the 8`, LEFT: `${esc(l?.displayName)} left the game` }[s.reason] ?? '';
-    card.innerHTML = `<h2>🏆 ${w?.userId === me?.userId ? 'You won!' : esc(w?.displayName ?? 'Someone') + ' won!'}</h2><p>${why}</p><div class="btns"><button class="btn" id="again">Play again</button></div>`;
+    card.innerHTML = `<img class="winimg" src="art/win.webp" alt=""><h2>${w?.userId === me?.userId ? 'You won!' : esc(w?.displayName ?? 'Someone') + ' won!'}</h2><p>${why}</p><div class="btns"><button class="btn ghost" data-shop>🎱 Cues</button><button class="btn" id="again">Play again</button></div>`;
     $('again').onclick = () => act('pool:join');
+    card.querySelector('[data-shop]').onclick = openShop;
     return;
   }
   const joined = s.lobby.some((p) => p.userId === me?.userId);
@@ -563,8 +638,9 @@ function panel() {
   }).join('');
   card.innerHTML = `<h2>🎱 8 Ball Pool</h2><p>${s.lobby.length < 2 ? 'Two seated players · tap Join' : admin ? 'Ready when you are' : 'Waiting for the owner or an admin to start'}</p>
     <div class="slots">${slots}</div>
-    <div class="btns">${joined ? '<button class="btn ghost" data-act="leave">Leave</button>' : ''}${admin ? `<button class="btn" data-act="start" ${s.lobby.length < 2 ? 'disabled' : ''}>Start</button>` : ''}</div>`;
+    <div class="btns"><button class="btn ghost" data-shop>🎱 Cues</button>${joined ? '<button class="btn ghost" data-act="leave">Leave</button>' : ''}${admin ? `<button class="btn" data-act="start" ${s.lobby.length < 2 ? 'disabled' : ''}>Start</button>` : ''}</div>`;
   card.querySelectorAll('[data-act]').forEach((b) => (b.onclick = () => act(`pool:${b.dataset.act}`)));
+  card.querySelector('[data-shop]').onclick = openShop;
   card.querySelectorAll('[data-kick]').forEach((b) => (b.onclick = () => confirm('Remove this player from the game?') && act('pool:remove', { userId: b.dataset.kick })));
 }
 
@@ -574,8 +650,44 @@ function timers() {
     const el = document.querySelector(`#p${i} .av`);
     if (!el) return;
     const left = s?.phase === 'playing' && s.turn === i && s.deadline ? Math.max(0, Date.parse(s.deadline) - (Date.now() + offset)) : 0;
-    el.style.setProperty('--p', Math.min(1, left / turnMs).toFixed(3));
+    el.style.setProperty('--p', Math.min(1, left / (turnMs + 500 * (s?.players[i]?.cue?.time ?? 0))).toFixed(3));
   });
+}
+
+// ---------- the cue shop ----------
+async function openShop() {
+  $('shop').hidden = false;
+  $('shopcard').innerHTML = '<p>Loading…</p>';
+  const r = await act('pool:cues');
+  if (!r?.ok) { $('shop').hidden = true; return; }
+  shopData = r.data; setCues(r.data.cues); drawShop();
+}
+function drawShop() {
+  const d = shopData, fmt = (n) => n.toLocaleString('en-IN');
+  const bar = (label, v) => `<span>${label}</span><div class="bar"><i style="width:${v * 10}%"></i></div>`;
+  const left = (until) => { const days = Math.ceil((Date.parse(until) - Date.now()) / 86400000); return `${days} day${days === 1 ? '' : 's'} left`; };
+  const rows = d.cues.map((c) => {
+    const on = d.equipped === c.id, owned = !!c.ownedUntil;
+    const btn = on ? '<button class="btn small" disabled>In use</button>'
+      : owned ? `<button class="btn small" data-use="${c.id}">Use</button>`
+      : `<button class="btn small" data-buy="${c.id}" ${d.balance < c.price ? 'disabled' : ''}>🪙 ${fmt(c.price)}</button>`;
+    const sub = c.price === 0 ? 'Free for everyone' : owned ? `${left(c.ownedUntil)} · buy again for +${d.days} days` : `${d.days} days`;
+    const extend = owned && c.price > 0 ? `<button class="btn small ghost" data-buy="${c.id}" ${d.balance < c.price ? 'disabled' : ''}>+${d.days}d 🪙 ${fmt(c.price)}</button>` : '';
+    const art = c.image ? `background-image:url(art/${c.image})` : `background:linear-gradient(90deg,#3a6ea5 0 1%,#fff 1% 2.5%,${c.colors[0]} 2.5% 62%,${c.colors[1]} 62% 66%,#222 66% 82%,${c.colors[2]} 82%);border-radius:0 8px 8px 0;height:8px;margin:6px 0 10px`;
+    return `<div class="cue ${on ? 'on' : ''}"><div class="row"><div><div class="nm">${esc(c.name)}</div><small>${sub}</small></div><div class="btns" style="margin:0;flex-wrap:nowrap">${extend}${btn}</div></div>
+      <div class="art" style="${art}"></div>
+      <div class="stats">${bar('FORCE', c.force)}${bar('AIM', c.aim)}${bar('SPIN', c.spin)}${bar('TIME', c.time)}</div></div>`;
+  }).join('');
+  $('shopcard').innerHTML = `<div class="top"><h2>🎱 Cues</h2><span class="coins">🪙 ${fmt(d.balance)}</span><button class="btn small ghost" id="shopx">Close</button></div>
+    <div class="list">${rows}</div><p>A new cue counts from your next game.</p>`;
+  $('shopx').onclick = () => ($('shop').hidden = true);
+  $('shopcard').querySelectorAll('[data-use]').forEach((b) => (b.onclick = async () => { const r = await act('pool:useCue', { cueId: b.dataset.use }); if (r?.ok) { shopData = r.data; drawShop(); } }));
+  $('shopcard').querySelectorAll('[data-buy]').forEach((b) => (b.onclick = async () => {
+    const c = cueOf(b.dataset.buy);
+    if (!confirm(`Buy ${c.name} for ${fmt(c.price)} coins (${d.days} days)?`)) return;
+    const r = await act('pool:buyCue', { cueId: c.id });
+    if (r?.ok) { shopData = r.data; drawShop(); toast(`${c.name} is yours. It's in use from your next game.`); }
+  }));
 }
 
 let toastTimer;
@@ -690,7 +802,7 @@ async function shoot(p) {
   const raw = { dx: aim.dx, dy: aim.dy, power: p, sx: spin.x, sy: spin.y }, cue = state.inHand ? { x: place.x, y: place.y } : null;
   const from = cue ? balls.map((b) => (b.n === 0 ? { n: 0, ...cue } : b)) : balls;
   const sim = P.createSim(from);
-  P.strike(sim, cleanShot(raw));
+  P.strike(sim, boost(cleanShot(raw), shooterCue()));
   click('cue', p * 6);
   const v = state.v;
   anim = { sim, start: performance.now(), last: null, state: null, predicted: v };
@@ -753,6 +865,7 @@ socket.on('connect', async () => {
   if (!r?.ok) return toast('Could not open 8 Ball Pool');
   me = r.data.me; admin = r.data.me.admin; turnMs = r.data.turnMs ?? turnMs; offset = new Date(r.data.serverNow) - Date.now();
   state = null; queue.length = 0; anim = null;
+  socket.timeout(8000).emitWithAck('pool:cues', {}).then((c) => c?.ok && setCues(c.data.cues), () => {});
   receive(r.data.state); // a fresh start after every (re)connect
   if (!r.data.state) render();
 });
