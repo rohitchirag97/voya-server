@@ -1398,7 +1398,7 @@ describe("presence sweep", () => {
 });
 
 describe("horn clash", () => {
-  test("teams: seated leaders, members from the room; members' swaps fill the queue; a leader leaving loses", async () => {
+  test("teams: seated leaders, members from the room; members' swaps charge the units; a leader leaving loses", async () => {
     const { host, roomId } = await liveRoom();
     const p2 = await joined(roomId, "hornp2");
     const ma = await joined(roomId, "hornma");
@@ -1438,14 +1438,16 @@ describe("horn clash", () => {
         if (groups(t).length) { move = [i, j]; break; }
       }
     const r = (await emit(sa, "horn:swap", { key: roomId, a: move![0], b: move![1] })).data;
-    expect(r.made.length).toBeGreaterThan(0);
+    expect(r.tiles.reduce((x: number, y: number) => x + y, 0)).toBeGreaterThanOrEqual(3);
     expect(r.board).toHaveLength(42);
     expect((await emit(sb, "horn:swap", { key: roomId, a: 0, b: 2 })).error.code).toBe("HORN_NOT_ALLOWED"); // not neighbours
     const st = (await emit(sh, "horn:watch", { key: roomId })).data.state;
-    expect(st.teams[0].queue.length).toBe(r.kept);
-    expect(st.made[ma.id]).toBe(r.made.length);
-    expect((await emit(sa, "horn:send", { key: roomId, slot: 0, lane: 1 })).error.code).toBe("HORN_NOT_ALLOWED"); // members don't send
-    expect((await emit(sh, "horn:send", { key: roomId, slot: 0, lane: 2 })).ok).toBe(true);
+    const { UNITS } = await import("../src/lib/horn");
+    // Every tile cleared went into the Rams' units (charge left over plus whatever became ready).
+    UNITS.forEach((u, k) => expect(st.teams[0].charge[k] + st.teams[0].ready[k] * u.cost).toBe(r.tiles[k]));
+    expect(st.points[ma.id]).toBe(r.points);
+    expect((await emit(sa, "horn:send", { key: roomId, unit: 0, lane: 1 })).error.code).toBe("HORN_NOT_ALLOWED"); // members don't send
+    expect((await emit(sh, "horn:send", { key: roomId, unit: 2, lane: 2 })).error.message).toContain("isn't charged"); // a Big Ram needs 20 tiles
 
     await api("POST", `/rooms/${roomId}/seats/2/release`, p2.token);
     await Bun.sleep(2100); // the seat check runs every 2 s: the Bulls' leader left their seat, so the Rams win

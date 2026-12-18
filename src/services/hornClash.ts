@@ -4,13 +4,13 @@ import { db } from "../db";
 import { hornStats, rooms, users, type User } from "../db/schema";
 import { emitToRoom, io } from "../io";
 import { AppError, toSafeError } from "../lib/errors";
-import { forfeit, give, joinTeam, leaveTeam, lobbyState, roleOf, RuleError, send as sendAnimal, startMatch, tick as step, TICK_MS, wire, type HornState, type Player, type Side } from "../lib/horn";
+import { charge, forfeit, joinTeam, leaveTeam, lobbyState, roleOf, RuleError, send as sendAnimal, startMatch, tick as step, TICK_MS, wire, type HornState, type Player, type Side } from "../lib/horn";
 import { newBoard, swap as playSwap, SwapError, type Board } from "../lib/match3";
 import { assertMember, assertRoomAdmin, getRoom, getSeats, systemMessage } from "./rooms";
 
 // Horn Clash, a free team game in rooms (switched on by the owner/admins). Two teams, Rams and Bulls: a leader on a
-// seat and up to 4 members from anywhere in the room. Members play match-3 on their own boards; every line they clear
-// puts an animal in their leader's queue, and the leader sends them down the lanes. A leader or an admin starts the
+// seat and up to 4 members from anywhere in the room. Members play match-3 on their own boards; the tiles they clear
+// charge their team's units, and the leader spends them: animals down the lanes, or a power. A leader or an admin starts the
 // match once both teams have a leader and a member. Everyone in the room watches. A leader leaving their seat loses
 // the match for their team; a member leaving the room just leaves.
 // The server keeps every member's board and plays every swap (lib/match3.ts), so a changed app can't cheat.
@@ -19,7 +19,7 @@ import { assertMember, assertRoomAdmin, getRoom, getSeats, systemMessage } from 
 // this is only correct with one server instance; move the clock to a shared scheduler before scaling out.
 
 export const channel = (key: string) => `horn:${key}`;
-export const sendSchema = z.object({ key: z.string().uuid(), slot: z.number().int(), lane: z.number().int() });
+export const sendSchema = z.object({ key: z.string().uuid(), unit: z.number().int(), lane: z.number().int() });
 export const swapSchema = z.object({ key: z.string().uuid(), a: z.number().int(), b: z.number().int() });
 export const keySchema = z.object({ key: z.string().uuid() });
 export const joinSchema = z.object({ side: z.union([z.literal(0), z.literal(1)]), leader: z.boolean() });
@@ -56,7 +56,7 @@ function put(key: string, s: HornState) {
 }
 
 const TEAM = ["Rams", "Bulls"] as const;
-const REASON = { POINTS: "", TIME: " on time", LEFT: " (the other leader left)" } as const;
+const REASON = { KO: "", TIME: " on time", LEFT: " (the other leader left)" } as const;
 async function ended(key: string, s: HornState) {
   for (const k of [...boards.keys()]) if (k.startsWith(`${key}:`)) boards.delete(k);
   for (const side of [0, 1] as const)
@@ -68,7 +68,7 @@ async function ended(key: string, s: HornState) {
         .values({ userId: p.userId, games: 1, wins: won })
         .onConflictDoUpdate({ target: hornStats.userId, set: { games: sql`${hornStats.games} + 1`, wins: sql`${hornStats.wins} + ${won}`, updatedAt: sql`now()` } });
     }
-  const score = `${s.score[0]}–${s.score[1]}`;
+  const score = `${s.hp[0]}–${s.hp[1]} health`;
   const w = s.winner === null ? null : s.teams[s.winner].leader;
   await systemMessage(
     key,
@@ -161,12 +161,12 @@ export async function watch(user: User, key: string) {
 export function send(user: User, input: z.infer<typeof sendSchema>) {
   const s = matches.get(input.key);
   if (!s) throw new AppError("HORN_NO_MATCH", 404, "That match is over");
-  put(input.key, rule(() => sendAnimal(s, user.id, input.slot, input.lane, Date.now())));
+  put(input.key, rule(() => sendAnimal(s, user.id, input.unit, input.lane, Date.now())));
   return { ok: true };
 }
 
-// A member swaps two tiles: the server plays it, the animals go to their leader, and the phone gets every step to
-// animate (and the board to keep).
+// A member swaps two tiles: the server plays it, the cleared tiles charge the team's units, and the phone gets every
+// step to animate (and the board to keep).
 export function swap(user: User, input: z.infer<typeof swapSchema>) {
   const s = matches.get(input.key);
   const k = `${input.key}:${user.id}`;
@@ -177,11 +177,8 @@ export function swap(user: User, input: z.infer<typeof swapSchema>) {
   const r = rule(() => playSwap(b, input.a, input.b));
   lastSwap.set(k, now);
   boards.set(k, r.board);
-  const before = s.teams[roleOf(s, user.id)!.side].queue.length;
-  const next = give(s, user.id, r.made);
-  put(input.key, next);
-  const kept = next.teams[roleOf(next, user.id)!.side].queue.length - before;
-  return { steps: r.steps, made: r.made, kept, board: r.board };
+  put(input.key, charge(s, user.id, r.tiles, r.points));
+  return { steps: r.steps, tiles: r.tiles, points: r.points, waves: r.waves, board: r.board };
 }
 
 // ---------- the clock ----------

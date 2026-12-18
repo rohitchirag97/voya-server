@@ -6,37 +6,41 @@
 <title>Horn Clash</title>
 <style>
   /* Horn Clash: a free team lane push, rams vs bulls, in a room (rules: server/src/lib/horn.ts and lib/match3.ts).
-     Leaders send animals down the lanes; members play match-3 to make them. The server runs the match 10 times a
+     Members play match-3: every tile cleared charges the unit of its kind. The leader spends charged units: animals
+     down the lanes, or Rush and Shield for the team. Each side has 100 health. The server runs the match 10 times a
      second and plays every swap; this page draws and animates. Your own team is always on the left. ?room=<id>. */
   :root { --bg: #1d1430; --panel: #2c2242; --hair: rgba(255,255,255,.12); --text: #fff7ee; --muted: #c9b8d6; --gold: #ffd45a;
-    --go: #2fbf5a; --ram: #e5484d; --bull: #2b6ee8; --dirt: #d8ae70; --dirt-2: #cfa264; }
+    --go: #2fbf5a; --ram: #e5484d; --bull: #2b6ee8; }
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; user-select: none; }
   html, body { margin: 0; height: 100%; color: var(--text); font: 600 13px/1.3 Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; font-variant-numeric: tabular-nums; }
-  body { background: transparent; display: flex; flex-direction: column; gap: 6px; padding: 4px 0 6px; overflow: hidden; }
-  body.full { background: var(--bg); padding: 10px 0 14px; gap: 10px; }
+  body { background: transparent; display: flex; flex-direction: column; gap: 5px; padding: 4px 0 6px; overflow: hidden; }
   button { font: inherit; color: inherit; cursor: pointer; border: 0; }
   [hidden] { display: none !important; }
-  .px { padding-inline: 8px; } body.full .px { padding-inline: 12px; }
-  svg.i { width: 18px; height: 18px; stroke: currentColor; fill: none; stroke-width: 1.8; stroke-linecap: round; }
+  .px { padding-inline: 8px; }
 
-  .head { display: flex; align-items: center; gap: 8px; }
-  .head b { flex: 1; font-size: 17px; font-weight: 900; }
-  .ghost { width: 34px; height: 34px; border-radius: 50%; background: rgba(255,255,255,.08); display: grid; place-items: center; }
-  .pill { background: rgba(255,255,255,.1); border-radius: 12px; padding: 3px 9px; font-size: 12px; color: var(--muted); }
-
-  /* score */
-  .score { display: flex; align-items: center; gap: 6px; border-radius: 14px; padding: 6px 8px; background: linear-gradient(90deg, rgba(229,72,77,.28), rgba(43,110,232,.28)); }
-  .side { flex: 1; display: flex; align-items: center; gap: 6px; min-width: 0; }
-  .side.r { flex-direction: row-reverse; text-align: right; }
-  .side img { width: 28px; height: 28px; border-radius: 50%; object-fit: cover; border: 2px solid #fff; background: #555; flex: none; }
-  .side .nm { font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .side big { font-size: 22px; font-weight: 900; line-height: 1; }
-  .side .pop { position: absolute; font-weight: 900; color: var(--gold); animation: pop 900ms ease-out forwards; }
+  /* health */
+  .score { display: flex; align-items: center; gap: 6px; border-radius: 14px; padding: 5px 7px; background: rgba(0,0,0,.35); }
+  .side { flex: 1; display: flex; align-items: center; gap: 6px; min-width: 0; position: relative; }
+  .side.r { flex-direction: row-reverse; }
+  .side > img { width: 30px; height: 30px; border-radius: 50%; object-fit: cover; border: 2px solid #fff; background: #555; flex: none; }
+  .side .info { flex: 1; min-width: 0; }
+  .side .nm { font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
+  .side.r .nm { text-align: right; }
+  .hp { position: relative; height: 14px; border-radius: 8px; background: rgba(255,255,255,.15); overflow: hidden; }
+  .hp i { position: absolute; inset: 0 auto 0 0; border-radius: 8px; transition: width .3s; background: linear-gradient(#ff8b8f, var(--ram)); }
+  .side.blue .hp i { background: linear-gradient(#8fb6ff, var(--bull)); }
+  .side.r .hp i { inset: 0 0 0 auto; }
+  .hp b { position: absolute; inset: 0; text-align: center; font-size: 11px; line-height: 14px; font-weight: 900; text-shadow: 0 1px 1px rgba(0,0,0,.6); }
+  .fx { display: flex; gap: 2px; position: absolute; top: -4px; }
+  .side .fx { right: 0; } .side.r .fx { left: 0; right: auto; }
+  .fx img { width: 16px; height: 16px; animation: blink 0.8s ease-in-out infinite alternate; }
+  @keyframes blink { to { opacity: .5; } }
+  .side .pop { position: absolute; top: 10px; left: 50%; font-weight: 900; color: #ff6b6b; animation: pop 900ms ease-out forwards; }
   @keyframes pop { from { transform: translateY(0); opacity: 1; } to { transform: translateY(-22px); opacity: 0; } }
-  .clock { background: rgba(0,0,0,.45); color: var(--gold); border-radius: 10px; padding: 3px 9px; font-weight: 900; font-size: 15px; }
+  .clock { background: rgba(0,0,0,.45); color: var(--gold); border-radius: 10px; padding: 3px 8px; font-weight: 900; font-size: 14px; flex: none; }
 
   /* field */
-  body.full .field { height: 100%; max-height: 340px; margin: auto 0; }
+  .fieldwrap { flex: 1; min-height: 0; display: flex; }
   .field { flex: 1; min-height: 0; position: relative; display: flex; flex-direction: column; border-radius: 16px; overflow: hidden;
     background: #6f9a2e; box-shadow: inset 0 0 0 3px #4d6e1c; }
   .lane { flex: 1; position: relative; margin: 0 30px; background: url(art/lane.webp) center / 100% 100%; }
@@ -46,95 +50,126 @@
   .gate.l { left: 0; } .gate.r { right: 0; }
   .gate i { flex: 1; margin: 1px; background: var(--lg, url(art/gate-red.webp)) center / contain no-repeat; }
   .gate.r i { background-image: var(--rg, url(art/gate-blue.webp)); }
+  .gate.shield { box-shadow: inset 0 0 14px 4px rgba(110,200,255,.9); background: rgba(110,200,255,.25); }
+  .gate.hit { animation: hit .35s; }
+  @keyframes hit { 50% { background: rgba(255,60,60,.6); } }
   .an { position: absolute; bottom: 4%; left: 0; transition: transform 100ms linear; will-change: transform; pointer-events: none; }
   .an img { width: 100%; height: 100%; object-fit: contain; object-position: bottom; display: block; filter: drop-shadow(0 2px 2px rgba(0,0,0,.45)); }
   .an.flip img { transform: scaleX(-1); }
+  .an.rush img { filter: drop-shadow(0 0 4px #ffe066) drop-shadow(0 2px 2px rgba(0,0,0,.45)); }
   .an .w { position: absolute; top: -2px; left: 50%; transform: translateX(-50%); font-size: 9px; font-weight: 900; padding: 0 4px; border-radius: 6px; color: #fff; }
   .dust { position: absolute; bottom: 10%; width: 30px; height: 30px; margin-left: -15px; pointer-events: none;
     background: url(art/puff.webp) center / contain no-repeat; animation: puff 300ms ease-in-out infinite alternate; }
   @keyframes puff { to { transform: scale(1.25); opacity: .7; } }
 
-  .over { position: absolute; inset: 0; display: flex; align-items: safe center; justify-content: center; background: rgba(20,10,30,.55); z-index: 5; padding: 10px; }
-  .card { width: 100%; max-width: 320px; max-height: 100%; overflow-y: auto; scrollbar-width: none; border-radius: 20px; padding: 14px; text-align: center; color: #2a1200; background: linear-gradient(160deg, #f6c46a, #d98a2a); }
-  .card .hero { height: 84px; display: block; margin: -4px auto 2px; filter: drop-shadow(0 3px 3px rgba(0,0,0,.3)); }
-  .card h2 { margin: 2px 0; font-size: 22px; font-weight: 900; }
-  .card p { margin: 4px 0; font-size: 12px; }
-  .vs { display: flex; align-items: center; justify-content: center; gap: 10px; margin: 10px 0; }
-  .slot { width: 96px; padding: 8px 4px; border-radius: 14px; background: rgba(255,255,255,.45); font-size: 12px; overflow: hidden; }
-  .slot img { width: 34px; height: 34px; border-radius: 50%; object-fit: cover; display: block; margin: 0 auto 3px; background: #a77; }
-  .slot.empty { border: 2px dashed rgba(42,18,0,.4); background: rgba(255,255,255,.2); color: rgba(42,18,0,.7); }
-  .slot .nm { font-weight: 800; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .vs b { color: #fff; font-size: 20px; font-weight: 900; text-shadow: 0 2px 0 #7a3a00; }
-  .btn { display: block; width: 100%; margin-top: 8px; padding: 11px 0; border-radius: 20px; font-weight: 900; font-size: 15px; }
-  .btn.go { background: var(--go); color: #fff; box-shadow: 0 3px 0 #1b7a38; }
-  .btn.soft { background: rgba(255,255,255,.4); color: #2a1200; }
-  .big { font-size: 64px; font-weight: 900; color: #fff; text-shadow: 0 4px 0 rgba(0,0,0,.4); }
-  .final { display: flex; justify-content: space-around; background: rgba(255,255,255,.4); border-radius: 12px; padding: 6px; margin: 8px 0; }
-  .final big { display: block; font-size: 24px; font-weight: 900; }
-
-  /* the leader's queue */
-  .queue { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; min-height: 58px; align-items: flex-end; }
-  .queue::-webkit-scrollbar { display: none; }
-  .qa { flex: none; width: 54px; height: 54px; border-radius: 12px; background: var(--panel); border: 2px solid rgba(255,255,255,.12); position: relative;
-    display: flex; flex-direction: column; align-items: center; justify-content: flex-end; padding-bottom: 2px; }
-  .qa img { height: 64%; }
-  .qa small { font-size: 9px; font-weight: 900; color: var(--gold); }
-  .qa[aria-pressed="true"] { border-color: var(--gold); box-shadow: 0 0 0 3px rgba(255,212,90,.35); transform: translateY(-3px); }
-  .qa.new { animation: qin .35s ease-out; }
-  @keyframes qin { from { transform: scale(.4); opacity: 0; } }
-  .qempty { color: var(--muted); font-size: 12px; padding: 0 4px 18px; }
-  .cool { position: absolute; inset: 0; border-radius: 10px; background: rgba(10,5,20,.55); transform-origin: bottom; pointer-events: none; }
+  /* units: three animals and two powers, charged by the members' tiles */
+  .units { display: flex; gap: 6px; justify-content: center; }
+  .ub { position: relative; flex: 0 1 60px; aspect-ratio: 1; max-height: 60px; border-radius: 14px; padding: 3px;
+    background: conic-gradient(var(--gold) calc(var(--p, 0) * 1%), rgba(255,255,255,.12) 0); }
+  .ub .in { position: absolute; inset: 3px; border-radius: 11px; background: var(--panel); display: grid; place-items: center; overflow: hidden; }
+  .ub .in img.u { width: 78%; height: 78%; object-fit: contain; }
+  .ub.none .in img.u { filter: grayscale(.85); opacity: .5; }
+  .ub .tl { position: absolute; left: 2px; bottom: 2px; width: 15px; height: 15px; }
+  .ub .n { position: absolute; right: -3px; top: -5px; min-width: 18px; padding: 0 4px; border-radius: 9px; background: var(--gold); color: #2a1200; font-size: 10px; font-weight: 900; text-align: center; }
+  .ub .n.max { background: #ff4d5e; color: #fff; }
+  .ub[aria-pressed="true"] { box-shadow: 0 0 0 3px #fff; transform: translateY(-3px); }
+  .ub .cool { position: absolute; inset: 3px; border-radius: 11px; background: rgba(10,5,20,.55); transform-origin: bottom; pointer-events: none; }
+  .ub .nm { position: absolute; left: 0; right: 0; bottom: -13px; font-size: 9px; color: var(--muted); text-align: center; white-space: nowrap; }
+  .units.lead { padding-bottom: 12px; }
+  .units.view .ub { flex-basis: 42px; max-height: 42px; pointer-events: none; }
+  .units.view .ub .nm { display: none; }
   .hint { text-align: center; color: var(--muted); font-size: 12px; min-height: 16px; }
   .toast { position: fixed; left: 50%; bottom: 18%; transform: translateX(-50%); background: rgba(0,0,0,.8); color: #fff; padding: 8px 14px; border-radius: 16px; font-size: 13px; opacity: 0; transition: opacity .2s; pointer-events: none; z-index: 9; white-space: nowrap; }
   .toast.show { opacity: 1; }
 
   /* a member's match-3 board */
-  body.member .fieldwrap { flex: 0 0 15% !important; min-height: 48px !important; }
-  body.member #hint { display: none; } /* the window is short: every pixel goes to the tiles */
-  .m3 .bar { font-size: 10px; } .m3 .bar img { height: 14px; }
-  .m3 { flex: 1; min-height: 0; display: flex; flex-direction: column; align-items: center; gap: 4px; }
-  .m3 .bar { display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--muted); }
-  .m3 .bar img { height: 18px; }
+  body.member .fieldwrap { flex: 0 0 20%; min-height: 54px; }
+  body.member #hint { display: none; }
+  .m3 { flex: 1; min-height: 0; display: flex; flex-direction: column; align-items: center; gap: 3px; position: relative; }
+  .tbar { display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--muted); }
+  .tbar .pts { background: rgba(0,0,0,.4); border-radius: 10px; padding: 1px 8px; color: var(--gold); font-weight: 900; }
+  .tbar img { width: 18px; height: 18px; border-radius: 50%; object-fit: cover; border: 1px solid #fff; }
   .grid { position: relative; touch-action: none; background: url(art/board.webp) center / 100% 100% no-repeat; }
   .tile { position: absolute; transition: transform 160ms ease, opacity 180ms; will-change: transform; }
   .tile img { width: 100%; height: 100%; display: block; pointer-events: none; }
   .tile.sel { filter: brightness(1.25) drop-shadow(0 0 4px #fff); transform: scale(1.08); }
+  /* special tiles: a glowing stripe across (clears the row), down (the column), or both */
+  .tile.sp1::after, .tile.sp3::after, .tile.sp2::before, .tile.sp3::before { content: ""; position: absolute; border-radius: 4px; pointer-events: none;
+    background: rgba(255,255,255,.95); box-shadow: 0 0 6px 2px #fff6a8, 0 0 12px 4px rgba(255,200,40,.8); animation: glow .7s ease-in-out infinite alternate; }
+  .tile.sp1::after, .tile.sp3::after { left: 4%; right: 4%; top: 44%; height: 12%; }
+  .tile.sp2::before, .tile.sp3::before { top: 4%; bottom: 4%; left: 44%; width: 12%; }
+  @keyframes glow { to { opacity: .55; } }
+  .streak { position: absolute; pointer-events: none; border-radius: 8px; background: linear-gradient(90deg, transparent, #fff, #ffe066, #fff, transparent);
+    box-shadow: 0 0 14px 6px rgba(255,220,80,.8); animation: streak 380ms ease-out forwards; }
+  .streak.v { background: linear-gradient(transparent, #fff, #ffe066, #fff, transparent); }
+  @keyframes streak { from { opacity: 1; transform: scale(1, .4); } to { opacity: 0; transform: scale(1, 1.4); } }
+  .streak.v { animation-name: streakv; }
+  @keyframes streakv { from { opacity: 1; transform: scale(.4, 1); } to { opacity: 0; transform: scale(1.4, 1); } }
   .burst { position: absolute; pointer-events: none; background: url(art/burst.webp) center / contain no-repeat; animation: burst 380ms ease-out forwards; }
   @keyframes burst { from { transform: scale(.3); opacity: 1; } to { transform: scale(1.5); opacity: 0; } }
   .tile.gone { opacity: 0; transform: scale(.3) !important; }
   .tile.drop { animation: drop 220ms ease-in; }
   @keyframes drop { from { translate: 0 -120%; opacity: .2; } }
-  .made { position: absolute; left: 50%; top: 40%; transform: translateX(-50%); pointer-events: none; font-weight: 900; color: var(--gold); text-shadow: 0 2px 0 rgba(0,0,0,.5); animation: pop 900ms ease-out forwards; white-space: nowrap; }
+  .word { position: absolute; left: 50%; top: 45%; pointer-events: none; font-size: 34px; font-weight: 900; color: var(--gold); white-space: nowrap;
+    -webkit-text-stroke: 2px #7a3a00; text-shadow: 0 4px 0 #7a3a00; animation: word 900ms ease-out forwards; z-index: 3; }
+  @keyframes word { 0% { transform: translate(-50%, -50%) scale(.3); opacity: 0; } 25% { transform: translate(-50%, -50%) scale(1.15); opacity: 1; } 70% { transform: translate(-50%, -50%) scale(1); opacity: 1; } 100% { transform: translate(-50%, -80%) scale(1); opacity: 0; } }
+  .plus { position: absolute; right: 12px; top: 0; pointer-events: none; font-weight: 900; color: var(--gold); text-shadow: 0 2px 0 rgba(0,0,0,.5); animation: pop 900ms ease-out forwards; }
+
+  /* overlays */
+  .over { position: absolute; inset: 0; display: flex; align-items: safe center; justify-content: center; background: rgba(20,10,30,.55); z-index: 5; padding: 10px; }
+  .card { width: 100%; max-width: 340px; max-height: 100%; overflow-y: auto; scrollbar-width: none; border-radius: 20px; padding: 12px; text-align: center; color: #2a1200; background: linear-gradient(160deg, #f6c46a, #d98a2a); }
+  .card .hero { height: 72px; display: block; margin: -4px auto 2px; filter: drop-shadow(0 3px 3px rgba(0,0,0,.3)); }
+  .card h2 { margin: 2px 0; font-size: 22px; font-weight: 900; }
+  .card p { margin: 4px 0; font-size: 12px; }
+  .btn { display: block; width: 100%; margin-top: 8px; padding: 11px 0; border-radius: 20px; font-weight: 900; font-size: 15px; }
+  .btn.go { background: var(--go); color: #fff; box-shadow: 0 3px 0 #1b7a38; }
+  .btn.soft { background: rgba(255,255,255,.4); color: #2a1200; }
+  .big { font-size: 64px; font-weight: 900; color: #fff; text-shadow: 0 4px 0 rgba(0,0,0,.4); }
+  .final { display: flex; justify-content: space-around; align-items: center; background: rgba(255,255,255,.4); border-radius: 12px; padding: 6px; margin: 6px 0; }
+  .final > div { min-width: 0; flex: 1; }
+  .final small { display: block; font-size: 11px; }
+  .final big { display: block; font-size: 22px; font-weight: 900; }
+  .grade { display: inline-block; font-size: 30px; font-weight: 900; color: #fff; -webkit-text-stroke: 1.5px #1d4fb0; text-shadow: 0 3px 0 #1d4fb0; line-height: 1; }
+  .grade.S { -webkit-text-stroke-color: #a05a00; text-shadow: 0 3px 0 #a05a00; color: var(--gold); }
+  .rank { text-align: left; background: rgba(255,255,255,.35); border-radius: 12px; padding: 4px 8px; margin: 6px 0; }
+  .rank h4 { margin: 2px 0 4px; text-align: center; font-size: 13px; }
+  .rank div { display: flex; align-items: center; gap: 6px; font-size: 12px; padding: 2px 0; }
+  .rank b { width: 30px; flex: none; }
+  .rank img { width: 22px; height: 22px; border-radius: 50%; object-fit: cover; flex: none; }
+  .rank .nm { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .rank .dot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
 
   /* lobby teams */
-  .teams { display: flex; gap: 8px; margin: 8px 0; }
-  .tm { flex: 1; border-radius: 14px; padding: 6px; background: rgba(255,255,255,.4); text-align: center; }
+  .teams { display: flex; gap: 8px; margin: 6px 0; }
+  .tm { flex: 1; border-radius: 14px; padding: 6px; background: rgba(255,255,255,.4); text-align: center; min-width: 0; }
   .tm h3 { margin: 0 0 4px; font-size: 14px; font-weight: 900; }
   .tm .ld, .tm .mb { display: flex; align-items: center; gap: 5px; font-size: 11px; font-weight: 800; padding: 2px; text-align: left; }
   .tm .ld img, .tm .mb img { width: 22px; height: 22px; border-radius: 50%; object-fit: cover; flex: none; background: #a77; }
   .tm .ld img { width: 26px; height: 26px; border: 2px solid var(--gold); }
   .tm .ld .crown { width: 18px; height: auto; border: 0; border-radius: 0; background: none; margin-left: -2px; }
-  .banner { display: block; height: 52px; margin: -6px auto 0; }
-  .card.lobby { padding: 10px; } .card.lobby h2 { font-size: 18px; } .card.lobby .teams { margin: 6px 0; }
   .tm .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .tm .open { opacity: .55; }
   .tm .btn { padding: 6px 0; font-size: 12px; margin-top: 4px; }
-  .mvp { font-size: 12px; margin: 4px 0; }
+  .banner { display: block; height: 52px; margin: -6px auto 0; }
+  .card.lobby h2 { font-size: 18px; }
+  .legend { display: flex; flex-wrap: wrap; justify-content: center; gap: 2px 8px; font-size: 10px; margin: 2px 0; }
+  .legend span { display: flex; align-items: center; gap: 2px; }
+  .legend img { width: 16px; height: 16px; }
 </style>
 </head>
 <body>
   <div class="px"><div class="score" id="score" aria-live="polite">
-    <div class="side" id="sideL"><img alt=""><div><div class="nm"></div><big>0</big></div></div>
+    <div class="side" id="sideL"><img alt=""><div class="info"><div class="nm"></div><div class="hp"><i></i><b></b></div></div><div class="fx"></div></div>
     <div class="clock" id="clock">3:00</div>
-    <div class="side r" id="sideR"><img alt=""><div><div class="nm"></div><big>0</big></div></div>
+    <div class="side r" id="sideR"><img alt=""><div class="info"><div class="nm"></div><div class="hp"><i></i><b></b></div></div><div class="fx"></div></div>
   </div></div>
-  <div class="px fieldwrap" style="flex:1;min-height:0;display:flex"><div class="field" id="field" aria-label="The field, 5 lanes">
+  <div class="px fieldwrap"><div class="field" id="field" aria-label="The field, 5 lanes">
     <div class="gate l" id="gateL"></div><div class="gate r" id="gateR"></div>
     <div class="over" id="over"></div>
   </div></div>
-  <div class="queue px" id="queue" role="group" aria-label="Your animals" hidden></div>
+  <div class="units px" id="units" role="group" aria-label="Your team's units" hidden></div>
   <div class="m3 px" id="m3" hidden>
-    <div class="bar" id="m3bar"></div>
+    <div class="tbar" id="tbar"></div>
     <div class="grid" id="grid" role="grid" aria-label="Match 3 board: swap two tiles next to each other to line up 3 or more"></div>
   </div>
   <div class="hint px" id="hint"></div>
@@ -144,16 +179,22 @@
 <script>
 const $ = (id) => document.getElementById(id);
 const ROOM = new URLSearchParams(location.search).get('room');
-const LEN = 1000, LANES = 5, SIZE = [0, 100, 125, 150]; // as in lib/horn.ts: drawn at their real length, so they touch when they meet
-const COLS = 7, ROWS = 6, TILES = ['🌼', '🌾', '🌸', '🥕', '💧']; // as in lib/match3.ts
+const LEN = 1000, LANES = 5, SIZE = [0, 100, 125, 150], HP = 100, MAX_READY = 3; // as in lib/horn.ts
+const COLS = 7, ROWS = 6; // as in lib/match3.ts
+// Units by tile kind (lib/horn.ts UNITS): marigold, wheat, lotus charge the animals; carrot Rush; water pot Shield.
+const UNIT = [{ w: 1, cost: 6 }, { w: 2, cost: 12 }, { w: 3, cost: 20 }, { name: 'Rush', cost: 18 }, { name: 'Shield', cost: 18 }];
+const TILE_NAME = ['marigold', 'wheat', 'lotus', 'carrot', 'water pot'];
 const NAME = { 0: ['', 'Kid', 'Ram', 'Big Ram'], 1: ['', 'Calf', 'Bull', 'Big Bull'] };
 const TEAM = ['Rams', 'Bulls'];
 const art = (side, w) => `art/${side ? 'bull' : 'ram'}${w}.webp`;
+const unitName = (side, k) => UNIT[k].name ?? NAME[side][UNIT[k].w];
+const unitArt = (side, k) => (UNIT[k].w ? art(side, UNIT[k].w) : `art/tile${k}.webp`);
 const esc = (t) => String(t ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 // Their picture, or a coloured circle with their initial.
 const pic = (p) => p?.avatarUrl || (p ? `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40"><circle cx="20" cy="20" r="20" fill="#7a5ab8"/><text x="20" y="26" font-size="18" font-family="sans-serif" font-weight="700" fill="#fff" text-anchor="middle">${esc((p.displayName ?? '?').slice(0, 1).toUpperCase())}</text></svg>`)}` : '');
+const nameOf = (p) => (p.userId === me?.userId ? 'You' : p.displayName ?? 'Player');
 
-let me = null, s = null, offset = 0, slot = 0, board = null;
+let me = null, s = null, offset = 0, pick = 0, board = null;
 
 function toast(msg) { const t = $('toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove('show'), 2200); }
 const now = () => Date.now() + offset;
@@ -171,9 +212,17 @@ const flipped = () => role()?.side === 1; // your own team on the left
 const leftSide = () => (flipped() ? 1 : 0);
 const live = () => s && (s.phase === 'playing' || s.phase === 'countdown');
 
+// The app gives the game most of the screen while a match runs (app 1.9.2+; older apps ignore it).
+let fullAsked = null;
+function askFull(on) {
+  if (on === fullAsked || !window.ReactNativeWebView) return;
+  fullAsked = on;
+  window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'full', on }));
+}
+
 // ---------- sound (tiny, made in code) ----------
 const sound = (() => { let ctx; const tone = (f, d, type = 'triangle', v = .12) => { try { ctx ??= new AudioContext(); const o = ctx.createOscillator(), g = ctx.createGain(); o.type = type; o.frequency.value = f; g.gain.setValueAtTime(v, ctx.currentTime); g.gain.exponentialRampToValueAtTime(.001, ctx.currentTime + d); o.connect(g).connect(ctx.destination); o.start(); o.stop(ctx.currentTime + d); } catch {} };
-  return { send: () => tone(180, .12, 'square', .06), score: () => (tone(660, .12), setTimeout(() => tone(880, .15), 90)), tick: () => tone(520, .08), pop: (n) => tone(500 + n * 90, .1), no: () => tone(140, .15, 'sawtooth', .05) }; })();
+  return { send: () => tone(180, .12, 'square', .06), hurt: () => tone(110, .2, 'sawtooth', .06), tick: () => tone(520, .08), pop: (n) => tone(500 + n * 90, .1), no: () => tone(140, .15, 'sawtooth', .05), power: () => (tone(440, .1), setTimeout(() => tone(660, .14), 80)), word: () => (tone(700, .1), setTimeout(() => tone(940, .16), 90)) }; })();
 
 // ---------- field ----------
 for (let l = 0; l < LANES; l++) {
@@ -200,6 +249,7 @@ function place(a) {
     L.appendChild(el); els.set(id, el);
     requestAnimationFrame(() => (el.style.transition = ''));
   }
+  el.classList.toggle('rush', now() < s.rushUntil[side]);
   const width = L.clientWidth, px = (dx / LEN) * width, size = (SIZE[w] / LEN) * width * 1.35; // a little over true size, so heads meet in a clash
   el.style.width = `${size}px`; el.style.height = `${Math.min(L.clientHeight * .95, size * .8)}px`;
   el.style.transform = `translateX(${px - size / 2}px)`;
@@ -224,17 +274,26 @@ function drawAnimals() {
   }
 }
 
-// ---------- score, clock ----------
+// ---------- health, clock, powers ----------
 function drawScore(prev) {
   const L = leftSide(), R = 1 - L;
-  for (const [el, side] of [[$('sideL'), L], [$('sideR'), R]]) {
+  for (const [el, side, gate] of [[$('sideL'), L, $('gateL')], [$('sideR'), R, $('gateR')]]) {
     const p = s.teams[side].leader;
+    el.classList.toggle('blue', side === 1);
     el.querySelector('img').src = pic(p) || pic({ displayName: TEAM[side] });
     el.querySelector('.nm').textContent = `${role()?.side === side ? 'Your team' : 'Team'} ${TEAM[side]}`;
-    el.querySelector('big').textContent = s.score[side];
-    if (prev && s.score[side] > prev.score[side] && s.phase !== 'lobby') {
-      const pop = document.createElement('span'); pop.className = 'pop'; pop.textContent = `+${s.score[side] - prev.score[side]}`;
-      el.appendChild(pop); setTimeout(() => pop.remove(), 900); sound.score();
+    el.querySelector('.hp i').style.width = `${(s.hp[side] / HP) * 100}%`;
+    el.querySelector('.hp b').textContent = `${s.hp[side]}`;
+    const t = now();
+    const fx = [t < s.rushUntil[side] && 'art/tile3.webp', t < s.shieldUntil[side] && 'art/tile4.webp'].filter(Boolean);
+    const key = fx.join();
+    if (el.dataset.fx !== key) { el.dataset.fx = key; el.querySelector('.fx').innerHTML = fx.map((f) => `<img src="${f}" alt="">`).join(''); }
+    gate.classList.toggle('shield', t < s.shieldUntil[side]);
+    if (prev && s.hp[side] < prev.hp[side] && s.phase !== 'lobby') {
+      const pop = document.createElement('span'); pop.className = 'pop'; pop.textContent = `-${prev.hp[side] - s.hp[side]}`;
+      el.appendChild(pop); setTimeout(() => pop.remove(), 900);
+      gate.classList.remove('hit'); void gate.offsetWidth; gate.classList.add('hit');
+      sound.hurt();
     }
   }
   document.documentElement.style.setProperty('--lg', `url(art/gate-${L ? 'blue' : 'red'}.webp)`);
@@ -247,33 +306,44 @@ function drawClock() {
   $('clock').textContent = `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`;
 }
 
-// ---------- the leader: queue and lanes ----------
-let shownQueue = 0;
-function drawQueue() {
-  const r = role(), lead = live() && r?.leader;
-  $('queue').hidden = !lead;
+// ---------- units: the leader spends them, members see them charge ----------
+function drawUnits() {
+  const r = role(), on = live() && r;
+  $('units').hidden = !on;
+  const lead = on && r.leader;
   document.body.classList.toggle('picking', !!lead);
   lanes.forEach((l) => l.classList.toggle('can', !!lead));
-  if (!lead) return;
-  const q = s.teams[r.side].queue;
-  if (slot >= q.length) slot = 0;
-  $('queue').innerHTML = q.length
-    ? q.map((w, i) => `<button class="qa${i >= shownQueue ? ' new' : ''}" data-i="${i}" aria-pressed="${i === slot}" aria-label="${NAME[r.side][w]}, weight ${w}"><img src="${art(r.side, w)}" alt=""><small>${w}</small><div class="cool"></div></button>`).join('')
-    : `<div class="qempty">Your team's matches make animals here</div>`;
-  shownQueue = q.length;
-  $('queue').querySelectorAll('button').forEach((b) => (b.onclick = () => { slot = +b.dataset.i; drawQueue(); }));
+  if (!on) return;
+  const t = s.teams[r.side];
+  $('units').className = `units px ${lead ? 'lead' : 'view'}`;
+  if (lead && !t.ready[pick]) pick = [0, 1, 2].find((k) => t.ready[k]) ?? pick; // keep an animal picked that can go
+  $('units').innerHTML = UNIT.map((u, k) => {
+    const n = t.ready[k], p = n >= MAX_READY ? 100 : Math.round((t.charge[k] / u.cost) * 100);
+    return `<button class="ub${n ? '' : ' none'}" data-k="${k}" style="--p:${p}" ${lead && u.w ? `aria-pressed="${k === pick}"` : ''} aria-label="${unitName(r.side, k)}: ${n} ready${n >= MAX_READY ? ', full' : ''}. Charged by ${TILE_NAME[k]} tiles">
+      <span class="in"><img class="u" src="${unitArt(r.side, k)}" alt="">${u.w ? `<img class="tl" src="art/tile${k}.webp" alt="">` : ''}</span>
+      ${n ? `<span class="n${n >= MAX_READY ? ' max' : ''}">${n >= MAX_READY ? 'MAX' : `×${n}`}</span>` : ''}
+      ${lead ? '<span class="cool"></span>' : ''}<span class="nm">${unitName(r.side, k)}</span></button>`;
+  }).join('');
+  if (lead) $('units').querySelectorAll('button').forEach((b) => (b.onclick = () => useUnit(+b.dataset.k)));
   drawCooldown();
 }
 function drawCooldown() {
   const r = role(); if (!r?.leader || !s) return;
   const left = Math.max(0, s.readyAt[r.side] - now());
-  $('queue').querySelectorAll('.cool').forEach((c) => (c.style.transform = `scaleY(${Math.min(1, left / 1000)})`));
+  $('units').querySelectorAll('.cool').forEach((c) => (c.style.transform = `scaleY(${Math.min(1, left / 1000)})`));
+}
+async function useUnit(k) {
+  const r = role(), t = s?.teams[r?.side];
+  if (!t) return;
+  if (UNIT[k].w) { pick = k; drawUnits(); if (!t.ready[k]) toast(`${unitName(r.side, k)} charges from ${TILE_NAME[k]} tiles`); return; }
+  if (!t.ready[k]) return toast(`${UNIT[k].name} charges from ${TILE_NAME[k]} tiles`);
+  if (await call('horn:send', { key: ROOM, unit: k, lane: 0 })) sound.power();
 }
 async function sendTo(lane) {
   const r = role();
   if (!s || s.phase !== 'playing' || !r?.leader) return;
-  if (!s.teams[r.side].queue.length) return toast('Wait for your team to make an animal');
-  const ok = await call('horn:send', { key: ROOM, slot, lane });
+  if (!s.teams[r.side].ready[pick]) return toast('Wait for your team to charge it');
+  const ok = await call('horn:send', { key: ROOM, unit: pick, lane });
   if (ok) sound.send();
 }
 
@@ -285,26 +355,33 @@ const BOARD = { w: 900, h: 792, x: 64, y: 97, cw: 110.3, ch: 112.6 };
 let G = { ox: 0, oy: 0, cw: 30, ch: 30 };
 function layout() {
   const box = $('m3').getBoundingClientRect();
-  const w = Math.max(200, Math.min(box.width - 4, (box.height - 18) * BOARD.w / BOARD.h)), k = w / BOARD.w;
+  const w = Math.max(200, Math.min(box.width - 4, (box.height - 22) * BOARD.w / BOARD.h)), k = w / BOARD.w;
   grid.style.width = `${w}px`; grid.style.height = `${w * BOARD.h / BOARD.w}px`;
   G = { ox: BOARD.x * k, oy: BOARD.y * k, cw: BOARD.cw * k, ch: BOARD.ch * k };
 }
 const cellBox = (i, pad = .05) => `left:${G.ox + (i % COLS) * G.cw + G.cw * pad}px;top:${G.oy + Math.floor(i / COLS) * G.ch + G.ch * pad}px;width:${G.cw * (1 - 2 * pad)}px;height:${G.ch * (1 - 2 * pad)}px`;
 function drawBoard(dropIn) {
   layout();
-  grid.innerHTML = board.map((k, i) => `<div class="tile${dropIn?.has(i) ? ' drop' : ''}" data-i="${i}" role="gridcell" aria-label="${TILES[k]}" style="${cellBox(i)}"><img src="art/tile${k}.webp" alt=""></div>`).join('');
+  grid.innerHTML = board.map((v, i) => `<div class="tile${v >= 10 ? ` sp${Math.floor(v / 10)}` : ''}${dropIn?.has(i) ? ' drop' : ''}" data-i="${i}" role="gridcell" aria-label="${TILE_NAME[v % 10]}${v >= 10 ? ', special' : ''}" style="${cellBox(i)}"><img src="art/tile${v % 10}.webp" alt=""></div>`).join('');
 }
 function burst(i) {
   const b = document.createElement('div'); b.className = 'burst'; b.style.cssText = cellBox(i, -.3);
   grid.appendChild(b); setTimeout(() => b.remove(), 400);
+}
+// A special going off: a streak along its row and/or column.
+function streak(i, sp) {
+  const r = Math.floor(i / COLS), c = i % COLS;
+  const add = (css, v) => { const d = document.createElement('div'); d.className = `streak${v ? ' v' : ''}`; d.style.cssText = css; grid.appendChild(d); setTimeout(() => d.remove(), 400); };
+  if (sp & 1) add(`left:${G.ox}px;width:${G.cw * COLS}px;top:${G.oy + r * G.ch + G.ch * .3}px;height:${G.ch * .4}px`);
+  if (sp & 2) add(`top:${G.oy}px;height:${G.ch * ROWS}px;left:${G.ox + c * G.cw + G.cw * .3}px;width:${G.cw * .4}px`, true);
 }
 function drawMember() {
   const r = role(), on = live() && r && !r.leader && board;
   $('m3').hidden = !on;
   document.body.classList.toggle('member', !!on);
   if (!on) return;
-  const q = s.teams[r.side].queue, mine = s.made[me.userId] ?? 0;
-  $('m3bar').innerHTML = `<span>Leader's animals:</span>${q.slice(0, 6).map((w) => `<img src="${art(r.side, w)}" alt="${NAME[r.side][w]}">`).join('') || '<span>none yet</span>'}<span>· you made ${mine}</span>`;
+  const t = s.teams[r.side], team = t.members.reduce((n, m) => n + (s.points[m.userId] ?? 0), 0);
+  $('tbar').innerHTML = `<span class="pts">★ ${team}</span>${t.members.map((m) => `<img src="${pic(m)}" alt="${esc(nameOf(m))}">`).join('')}<span>you ${s.points[me.userId] ?? 0}</span>`;
   if (!grid.children.length) drawBoard();
 }
 const cellAt = (x, y) => { const b = grid.getBoundingClientRect(), c = Math.floor((x - b.left - G.ox) / G.cw), r = Math.floor((y - b.top - G.oy) / G.ch); return c >= 0 && c < COLS && r >= 0 && r < ROWS ? r * COLS + c : -1; };
@@ -312,10 +389,10 @@ let start = null;
 grid.addEventListener('pointerdown', (e) => { const i = cellAt(e.clientX, e.clientY); if (i < 0) return; start = { i, x: e.clientX, y: e.clientY }; grid.setPointerCapture(e.pointerId); });
 grid.addEventListener('pointermove', (e) => {
   if (!start) return;
-  const dx = e.clientX - start.x, dy = e.clientY - start.y, t = G.cw;
-  if (Math.max(Math.abs(dx), Math.abs(dy)) < t * .35) return;
+  const dx = e.clientX - start.x, dy = e.clientY - start.y;
+  if (Math.max(Math.abs(dx), Math.abs(dy)) < G.cw * .35) return;
   const i = start.i, j = Math.abs(dx) > Math.abs(dy) ? (dx > 0 && (i + 1) % COLS ? i + 1 : dx < 0 && i % COLS ? i - 1 : -1) : (dy > 0 ? i + COLS : i - COLS);
-  start = null;
+  start = null; picked = null; mark();
   if (j >= 0 && j < COLS * ROWS) trySwap(i, j);
 });
 grid.addEventListener('pointerup', () => {
@@ -330,6 +407,7 @@ grid.addEventListener('pointerup', () => {
 function mark() { grid.querySelectorAll('.tile').forEach((el) => el.classList.toggle('sel', +el.dataset.i === picked)); }
 const tileEl = (i) => grid.querySelector(`[data-i="${i}"]`);
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+const WORDS = ['', '', 'Nice!', 'Great!', 'Super!', 'Amazing!'];
 
 async function trySwap(a, b) {
   if (busy || !s || s.phase !== 'playing') return;
@@ -344,26 +422,24 @@ async function trySwap(a, b) {
     await wait(170); busy = false; return;
   }
   await wait(120);
-  const { steps, made, kept } = r.data;
+  const { steps, points, waves } = r.data;
+  // The board as the server saw it after the swap: specials going off are read from it.
+  let cur = [...board]; [cur[a], cur[b]] = [cur[b], cur[a]];
   for (const [n, st] of steps.entries()) {
+    for (const i of st.blasts) streak(i, Math.floor(cur[i] / 10));
     st.cleared.forEach((i) => { tileEl(i)?.classList.add('gone'); burst(i); });
     if (st.cleared.length) sound.pop(n);
-    await wait(st.cleared.length ? 190 : 0);
+    await wait(st.cleared.length ? 200 : 0);
     const fell = new Set();
     for (let c = 0; c < COLS; c++) { const k = st.cleared.filter((i) => i % COLS === c).length; for (let row = 0; row < (st.cleared.length ? k : ROWS); row++) fell.add(row * COLS + c); }
-    board = st.board; drawBoard(fell);
+    board = cur = st.board; drawBoard(fell);
     await wait(230);
   }
-  if (made.length) madePop(made, kept);
+  if (points) pop('plus', `+${points}`);
+  if (waves >= 2) { pop('word', WORDS[Math.min(waves, WORDS.length - 1)]); sound.word(); }
   busy = false;
 }
-function madePop(made, kept) {
-  const r = role(), el = document.createElement('div');
-  const big = Math.max(...made);
-  el.className = 'made';
-  el.textContent = kept < made.length ? (kept ? `+${kept} · leader's line is full!` : "Leader's line is full!") : `+${made.length} ${made.length === 1 ? NAME[r.side][big] : 'animals'}${big === 3 ? '!' : ''}`;
-  $('m3').appendChild(el); setTimeout(() => el.remove(), 900);
-}
+function pop(cls, text) { const el = document.createElement('div'); el.className = cls; el.textContent = text; $('m3').appendChild(el); setTimeout(() => el.remove(), 900); }
 
 setInterval(() => { drawClock(); drawCooldown(); drawCountdown(); }, 100);
 
@@ -374,16 +450,17 @@ function drawCountdown() {
   const n = Math.max(1, Math.ceil((s.startsAt - now()) / 1000));
   if (n !== lastCount) { lastCount = n; $('over').innerHTML = `<div class="big">${n}</div>`; sound.tick(); }
 }
-const person = (p, cls) => `<div class="${cls}"><img src="${pic(p)}" alt=""><span class="nm">${esc(p.userId === me?.userId ? 'You' : p.displayName ?? 'Player')}</span></div>`;
+const person = (p, cls) => `<div class="${cls}"><img src="${pic(p)}" alt="">${cls === 'ld' ? '<img class="crown" src="art/crown.webp" alt="Leader">' : ''}<span class="nm">${esc(nameOf(p))}</span></div>`;
 function teamHtml(side) {
   const t = s.teams[side], r = role(), here = r?.side === side;
   const open = (txt) => `<div class="mb open"><img alt="" src="${pic({ displayName: '+' })}"><span class="nm">${txt}</span></div>`;
-  const rows = (t.leader ? person(t.leader, 'ld').replace('<span class="nm">', '<img class="crown" src="art/crown.webp" alt="Leader"><span class="nm">') : open('Leader: open'))
+  const rows = (t.leader ? person(t.leader, 'ld') : open('Leader: open'))
     + t.members.map((m) => person(m, 'mb')).join('') + Array.from({ length: 4 - t.members.length }, () => open('Member: open')).join('');
   const lead = !t.leader ? `<button class="btn go" data-join="${side}" data-lead="1">Lead${here ? '' : ' (seat)'}</button>` : '';
   const join = t.members.length < 4 && !(here && !r.leader) ? `<button class="btn soft" data-join="${side}" data-lead="0">Play match-3</button>` : '';
   return `<div class="tm"><h3>${side ? '🐂' : '🐏'} ${TEAM[side]}</h3>${rows}${lead}${join}</div>`;
 }
+const legend = () => `<div class="legend">${UNIT.map((u, k) => `<span><img src="art/tile${k}.webp" alt="">→ ${unitName(0, k)}</span>`).join('')}</div>`;
 function drawOver() {
   const o = $('over');
   o.hidden = false;
@@ -391,7 +468,7 @@ function drawOver() {
   if (s.phase === 'lobby') {
     const r = role(), ready = s.teams.every((t) => t.leader && t.members.length);
     const canStart = r?.leader || me?.admin;
-    o.innerHTML = `<div class="card lobby"><img class="banner" src="art/banner.webp" alt=""><h2>HORN CLASH · TEAMS</h2><p>Leaders send animals. Members match 3+ tiles to make them.</p>
+    o.innerHTML = `<div class="card lobby"><img class="banner" src="art/banner.webp" alt=""><h2>HORN CLASH · TEAMS</h2><p>Members match tiles to charge units. Leaders send them. 100 health each.</p>${legend()}
       <div class="teams">${teamHtml(0)}${teamHtml(1)}</div>
       ${canStart ? `<button class="btn go" id="start" ${ready ? '' : 'disabled style="opacity:.5"'}>START</button>` : ''}
       ${r ? '<button class="btn soft" id="leave">Leave team</button>' : ''}
@@ -407,12 +484,13 @@ function drawOver() {
   const r = role(), L = leftSide();
   const won = s.winner !== null && r && r.side === s.winner, lost = s.winner !== null && r && !won;
   const title = s.winner === null ? 'DRAW!' : won ? 'YOUR TEAM WINS!' : lost ? 'YOUR TEAM LOST' : `TEAM ${TEAM[s.winner].toUpperCase()} WINS!`;
-  const why = s.reason === 'LEFT' ? 'A leader left' : s.reason === 'TIME' ? 'Time is up' : 'First to 40 points';
-  const all = s.teams.flatMap((t) => t.members);
-  const mvp = all.sort((a, b) => (s.made[b.userId] ?? 0) - (s.made[a.userId] ?? 0))[0];
+  const why = s.reason === 'LEFT' ? 'A leader left' : s.reason === 'TIME' ? 'Time is up: more health wins' : 'Knocked out!';
+  const side = (k) => { const ld = s.teams[k].leader; return `<div><small>${TEAM[k]} · ${esc(ld ? nameOf(ld) : 'leader')}</small><big>${s.hp[k]} ❤</big><small>Leader grade</small><span class="grade ${s.grades?.[k] ?? ''}">${s.grades?.[k] ?? '-'}</span></div>`; };
+  const ranked = [0, 1].flatMap((k) => s.teams[k].members.map((m) => ({ m, k, p: s.points[m.userId] ?? 0 }))).sort((a, b) => b.p - a.p);
+  const th = ['1st', '2nd', '3rd'];
   o.innerHTML = `<div class="card"><img class="hero" alt="" src="${won || s.winner === null ? 'art/trophy.webp' : art(s.winner, 3)}"><h2>${title}</h2><p>${why}</p>
-    <div class="final"><div>${TEAM[L]}<big>${s.score[L]}</big></div><div>${TEAM[1 - L]}<big>${s.score[1 - L]}</big></div></div>
-    ${mvp && s.made[mvp.userId] ? `<p class="mvp">⭐ Best maker: ${esc(mvp.userId === me?.userId ? 'You' : mvp.displayName)} · ${s.made[mvp.userId]} animals</p>` : ''}
+    <div class="final">${side(L)}${side(1 - L)}</div>
+    ${ranked.length ? `<div class="rank"><h4>Member ranking</h4>${ranked.map((x, i) => `<div><b>${th[i] ?? `${i + 1}th`}</b><span class="dot" style="background:${x.k ? 'var(--bull)' : 'var(--ram)'}"></span><img src="${pic(x.m)}" alt=""><span class="nm">${esc(nameOf(x.m))}</span><span>${x.p}</span></div>`).join('')}</div>` : ''}
     ${me?.wins != null && r ? `<p>Your Horn Clash wins: ${me.wins}</p>` : ''}
     <button class="btn go" id="again">PLAY AGAIN</button></div>`;
   $('again').onclick = () => { const rr = role(); call('horn:join', rr ? { roomId: ROOM, side: rr.side, leader: rr.leader } : { roomId: ROOM, side: 0, leader: false }); };
@@ -422,16 +500,17 @@ function drawOver() {
 function receive(state) {
   const prev = s;
   s = state;
-  if (!s) { drawOver(); return; }
+  if (!s) { askFull(false); drawOver(); return; }
+  askFull(!!live());
   if (prev && prev.phase !== 'finished' && s.phase === 'finished' && role() && s.winner === role().side) me.wins = (me.wins ?? 0) + 1;
   if (!prev || prev.phase !== s.phase || (s.phase === 'lobby' && JSON.stringify(prev.teams) !== JSON.stringify(s.teams))) drawOver();
   if (!prev || prev.phase !== s.phase) { els.forEach((e) => e.remove()); els.clear(); if (s.phase === 'countdown') fetchBoard(); }
   const r = role();
   // Layout first (a member's field is smaller), then the animals are placed on it.
-  if (!prev || prev.phase !== s.phase || JSON.stringify(prev.teams) !== JSON.stringify(s.teams) || String(prev.readyAt) !== String(s.readyAt)) { drawQueue(); drawMember(); }
-  else if (r && !r.leader && prev.made[me.userId] !== s.made[me.userId]) drawMember();
+  if (!prev || prev.phase !== s.phase || JSON.stringify(prev.teams) !== JSON.stringify(s.teams) || String(prev.readyAt) !== String(s.readyAt)) { drawUnits(); drawMember(); }
+  else if (r && !r.leader && JSON.stringify(prev.points) !== JSON.stringify(s.points)) drawMember();
   drawScore(prev); drawAnimals(); drawClock();
-  $('hint').textContent = !live() ? '' : !r ? 'Watching' : r.leader ? (s.teams[r.side].queue.length ? `Tap a lane to send your ${NAME[r.side][s.teams[r.side].queue[slot] ?? 1]}` : '') : 'Swipe tiles to line up 3+ · 4 = bigger, 5 = biggest';
+  $('hint').textContent = !live() ? '' : !r ? 'Watching' : r.leader ? (s.teams[r.side].ready[pick] ? `Tap a lane to send your ${unitName(r.side, pick)}` : 'Your team is charging your units…') : '';
 }
 // A member's board: given when the match starts (and again after a reconnect).
 async function fetchBoard() {
