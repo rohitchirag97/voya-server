@@ -26,6 +26,7 @@ import { AppError } from "../lib/errors";
 import { store } from "./posts";
 import * as cashfree from "../services/cashfree";
 import { maskHidden } from "../services/svip";
+import { assertClean } from "../services/wordFilter";
 
 export const roomRoutes = new Hono<Env>();
 roomRoutes.use("*", requireAuth);
@@ -83,7 +84,11 @@ const settingsSchema = z
     password: z.string().regex(/^\d{4}$/, "Password must be 4 digits"),
   })
   .partial();
-roomRoutes.patch("/rooms/:roomId/settings", async (c) => c.json(await rooms.updateSettings(c.get("user"), roomId(c), await json(c, settingsSchema))));
+roomRoutes.patch("/rooms/:roomId/settings", async (c) => {
+  const b = await json(c, settingsSchema);
+  await assertClean(c.get("user"), "ROOM", b.title, b.notice);
+  return c.json(await rooms.updateSettings(c.get("user"), roomId(c), b));
+});
 
 // Room image: a JPEG/PNG upload (multipart "file"), stored like post photos and served from /v1/uploads.
 roomRoutes.post("/rooms/:roomId/cover", async (c) => {
@@ -414,6 +419,7 @@ roomRoutes.get("/lives", async (c) => {
 roomRoutes.get("/me/live", async (c) => c.json({ room: await rooms.getMyRoom(c.get("user"), "LIVE") }));
 roomRoutes.post("/lives", async (c) => {
   const { title } = await json(c, z.object({ title: z.string().trim().min(1).max(60) }));
+  await assertClean(c.get("user"), "ROOM", title);
   return c.json(await live.startLive(c.get("user"), title), 201);
 });
 roomRoutes.post("/lives/:roomId/end", async (c) => c.json(await live.endLive(c.get("user"), roomId(c))));

@@ -24,6 +24,7 @@ export const PERMISSIONS = [
   { key: "events.manage", group: "Content", label: "Events" },
   { key: "events.payout", group: "Content", label: "Approve event rewards" },
   { key: "notices.manage", group: "Content", label: "Notices" },
+  { key: "words.manage", group: "Content", label: "Banned words (chat filter)" },
   { key: "items.manage", group: "Content", label: "Items" },
   { key: "svip.manage", group: "Content", label: "SVIP designs" },
   { key: "families.manage", group: "Content", label: "Family levels" },

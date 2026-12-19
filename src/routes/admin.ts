@@ -27,6 +27,7 @@ import { store } from "./posts";
 import { decideCoinSeller, listSellers, mint } from "../services/sellers";
 import { setOfficialId, setSpecialId } from "../services/specialIds";
 import { createVTag, deleteVTag, listVTags, orderVTags, setVTagOrder, updateVTag } from "../services/vTags";
+import * as words from "../services/wordFilter";
 
 // Staff console API. OWNER and ADMIN get in; only the OWNER changes staff roles.
 export const admin = new Hono<Env>();
@@ -320,6 +321,17 @@ admin.put("/admin/emotes/:emote", requirePerm("gifts.manage"), async (c) => {
   const b = await json(c, z.object({ minLevel: z.number().int().min(0).max(200), minSvip: z.number().int().min(0).max(20) }));
   return c.json(await chat.setEmoteRule(c.get("user"), emote, b.minLevel, b.minSvip));
 });
+
+// Banned words: the list, the latest messages it stopped, and which words stop the most.
+admin.get("/admin/words", requirePerm("words.manage"), async (c) => c.json(await words.list()));
+admin.post("/admin/words", requirePerm("words.manage"), async (c) => {
+  const b = await json(c, z.object({ words: z.string().trim().min(1).max(2000), whole: z.boolean() }));
+  // Several at once: one per line or separated by commas.
+  const list = [...new Set(b.words.split(/[\n,]+/).map((w) => w.trim()).filter(Boolean))].slice(0, 200);
+  for (const w of list) await words.add(w, b.whole);
+  return c.json({ added: list.length });
+});
+admin.delete("/admin/words/:id", requirePerm("words.manage"), async (c) => (await words.remove(schemas.uuid.parse(c.req.param("id"))), c.json({ ok: true })));
 
 admin.get("/admin/gifts", requirePerm("gifts.manage"), async (c) => c.json({ gifts: await giftAdmin.listAllGifts() }));
 

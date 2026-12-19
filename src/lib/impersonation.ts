@@ -3,7 +3,7 @@
 // Fancy fonts back to plain letters (𝓐𝓭𝓶𝓲𝓷, ⓐⓓⓜⓘⓝ, ＡＤＭＩＮ), lowercase, drop separators, fold look-alikes
 // (adm1n, 0fficial, supp0rt, 5taff, offlcial) onto one spelling.
 // Small caps, Cyrillic and Greek look-alikes that NFKD leaves alone.
-const LOOKALIKE: Record<string, string> = Object.fromEntries(
+export const LOOKALIKE: Record<string, string> = Object.fromEntries(
   [..."ᴀʙᴄᴅᴇꜰɢʜɪᴊᴋʟᴍɴᴏᴘǫʀꜱᴛᴜᴠᴡʏᴢ"]
     .map((c, i) => [c, "abcdefghijklmnopqrstuvwyz"[i]!])
     .concat([..."аеорсухіѕ"].map((c, i) => [c, "aeopcyxis"[i]!]))

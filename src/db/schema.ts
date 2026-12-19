@@ -1727,3 +1727,26 @@ export const luckyPocketGrabs = pgTable(
   },
   (t) => [primaryKey({ columns: [t.pocketId, t.userId] })],
 );
+
+// ---------- Banned words ----------
+// The list (admin panel > Banned words; lib/wordFilter.ts matches it), and every message it stopped. 3 stops in 10
+// minutes keep that person from sending messages for 10 minutes (services/wordFilter.ts).
+export const bannedWords = pgTable("banned_words", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  word: text("word").notNull().unique(),
+  whole: boolean("whole").notNull().default(false), // true: only as a whole word; false: anywhere, even inside words
+  createdAt: ts("created_at").notNull().defaultNow(),
+});
+export const wordHits = pgTable(
+  "word_hits",
+  {
+    id: bigserial("id", { mode: "number" }).primaryKey(),
+    userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    place: text("place").notNull(), // ROOM_CHAT, DM, FAMILY_CHAT, NAME, BIO, ROOM, CAPTION, FAMILY_NAME
+    text: text("text").notNull(),
+    word: text("word").notNull(),
+    createdAt: ts("created_at").notNull().defaultNow(),
+  },
+  (t) => [index("word_hits_user_time").on(t.userId, t.createdAt)],
+);
+

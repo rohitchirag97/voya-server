@@ -25,6 +25,7 @@ import { claimSpecialId, openVouchers, ownedCosmetics, ownsCosmetic } from "../s
 import { permissionsOf, publicRoles } from "../services/roles";
 import { nameError, normalizeName } from "../lib/displayName";
 import { listVTags } from "../services/vTags";
+import { assertClean } from "../services/wordFilter";
 
 // No country code typed = India: "98765 43210", "098765-43210" and "919876543210" all become +919876543210.
 export const withCountryCode = (v: unknown) => {
@@ -270,6 +271,8 @@ account.patch("/me/profile", async (c) => {
   );
   if (b.hometown === "") b.hometown = null;
   if (b.interests) b.interests = [...new Set(b.interests)];
+  await assertClean(c.get("user"), "NAME", b.displayName);
+  await assertClean(c.get("user"), "BIO", b.bio);
   // Staff may use these words; everyone else is stopped from posing as staff.
   if (!c.get("user").staffRole) {
     if (b.displayName && reservedName(b.displayName)) throw new AppError("RESERVED_NAME", 400, "That name is reserved for official VoyaLive staff");

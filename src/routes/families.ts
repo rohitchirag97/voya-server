@@ -11,6 +11,7 @@ import { fileType, listItems, saveItemFile } from "../services/items";
 import { requirePerm } from "../services/roles";
 import { rewardItem } from "./events";
 import { store, storeAudio } from "./posts";
+import { assertClean } from "../services/wordFilter";
 
 export const familyRoutes = new Hono<Env>();
 familyRoutes.use("/families", requireAuth);
@@ -29,6 +30,7 @@ familyRoutes.get("/families", async (c) => {
 
 familyRoutes.post("/families", async (c) => {
   const b = await json(c, z.object({ name: z.string().trim().min(2, "At least 2 characters").max(20) }));
+  await assertClean(c.get("user"), "FAMILY_NAME", b.name);
   return c.json(await families.create(c.get("user"), b.name), 201);
 });
 
@@ -42,6 +44,7 @@ familyRoutes.post("/families/:id/join", async (c) => c.json(await families.join(
 familyRoutes.delete("/families/:id/join", async (c) => (await families.cancelRequest(c.get("user"), id(c)), c.json({ cancelled: true })));
 familyRoutes.patch("/families/:id", async (c) => {
   const b = await json(c, z.object({ joinApproval: z.boolean().optional(), name: z.string().trim().min(2, "At least 2 characters").max(20).optional() }));
+  if (b.name !== undefined) await assertClean(c.get("user"), "FAMILY_NAME", b.name);
   if (b.name !== undefined) await families.rename(c.get("user"), id(c), b.name);
   if (b.joinApproval !== undefined) await families.setJoinApproval(c.get("user"), id(c), b.joinApproval);
   return c.json({ name: b.name, joinApproval: b.joinApproval });
@@ -56,6 +59,7 @@ familyRoutes.get("/families/:id/messages", async (c) => c.json({ messages: await
 familyRoutes.post("/families/:id/messages", async (c) => {
   const { body } = await json(c, z.object({ body: z.string().trim().min(1).max(300) }));
   await families.canPost(c.get("user"), id(c));
+  await assertClean(c.get("user"), "FAMILY_CHAT", body);
   return c.json(await families.postMessage(c.get("user"), id(c), { body }));
 });
 // A photo or a voice message (M4A up to a minute, with its length), as in DMs.

@@ -13,6 +13,7 @@ import { rateLimit } from "../lib/rateLimit";
 import { assertCanParticipate } from "../services/auth";
 import { userSummary } from "../services/rooms";
 import { createCover } from "../services/covers";
+import { assertClean } from "../services/wordFilter";
 
 export const postRoutes = new Hono<Env>();
 postRoutes.use("/posts", requireAuth);
@@ -143,6 +144,7 @@ postRoutes.post("/posts", async (c) => {
   const form = await c.req.formData().catch(() => null);
   if (!form) throw new AppError("BAD_UPLOAD", 400, "Send the post as multipart form data");
   const caption = z.string().trim().max(2000).parse(form.get("caption") ?? "");
+  await assertClean(user, "CAPTION", caption);
   const file = form.get("file");
 
   // A karaoke cover from the studio: kind=COVER, songId, file (the recording), and for duets part / duetOpen / duetOf.

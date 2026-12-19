@@ -14,6 +14,7 @@ import { SVIP_PERKS, svipOf } from "../services/svip";
 import { ackDms, pushDm } from "../services/dmPush";
 import { store, storeAudio } from "./posts";
 import { userSummary } from "../services/rooms";
+import { assertClean } from "../services/wordFilter";
 
 export const dm = new Hono<Env>();
 dm.use("/dm", requireAuth);
@@ -122,6 +123,7 @@ dm.post("/dm/messages/:id/edit", async (c) => {
   const { to, body } = await json(c, z.object({ to: schemas.uuid, body: z.string().trim().min(1).max(1000) }));
   if (to === me) throw new AppError("CANNOT_TARGET_SELF", 400);
   rateLimit(`dmEdit:${me}`, 30, 60_000);
+  await assertClean(c.get("user"), "DM", body);
   await db.update(directMessages).set({ body }).where(and(eq(directMessages.id, id), eq(directMessages.senderId, me)));
   await db.insert(dmUnsends).values({ userId: to, peerId: me, messageId: id, body });
   io.to(userChannel(to)).to(userChannel(me)).emit("dm:edited", { id, from: me, to, body });
@@ -243,6 +245,7 @@ dm.post("/dm/:userId", async (c) => {
     }),
   );
   await assertCanMessage(user, them, !!(b.imageUrl || b.audioUrl)); // a forwarded photo or voice message counts as media
+  await assertClean(user, "DM", b.body, b.replyTo?.body);
   const payload = b.replyTo || b.forwarded ? { ...(b.replyTo && { reply: b.replyTo }), ...(b.forwarded && { forwarded: true as const }) } : null;
   const media = b.imageUrl ? { imageUrl: b.imageUrl } : b.audioUrl ? { audioUrl: b.audioUrl, audioMs: b.audioMs ?? null } : {};
   return deliver(c, { senderId: user.id, recipientId: them, body: b.body, clientMessageId: b.clientMessageId, payload, ...media });

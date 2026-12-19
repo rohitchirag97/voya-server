@@ -14,6 +14,7 @@ import { assertMayChat, assertMember, assertRoomAdmin, getActiveParticipant, sys
 import { assertNoSpoiler } from "./draw";
 import { assertNotOutOfMafia } from "./mafia";
 import { cosmeticMinSvip, svipOf, svipSql, visibleAvatar, wearable } from "./svip";
+import { assertClean } from "./wordFilter";
 
 export type ChatInput = { body: string; mentions: { userId: string }[]; clientMessageId: string };
 
@@ -58,6 +59,7 @@ export async function sendChat(user: User, roomId: string, input: ChatInput) {
   const body = input.body.trim();
   if (!body) throw new AppError("EMPTY_MESSAGE", 400);
   rateLimit(`chat:dup:${user.id}:${createHash("sha1").update(body).digest("hex")}`, 2, 30_000);
+  await assertClean(user, "ROOM_CHAT", body);
   const sender = await speaker(user, roomId);
 
   // A mention counts if that person exists and their @handle is in the text. They needn't be in the room now (someone

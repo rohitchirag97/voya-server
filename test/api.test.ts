@@ -6313,3 +6313,39 @@ describe("lucky pockets", () => {
     expect((await api("POST", `/pockets/${e.body.pocket.id}/grab`, (await joined(roomId, "pockete")).token)).body.error.code).toBe("POCKET_EMPTY");
   });
 });
+
+describe("banned words", () => {
+  test("the admin list blocks room chat, DMs, names and captions; 3 in 10 minutes mutes messages", async () => {
+    const owner = await signup("bwo");
+    await db.execute(sql`update users set staff_role = null where staff_role = 'OWNER'`);
+    await db.execute(sql`update users set staff_role = 'OWNER' where id = ${owner.id}`);
+    const u = await signup("bwu");
+    const v = await signup("bwv");
+    expect((await api("POST", "/admin/words", u.token, { words: "zorkle", whole: false })).status).toBe(403); // staff only
+    expect((await api("POST", "/admin/words", owner.token, { words: "zorkle, blimp\nqux", whole: false })).body.added).toBe(3);
+    await api("POST", "/admin/words", owner.token, { words: "qux", whole: true }); // switch to whole word
+
+    const roomId = (await api("POST", "/rooms", owner.token, { title: "Words", seatCount: 8 })).body.room.roomId;
+    expect((await api("POST", `/rooms/${roomId}/join`, u.token)).status).toBe(200);
+    const say = (body: string, i: number) => api("POST", `/rooms/${roomId}/messages`, u.token, { body, clientMessageId: `bw-${i}`, mentions: [] });
+    expect((await say("hello there", 1)).status).toBe(201);
+    expect((await say("quxote is fine", 2)).status).toBe(201); // whole-word: inside a longer word is allowed
+    expect((await say("z.o.r.k.l.e you", 3)).body.error.code).toBe("BANNED_WORDS");
+    expect((await api("POST", `/dm/${v.id}`, u.token, { body: "BL1MPPP", clientMessageId: "bw-dm" })).body.error.code).toBe("BANNED_WORDS");
+    expect((await api("PATCH", "/me/profile", u.token, { bio: "i am q u x" })).body.error.code).toBe("BANNED_WORDS"); // every hit counts toward the mute
+    // That was the 3rd hit within 10 minutes: messages are now refused, even clean ones. Profile edits aren't.
+    const muted = await say("just saying hi", 4);
+    expect(muted.body.error.code).toBe("WORDS_MUTED");
+    expect((await api("PATCH", "/me/profile", u.token, { bio: "all good now" })).status).toBe(200);
+    expect((await api("POST", `/dm/${u.id}`, v.token, { body: "hi friend", clientMessageId: "bw-ok" })).status).toBe(201); // others unaffected
+
+    const panel = (await api("GET", "/admin/words", owner.token)).body;
+    expect(panel.hits.filter((h: any) => h.userId === u.id).map((h: any) => h.place).sort()).toEqual(["BIO", "DM", "ROOM_CHAT"]);
+    const id = panel.words.find((w: any) => w.word === "zorkle").id;
+    await api("DELETE", `/admin/words/${id}`, owner.token);
+    const left = (await api("GET", "/admin/words", owner.token)).body.words.map((w: any) => w.word);
+    expect(left).not.toContain("zorkle");
+    expect(left).toEqual(expect.arrayContaining(["blimp", "qux", "chutiya"])); // the starter list from the migration too
+    expect(panel.words.find((w: any) => w.word === "qux").whole).toBe(true);
+  });
+});
