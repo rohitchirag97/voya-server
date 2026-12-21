@@ -1,5 +1,5 @@
 import { randomInt } from "node:crypto";
-import { and, asc, desc, eq, isNull, lte, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull, lte, sql } from "drizzle-orm";
 import { db, isUniqueViolation } from "../db";
 import { luckyPocketGrabs, luckyPockets, roomParticipants, rooms, users, walletAccounts, walletLedger, type User } from "../db/schema";
 import { emitToRoom } from "../io";
@@ -155,10 +155,15 @@ export async function pocketResult(pocketId: string) {
   return { pocket: view(p, await senderOf(p.senderId)), grabs };
 }
 
-// The pockets still open in a room, for someone who just came in.
-export async function openPockets(roomId: string) {
+// The pockets still open in a room, for someone who just came in, and which of them they already grabbed (the app
+// stops floating those, so the next one can be reached).
+export async function openPockets(roomId: string, userId: string) {
   const rows = await db.select({ p: luckyPockets, s: sender }).from(luckyPockets).innerJoin(users, eq(users.id, luckyPockets.senderId)).where(and(eq(luckyPockets.roomId, roomId), eq(luckyPockets.status, "OPEN"))).orderBy(asc(luckyPockets.createdAt));
-  return rows.map((r) => view(r.p, r.s));
+  const ids = rows.map((r) => r.p.id);
+  const grabbed = ids.length
+    ? (await db.select({ id: luckyPocketGrabs.pocketId }).from(luckyPocketGrabs).where(and(eq(luckyPocketGrabs.userId, userId), inArray(luckyPocketGrabs.pocketId, ids)))).map((g) => g.id)
+    : [];
+  return { pockets: rows.map((r) => view(r.p, r.s)), grabbed };
 }
 
 async function finished(p: Pocket) {

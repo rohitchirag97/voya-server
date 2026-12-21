@@ -356,7 +356,7 @@ roomRoutes.post("/rooms/:roomId/gifts", async (c) =>
 );
 
 // Lucky pockets: drop coins for the room to grab (services/luckyPocket.ts).
-roomRoutes.get("/rooms/:roomId/pockets", async (c) => c.json({ pockets: await pockets.openPockets(roomId(c)) }));
+roomRoutes.get("/rooms/:roomId/pockets", async (c) => c.json(await pockets.openPockets(roomId(c), c.get("user").id)));
 roomRoutes.post("/rooms/:roomId/pockets", async (c) =>
   c.json(await pockets.dropPocket(c.get("user"), roomId(c), await json(c, schemas.pocket), c.req.header("Idempotency-Key")), 201),
 );

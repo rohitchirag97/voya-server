@@ -6307,6 +6307,9 @@ describe("lucky pockets", () => {
     const ga = await grab(a);
     expect(ga.body.amount).toBeGreaterThan(0);
     expect((await grab(a)).body.error.code).toBe("ALREADY_GRABBED");
+    // The room list says which open pockets I already grabbed (the app stops floating those).
+    expect((await api("GET", `/rooms/${roomId}/pockets`, a.token)).body.grabbed).toEqual([id]);
+    expect((await api("GET", `/rooms/${roomId}/pockets`, b.token)).body.grabbed).toEqual([]);
     const gb = await grab(b);
     const gh = await grab(host); // the sender may grab their own too
     const result = (await api("GET", `/pockets/${id}`, a.token)).body;
