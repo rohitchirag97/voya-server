@@ -367,7 +367,7 @@ admin.patch("/admin/gift-categories/:id", requirePerm("gifts.manage"), async (c)
 });
 
 // Karaoke songs (multipart): title, artist, durationMs (optional), enabled, lyrics (LRC text) or lyricsFile; files
-// track (backing track, needed to create), original (with vocals, optional), cover (image, optional).
+// track (backing track, needed to create), original (with vocals, optional), cover (image, needed to create).
 const songFields = z.object({
   title: z.string().trim().min(1).max(80).optional(),
   artist: z.string().trim().max(80).optional(),

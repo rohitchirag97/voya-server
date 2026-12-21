@@ -6058,6 +6058,7 @@ describe("song uploads (website Add songs page)", () => {
       f.append("artist", "Test Artist");
       f.append("track", new File([new Uint8Array([0x49, 0x44, 0x33, 3, 0, 0, 0, 0, 0, 0])], "t.mp3", { type: "audio/mpeg" })); // "ID3": an MP3
       f.append("lyricsFile", new File(["[00:01.00]one\n[00:04.00]two\n"], "l.lrc"));
+      if (title !== "No Cover") f.append("cover", new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, ...new Array(64).fill(0)])], "c.png", { type: "image/png" }));
       return fetch(`${base}/v1/song-uploads`, { method: "POST", headers: { authorization: `Bearer ${token}` }, body: f }).then(async (r) => ({ status: r.status, body: (await r.json()) as any }));
     };
 
@@ -6067,6 +6068,7 @@ describe("song uploads (website Add songs page)", () => {
 
     expect((await api("POST", `/admin/users/${fan.id}/song-uploader`, boss.token, { on: true })).body).toEqual({ userId: fan.id, songUploader: true });
     expect((await api("GET", "/song-uploads/access", fan.token)).body.access).toBe("uploader");
+    expect((await upload(fan.token, "No Cover")).body.error.message).toBe("A song needs a cover picture");
     const added = await upload(fan.token, "Fan Song");
     expect(added.status).toBe(201);
     expect((await api("GET", "/song-uploads", fan.token)).body.songs.map((s: any) => s.title)).toEqual(["Fan Song"]);

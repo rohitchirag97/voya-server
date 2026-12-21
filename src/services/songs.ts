@@ -126,6 +126,7 @@ export async function mySongs(userId: string) {
 
 export async function createSong(actor: User, f: SongFields & { title: string; lyrics: string }, files: SongFiles) {
   if (!files.track) throw new AppError("VALIDATION_ERROR", 400, "A song needs its backing track");
+  if (!files.cover) throw new AppError("VALIDATION_ERROR", 400, "A song needs a cover picture");
   checkLyrics(f.lyrics);
   const [s] = await db
     .insert(songs)
@@ -140,7 +141,7 @@ export async function createSong(actor: User, f: SongFields & { title: string; l
       pending: !!f.pending,
       track: await storeAudio(files.track),
       original: files.original ? await storeAudio(files.original) : null,
-      cover: files.cover ? (await store(files.cover, ["image"])).name : null,
+      cover: (await store(files.cover, ["image"])).name,
       uploadedBy: actor.id,
     })
     .returning();
