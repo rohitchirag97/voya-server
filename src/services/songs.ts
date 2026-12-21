@@ -12,13 +12,25 @@ import { can } from "./roles";
 // upload switch is on) on the website's Add songs page; everyone in a Karaoke room searches and queues them.
 const file = (name: string | null) => (name ? `/v1/uploads/${name}` : null);
 export const songLength = (s: { durationMs: number | null; lyrics: string }) => s.durationMs ?? (lrcTimes(s.lyrics).at(-1) ?? 0) + 15_000;
-const card = (s: typeof songs.$inferSelect) => ({ songId: s.id, title: s.title, artist: s.artist, cover: file(s.cover), durationMs: songLength(s), hasOriginal: !!s.original, duet: hasParts(s.lyrics) });
+const card = (s: typeof songs.$inferSelect) => ({ songId: s.id, title: s.title, artist: s.artist, cover: file(s.cover), durationMs: songLength(s), hasOriginal: !!s.original, duet: hasParts(s.lyrics), genres: s.genres, voice: s.voice });
+
+// Song tags, set by the uploader on the website and by staff in the panel. Order = the Songs tab's section order;
+// untagged songs show under "Other".
+export const GENRES = ["Bollywood", "Romantic", "Sad", "Party", "Old Classics", "Punjabi", "Devotional", "Ghazal", "Indie / Pop", "English", "Regional", "Other"] as const;
+export const VOICES = ["male", "female", "duet"] as const;
 
 // Search by title or artist; no query = the most sung. `list`: the person's Recents (newest first) or Favorites
 // (newest starred first) instead, still filtered by the query. Every song says whether they starred it.
 export type SongList = "all" | "recent" | "favorites";
-export async function search(q: string, userId: string, list: SongList = "all") {
-  const like = q ? or(ilike(songs.title, `%${q}%`), ilike(songs.artist, `%${q}%`)) : undefined;
+// The search box also matches a genre or a voice word ("female", "punjabi"); genre/voice narrow it further. A song
+// can be in several genres; "Other" also finds untagged songs.
+export async function search(q: string, userId: string, list: SongList = "all", f: { genre?: string; voice?: string; offset?: number } = {}) {
+  const word = q.toLowerCase();
+  const like = and(
+    q ? or(ilike(songs.title, `%${q}%`), ilike(songs.artist, `%${q}%`), sql`array_to_string(${songs.genres}, ' ') ilike ${`%${q}%`}`, (VOICES as readonly string[]).includes(word) ? eq(songs.voice, word) : undefined) : undefined,
+    f.genre === "Other" ? sql`(${songs.genres} = '{}' or 'Other' = any(${songs.genres}))` : f.genre ? sql`${f.genre} = any(${songs.genres})` : undefined,
+    f.voice ? eq(songs.voice, f.voice) : undefined,
+  );
   const fav = sql<boolean>`exists(select 1 from ${songFavorites} f where f.song_id = ${songs.id} and f.user_id = ${userId})`;
   const base = db.select({ s: songs, fav }).from(songs);
   const rows =
@@ -26,8 +38,21 @@ export async function search(q: string, userId: string, list: SongList = "all") 
       ? await base.innerJoin(songSings, and(eq(songSings.songId, songs.id), eq(songSings.userId, userId))).where(and(eq(songs.enabled, true), like)).orderBy(desc(songSings.lastAt)).limit(50)
       : list === "favorites"
         ? await base.innerJoin(songFavorites, and(eq(songFavorites.songId, songs.id), eq(songFavorites.userId, userId))).where(and(eq(songs.enabled, true), like)).orderBy(desc(songFavorites.createdAt)).limit(100)
-        : await base.where(and(eq(songs.enabled, true), like)).orderBy(desc(songs.plays), asc(songs.title)).limit(50);
+        : await base.where(and(eq(songs.enabled, true), like)).orderBy(desc(songs.plays), asc(songs.title)).limit(50).offset(f.offset ?? 0);
   return { songs: rows.map((r) => ({ ...card(r.s), favorite: r.fav })) };
+}
+
+// The Songs tab's front page: every genre that has songs, in GENRES order, with its count and most-sung few. A song
+// shows in each of its genres.
+// shortcut: reads every live song's tags in one query (fine for a few thousand songs); window it in SQL if the library gets huge.
+export async function browse() {
+  const rows = await db.select().from(songs).where(eq(songs.enabled, true)).orderBy(desc(songs.plays), asc(songs.title));
+  const by = new Map<string, (typeof songs.$inferSelect)[]>();
+  for (const s of rows) {
+    const gs = s.genres.filter((g) => (GENRES as readonly string[]).includes(g));
+    for (const g of gs.length ? gs : ["Other"]) by.set(g, [...(by.get(g) ?? []), s]);
+  }
+  return { genres: GENRES.filter((g) => by.has(g)).map((g) => ({ genre: g, count: by.get(g)!.length, songs: by.get(g)!.slice(0, 10).map(card) })) };
 }
 
 // Star a song (Favorites) or take the star off.
@@ -62,7 +87,7 @@ export async function songDetail(songId: string) {
 
 // ---------- admin ----------
 
-export type SongFields = { title?: string; artist?: string; durationMs?: number | null; enabled?: boolean; pending?: boolean; lyrics?: string };
+export type SongFields = { title?: string; artist?: string; durationMs?: number | null; enabled?: boolean; pending?: boolean; lyrics?: string; genres?: string[]; voice?: string | null };
 export type SongFiles = { track?: File; original?: File; cover?: File };
 
 function checkLyrics(lyrics: string) {
@@ -109,6 +134,8 @@ export async function createSong(actor: User, f: SongFields & { title: string; l
       artist: f.artist ?? "",
       lyrics: f.lyrics,
       durationMs: f.durationMs ?? null,
+      genres: f.genres ?? [],
+      voice: f.voice ?? null,
       enabled: !f.pending && (f.enabled ?? true),
       pending: !!f.pending,
       track: await storeAudio(files.track),

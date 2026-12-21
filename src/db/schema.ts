@@ -1647,6 +1647,8 @@ export const songs = pgTable("songs", {
   // Added by a user and waiting for staff approval (hidden until then: enabled stays false). Approving or hiding it clears this.
   pending: boolean("pending").notNull().default(false),
   plays: integer("plays").notNull().default(0),
+  genres: text("genres").array().notNull().default(sql`'{}'::text[]`), // from GENRES in services/songs.ts, one or more; empty = not tagged yet (shows under Other)
+  voice: text("voice"), // male | female | duet; null = not tagged yet
   uploadedBy: uuid("uploaded_by").references(() => users.id, { onDelete: "set null" }), // who added it (null: older songs, or the account is gone)
   createdAt: createdAt(),
 });

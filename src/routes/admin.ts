@@ -374,6 +374,9 @@ const songFields = z.object({
   durationMs: z.coerce.number().int().min(10_000).max(1_800_000).optional(),
   enabled: z.enum(["true", "false"]).transform((v) => v === "true").optional(),
   lyrics: z.string().max(200_000).optional(),
+  // Comma-separated genre names ("" clears them); voice "" clears it. Left out: unchanged.
+  genres: z.string().transform((v) => [...new Set(v.split(",").map((g) => g.trim()).filter(Boolean))]).pipe(z.array(z.enum(songAdmin.GENRES)).max(5)).optional(),
+  voice: z.union([z.enum(songAdmin.VOICES), z.literal("").transform(() => null)]).optional(),
 });
 async function songForm(c: Context<Env>) {
   const form = await c.req.formData().catch(() => null);
@@ -382,9 +385,9 @@ async function songForm(c: Context<Env>) {
     const v = form.get(k);
     return v instanceof File && v.size ? v : undefined;
   };
-  const text = Object.fromEntries(["title", "artist", "durationMs", "enabled", "lyrics"].flatMap((k) => {
+  const text = Object.fromEntries(["title", "artist", "durationMs", "enabled", "lyrics", "genres", "voice"].flatMap((k) => {
     const v = form.get(k);
-    return typeof v === "string" && v.trim() !== "" ? [[k, v]] : [];
+    return typeof v === "string" && (v.trim() !== "" || k === "genres" || k === "voice") ? [[k, v]] : [];
   }));
   const lyricsFile = file("lyricsFile");
   if (lyricsFile) {

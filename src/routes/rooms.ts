@@ -187,10 +187,18 @@ roomRoutes.post("/rooms/:roomId/karaoke", async (c) => {
   return c.json(await karaoke.setMode(c.get("user"), roomId(c), on, solo));
 });
 
-// The karaoke song library: search (title or artist), and one song's files and lyrics.
+// The karaoke song library: search (title, artist, genre or voice word; genre/voice filters, offset for more), the
+// Songs tab's genre sections, and one song's files and lyrics.
 roomRoutes.get("/songs", async (c) =>
-  c.json(await songs.search(z.string().trim().max(60).catch("").parse(c.req.query("q") ?? ""), c.get("user").id, z.enum(["all", "recent", "favorites"]).catch("all").parse(c.req.query("list")))),
+  c.json(
+    await songs.search(z.string().trim().max(60).catch("").parse(c.req.query("q") ?? ""), c.get("user").id, z.enum(["all", "recent", "favorites"]).catch("all").parse(c.req.query("list")), {
+      genre: z.enum(songs.GENRES).optional().catch(undefined).parse(c.req.query("genre")),
+      voice: z.enum(songs.VOICES).optional().catch(undefined).parse(c.req.query("voice")),
+      offset: z.coerce.number().int().min(0).max(5000).catch(0).parse(c.req.query("offset") ?? 0),
+    }),
+  ),
 );
+roomRoutes.get("/songs/browse", async (c) => c.json(await songs.browse()));
 // Star a song for your Favorites, or take the star off.
 roomRoutes.put("/songs/:songId/favorite", async (c) => {
   const { on } = await json(c, z.object({ on: z.boolean() }));

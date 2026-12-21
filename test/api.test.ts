@@ -6051,9 +6051,10 @@ describe("song uploads (website Add songs page)", () => {
     await db.execute(sql`update users set staff_role = null where staff_role = 'OWNER'`);
     await db.execute(sql`update users set staff_role = 'OWNER' where id = ${boss.id}`);
     const fan = await signup("songfan");
-    const upload = (token: string, title: string) => {
+    const upload = (token: string, title: string, tags: Record<string, string> = {}) => {
       const f = new FormData();
       f.append("title", title);
+      for (const [k, v] of Object.entries(tags)) f.append(k, v);
       f.append("artist", "Test Artist");
       f.append("track", new File([new Uint8Array([0x49, 0x44, 0x33, 3, 0, 0, 0, 0, 0, 0])], "t.mp3", { type: "audio/mpeg" })); // "ID3": an MP3
       f.append("lyricsFile", new File(["[00:01.00]one\n[00:04.00]two\n"], "l.lrc"));
@@ -6092,6 +6093,19 @@ describe("song uploads (website Add songs page)", () => {
     const direct = await upload(fan.token, "Direct Song");
     expect(direct.body.pending).toBe(false);
     expect((await api("GET", "/songs?q=Direct%20Song", fan.token)).body.songs.map((s: any) => s.title)).toEqual(["Direct Song"]);
+    // Genre and voice tags: filters, the search box matching them, the Songs tab's sections (untagged = Other).
+    expect((await upload(fan.token, "Tagged Song", { genres: "Nope" })).status).toBe(400);
+    const tagged = await upload(fan.token, "Tagged Song", { genres: "Punjabi,Party", voice: "female" });
+    expect(tagged.body).toMatchObject({ genres: ["Punjabi", "Party"], voice: "female" });
+    const titles = async (qs: string) => (await api("GET", `/songs?${qs}`, fan.token)).body.songs.map((s: any) => s.title);
+    expect(await titles("genre=Punjabi")).toEqual(["Tagged Song"]);
+    expect(await titles("genre=Party")).toEqual(["Tagged Song"]);
+    expect(await titles("q=punjabi")).toEqual(["Tagged Song"]);
+    expect(await titles("q=Song&voice=female")).toEqual(["Tagged Song"]);
+    expect(await titles("q=Direct&genre=Other")).toEqual(["Direct Song"]);
+    const sections = (await api("GET", "/songs/browse", fan.token)).body.genres;
+    for (const g of ["Punjabi", "Party"]) expect(sections.find((x: any) => x.genre === g).songs.map((s: any) => s.title)).toContain("Tagged Song");
+    expect(sections.at(-1).genre).toBe("Other");
     await api("POST", "/admin/features/song-approval", boss.token, { enabled: false });
 
     await api("POST", `/admin/users/${fan.id}/song-uploader`, boss.token, { on: false });
