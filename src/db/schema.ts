@@ -1729,8 +1729,7 @@ export const luckyPocketGrabs = pgTable(
 );
 
 // ---------- Banned words ----------
-// The list (admin panel > Banned words; lib/wordFilter.ts matches it), and every message it stopped. 3 stops in 10
-// minutes keep that person from sending messages for 10 minutes (services/wordFilter.ts).
+// The list (admin panel > Banned words; lib/wordFilter.ts matches it), and every message it stopped (services/wordFilter.ts).
 export const bannedWords = pgTable("banned_words", {
   id: uuid("id").primaryKey().defaultRandom(),
   word: text("word").notNull().unique(),

@@ -6315,7 +6315,7 @@ describe("lucky pockets", () => {
 });
 
 describe("banned words", () => {
-  test("the admin list blocks room chat, DMs, names and captions; 3 in 10 minutes mutes messages", async () => {
+  test("the admin list blocks room chat, DMs, names and captions; no mute; repeat offenders listed", async () => {
     const owner = await signup("bwo");
     await db.execute(sql`update users set staff_role = null where staff_role = 'OWNER'`);
     await db.execute(sql`update users set staff_role = 'OWNER' where id = ${owner.id}`);
@@ -6332,15 +6332,14 @@ describe("banned words", () => {
     expect((await say("quxote is fine", 2)).status).toBe(201); // whole-word: inside a longer word is allowed
     expect((await say("z.o.r.k.l.e you", 3)).body.error.code).toBe("BANNED_WORDS");
     expect((await api("POST", `/dm/${v.id}`, u.token, { body: "BL1MPPP", clientMessageId: "bw-dm" })).body.error.code).toBe("BANNED_WORDS");
-    expect((await api("PATCH", "/me/profile", u.token, { bio: "i am q u x" })).body.error.code).toBe("BANNED_WORDS"); // every hit counts toward the mute
-    // That was the 3rd hit within 10 minutes: messages are now refused, even clean ones. Profile edits aren't.
-    const muted = await say("just saying hi", 4);
-    expect(muted.body.error.code).toBe("WORDS_MUTED");
+    expect((await api("PATCH", "/me/profile", u.token, { bio: "i am q u x" })).body.error.code).toBe("BANNED_WORDS");
+    // No mute: fixed, it goes straight through.
+    expect((await say("just saying hi", 4)).status).toBe(201);
     expect((await api("PATCH", "/me/profile", u.token, { bio: "all good now" })).status).toBe(200);
-    expect((await api("POST", `/dm/${u.id}`, v.token, { body: "hi friend", clientMessageId: "bw-ok" })).status).toBe(201); // others unaffected
 
     const panel = (await api("GET", "/admin/words", owner.token)).body;
     expect(panel.hits.filter((h: any) => h.userId === u.id).map((h: any) => h.place).sort()).toEqual(["BIO", "DM", "ROOM_CHAT"]);
+    expect(panel.offenders.find((o: any) => o.userId === u.id).n).toBe(3);
     const id = panel.words.find((w: any) => w.word === "zorkle").id;
     await api("DELETE", `/admin/words/${id}`, owner.token);
     const left = (await api("GET", "/admin/words", owner.token)).body.words.map((w: any) => w.word);
