@@ -8,16 +8,16 @@
   /* Carrom board for a room in Carrom mode, shown inline under the seat row. Everyone watches; the player on turn
      slides the striker along their baseline, then pulls back from it like a slingshot to shoot. The board turns so
      your own side is at the bottom. The server simulates every shot with the same physics and this page replays it. */
-  :root { --gold:#ffc94d; --panel:rgba(30,18,8,.94); --muted:#e2cfae; }
+  :root { --gold:#f3c75a; --panel:linear-gradient(#4a0f1c, #2a0710); --muted:#ecd3a4; --line:rgba(243,199,90,.45); }
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
   html, body { margin: 0; height: 100%; background: transparent; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: #fff; overflow: hidden; user-select: none; -webkit-user-select: none; touch-action: none; }
-  #app { position: relative; width: 100vw; height: 100vh; display: flex; flex-direction: column; border-radius: 18px; overflow: hidden; background: linear-gradient(#3b2614, #1c1108); box-shadow: 0 6px 24px rgba(0,0,0,.35); }
+  #app { position: relative; width: 100vw; height: 100vh; display: flex; flex-direction: column; border-radius: 18px; overflow: hidden; background: radial-gradient(120% 80% at 50% 0%, #6e1426 0%, #3d0913 55%, #22040a 100%); box-shadow: 0 6px 24px rgba(0,0,0,.35), inset 0 0 0 1.5px var(--line); }
   #hud { flex: none; display: flex; gap: 6px; padding: 6px 8px; overflow-x: auto; scrollbar-width: none; }
-  .pl { flex: 1 1 0; min-width: 0; display: flex; align-items: center; gap: 6px; padding: 3px 8px 3px 3px; border-radius: 99px; background: rgba(255,255,255,.08); opacity: .6; }
-  .pl.turn { opacity: 1; background: rgba(255,201,77,.18); box-shadow: inset 0 0 0 1.5px var(--gold); }
+  .pl { flex: 1 1 0; min-width: 0; display: flex; align-items: center; gap: 6px; padding: 3px 8px 3px 3px; border-radius: 99px; background: rgba(0,0,0,.25); box-shadow: inset 0 0 0 1px rgba(243,199,90,.2); opacity: .65; }
+  .pl.turn { opacity: 1; background: linear-gradient(90deg, rgba(243,199,90,.28), rgba(243,199,90,.08)); box-shadow: inset 0 0 0 1.5px var(--gold), 0 0 12px rgba(243,199,90,.35); }
   .av { position: relative; flex: none; width: 28px; height: 28px; border-radius: 50%; padding: 2px; background: conic-gradient(var(--gold) calc(var(--p, 0) * 1turn), rgba(255,255,255,.14) 0); }
   .pl:not(.turn) .av { background: rgba(255,255,255,.14); }
-  .av i { display: flex; width: 100%; height: 100%; border-radius: 50%; background: #5a3a1c center/cover no-repeat; align-items: center; justify-content: center; font-weight: 900; font-size: 11px; font-style: normal; }
+  .av i { display: flex; width: 100%; height: 100%; border-radius: 50%; background: #5a1424 center/cover no-repeat; align-items: center; justify-content: center; font-weight: 900; font-size: 11px; font-style: normal; }
   .who { min-width: 0; line-height: 1.15; }
   .nm { font-size: 11px; font-weight: 800; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .sc { font-size: 12px; font-weight: 900; color: var(--gold); }
@@ -25,16 +25,16 @@
   canvas { display: block; touch-action: none; }
   #controls { flex: none; display: flex; align-items: center; gap: 8px; padding: 4px 12px 8px; visibility: hidden; }
   #controls.live { visibility: visible; }
-  #controls span { font-size: 10px; font-weight: 900; letter-spacing: .08em; color: var(--muted); }
+  #controls span { font-size: 10px; font-weight: 900; letter-spacing: .12em; color: var(--gold); }
   #place { flex: 1; accent-color: var(--gold); height: 28px; }
   #hint { position: absolute; left: 50%; bottom: 6px; transform: translateX(-50%); font-size: 11px; font-weight: 800; background: rgba(0,0,0,.6); padding: 4px 11px; border-radius: 99px; white-space: nowrap; pointer-events: none; }
   #hint:empty { display: none; }
   #leaveBtn { position: absolute; right: 8px; top: 6px; z-index: 5; border: 0; background: none; color: var(--muted); font-size: 10px; font-weight: 800; text-decoration: underline; }
   #leaveBtn[hidden] { display: none; }
-  #panel { position: absolute; inset: 0; z-index: 10; display: flex; align-items: center; justify-content: center; background: rgba(10,6,2,.5); backdrop-filter: blur(1.5px); }
+  #panel { position: absolute; inset: 0; z-index: 10; display: flex; align-items: center; justify-content: center; background: rgba(20,2,6,.55); backdrop-filter: blur(1.5px); }
   #panel[hidden] { display: none; }
-  .card { width: min(88%, 330px); max-height: 94%; overflow: auto; background: var(--panel); border: 1px solid rgba(255,255,255,.08); border-radius: 18px; padding: 16px 14px; text-align: center; box-shadow: 0 10px 30px rgba(0,0,0,.5); }
-  .card h2 { margin: 0; font-size: 18px; }
+  .card { width: min(88%, 330px); max-height: 94%; overflow: auto; background: var(--panel); border: 1.5px solid var(--line); border-radius: 18px; padding: 16px 14px; text-align: center; box-shadow: 0 10px 30px rgba(0,0,0,.5), inset 0 0 0 4px rgba(0,0,0,.15), inset 0 0 0 5px rgba(243,199,90,.18); }
+  .card h2 { margin: 0; font-size: 19px; font-family: Georgia, 'Times New Roman', serif; letter-spacing: .04em; color: var(--gold); text-shadow: 0 1px 0 #5a3a0a, 0 0 10px rgba(243,199,90,.35); }
   .card p { margin: 6px 0 0; font-size: 12px; color: var(--muted); }
   .slots { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; margin: 12px 0 4px; }
   .slot { position: relative; width: 66px; display: flex; flex-direction: column; align-items: center; gap: 4px; font-size: 11px; font-weight: 800; }
@@ -42,12 +42,12 @@
   .slot span { max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .kick { position: absolute; top: -4px; right: 6px; width: 18px; height: 18px; border-radius: 50%; border: 0; background: #e0362b; color: #fff; font-size: 10px; font-weight: 900; padding: 0; }
   .rank { margin: 10px 0 0; padding: 0; list-style: none; text-align: left; font-size: 13px; font-weight: 800; }
-  .rank li { display: flex; justify-content: space-between; padding: 5px 4px; border-bottom: 1px solid rgba(255,255,255,.06); }
+  .rank li { display: flex; justify-content: space-between; padding: 5px 4px; border-bottom: 1px solid rgba(243,199,90,.15); }
   .btns { display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; margin-top: 12px; }
-  .btn { border: 0; border-radius: 99px; padding: 9px 18px; font-size: 13px; font-weight: 800; background: linear-gradient(#e0a24a, #a8641c); color: #fff; }
-  .btn.ghost { background: rgba(255,255,255,.12); }
+  .btn { border: 0; border-radius: 99px; padding: 9px 18px; font-size: 13px; font-weight: 800; background: linear-gradient(#ffe39a, #d9a93a 45%, #9a6614); color: #3a0a12; box-shadow: 0 2px 8px rgba(0,0,0,.35), inset 0 1px 0 rgba(255,255,255,.6); }
+  .btn.ghost { background: rgba(0,0,0,.25); color: var(--gold); box-shadow: inset 0 0 0 1px var(--line); }
   .btn[disabled] { opacity: .4; }
-  #toast { position: absolute; left: 50%; top: 46px; transform: translateX(-50%) translateY(-8px); opacity: 0; visibility: hidden; z-index: 20; background: rgba(0,0,0,.85); padding: 8px 14px; border-radius: 12px; font-size: 12px; font-weight: 800; transition: transform .25s, opacity .25s, visibility .25s; max-width: 90%; text-align: center; }
+  #toast { position: absolute; left: 50%; top: 46px; transform: translateX(-50%) translateY(-8px); opacity: 0; visibility: hidden; z-index: 20; background: rgba(42,7,16,.95); border: 1px solid var(--line); padding: 8px 14px; border-radius: 12px; font-size: 12px; font-weight: 800; transition: transform .25s, opacity .25s, visibility .25s; max-width: 90%; text-align: center; }
   #toast.show { transform: translateX(-50%) translateY(0); opacity: 1; visibility: visible; }
 </style>
 </head>
@@ -83,7 +83,8 @@ const myTurn = () => !!onTurn() && onTurn().userId === me?.userId && !anim;
 const viewSide = () => mine()?.side ?? 0;
 
 // ---------- the view: physics metres -> screen, turned so viewSide() is at the bottom ----------
-const cv = $('c'), ctx = cv.getContext('2d');
+const cv = $('c');
+let ctx = cv.getContext('2d');
 const FRAME = 0.06; // wooden frame around the playing surface
 let k = { s: 1, ox: 0, oy: 0, dpr: 1 };
 const quarter = (x, y, n) => { for (let i = 0; i < n; i++) [x, y] = [y, S - x]; return [x, y]; };
@@ -114,47 +115,126 @@ function line(x1, y1, x2, y2, color, lw) {
   ctx.beginPath(); ctx.moveTo(a, b); ctx.lineTo(c, d); ctx.strokeStyle = color; ctx.lineWidth = lw; ctx.stroke();
 }
 
+// Royal look: rosewood frame with gold trim, ivory surface with maroon + gold markings and a lotus at the centre,
+// brass pocket rings. The board is the same from every side, so it's drawn once per size into boardCache.
+let boardCache = null;
+const MAROON = '#7a1424', GOLD = '#d9a93a', GOLD_HI = '#ffe39a';
+function goldStroke(x0, y0, x1, y1) {
+  const g = ctx.createLinearGradient(x0, y0, x1, y1);
+  g.addColorStop(0, '#8a5a12'); g.addColorStop(0.3, GOLD_HI); g.addColorStop(0.55, GOLD); g.addColorStop(1, '#7a4c0e');
+  return g;
+}
+function paintBoard() {
+  const size = (S + 2 * FRAME) * k.s, f = FRAME * k.s, sw = S * k.s, u = k.s; // u: pixels per metre
+  // rosewood frame with grain
+  const fg = ctx.createLinearGradient(0, 0, size, size);
+  fg.addColorStop(0, '#4a1a0c'); fg.addColorStop(0.5, '#2c0d06'); fg.addColorStop(1, '#43170a');
+  ctx.fillStyle = fg; ctx.beginPath(); ctx.roundRect(0, 0, size, size, 14); ctx.fill();
+  ctx.save(); ctx.beginPath(); ctx.roundRect(0, 0, size, size, 14); ctx.clip();
+  let seed = 7; const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  for (let i = 0; i < 70; i++) {
+    const y = rnd() * size; ctx.beginPath(); ctx.moveTo(0, y);
+    for (let x = 0; x <= size; x += size / 12) ctx.lineTo(x, y + Math.sin(x / size * 6 + i) * 3);
+    ctx.strokeStyle = `rgba(${rnd() < 0.5 ? '0,0,0' : '140,60,30'},${0.08 + rnd() * 0.1})`; ctx.lineWidth = 0.6 + rnd(); ctx.stroke();
+  }
+  ctx.restore();
+  // outer gold edge and inner gold bevel around the surface
+  ctx.lineWidth = 2; ctx.strokeStyle = goldStroke(0, 0, size, size); ctx.beginPath(); ctx.roundRect(1.5, 1.5, size - 3, size - 3, 13); ctx.stroke();
+  ctx.lineWidth = Math.max(2, f * 0.16); ctx.strokeStyle = goldStroke(0, size, size, 0);
+  ctx.strokeRect(f - ctx.lineWidth / 2, f - ctx.lineWidth / 2, sw + ctx.lineWidth, sw + ctx.lineWidth);
+  // gold studs on the frame: mid-edges
+  for (const [x, y] of [[size / 2, f / 2], [size / 2, size - f / 2], [f / 2, size / 2], [size - f / 2, size / 2]]) {
+    const r = f * 0.2; ctx.save(); ctx.translate(x, y); ctx.rotate(Math.PI / 4);
+    ctx.fillStyle = goldStroke(-r, -r, r, r); ctx.fillRect(-r, -r, 2 * r, 2 * r); ctx.restore();
+  }
+  // ivory surface with a fine grain and soft vignette
+  const sg = ctx.createRadialGradient(size / 2, size / 2, sw * 0.05, size / 2, size / 2, sw * 0.75);
+  sg.addColorStop(0, '#fbecc8'); sg.addColorStop(0.7, '#f0d49c'); sg.addColorStop(1, '#d9b274');
+  ctx.fillStyle = sg; ctx.fillRect(f, f, sw, sw);
+  ctx.save(); ctx.beginPath(); ctx.rect(f, f, sw, sw); ctx.clip();
+  for (let i = 0; i < 90; i++) {
+    const x = f + rnd() * sw; ctx.beginPath(); ctx.moveTo(x, f);
+    for (let y = f; y <= f + sw; y += sw / 10) ctx.lineTo(x + Math.sin(y / sw * 5 + i) * 2.5, y);
+    ctx.strokeStyle = `rgba(150,95,40,${0.04 + rnd() * 0.06})`; ctx.lineWidth = 0.5 + rnd() * 0.8; ctx.stroke();
+  }
+  ctx.restore();
+  const ink = MAROON, lw = Math.max(1, u * 0.0022);
+  // border inlay: a gold line with a maroon line inside it
+  ctx.lineWidth = lw * 1.4; ctx.strokeStyle = GOLD; ctx.strokeRect(f + u * 0.012, f + u * 0.012, sw - u * 0.024, sw - u * 0.024);
+  ctx.lineWidth = lw; ctx.strokeStyle = ink; ctx.strokeRect(f + u * 0.017, f + u * 0.017, sw - u * 0.034, sw - u * 0.034);
+  // corner arrows toward the centre, with a little arc at the pocket end
+  for (const [sx, sy] of [[1, 1], [-1, 1], [1, -1], [-1, -1]]) {
+    const at = (d) => [S / 2 - sx * d, S / 2 - sy * d];
+    line(...at(0.29), ...at(0.155), ink, lw * 1.2);
+    const [hx, hy] = toScreen(...at(0.155)), [tx, ty] = toScreen(...at(0.175));
+    const ang = Math.atan2(hy - ty, hx - tx), h = u * 0.014;
+    ctx.beginPath(); ctx.moveTo(hx, hy); ctx.lineTo(hx - h * Math.cos(ang - 0.45), hy - h * Math.sin(ang - 0.45)); ctx.moveTo(hx, hy); ctx.lineTo(hx - h * Math.cos(ang + 0.45), hy - h * Math.sin(ang + 0.45));
+    ctx.strokeStyle = ink; ctx.lineWidth = lw * 1.2; ctx.stroke();
+    const [ex, ey] = toScreen(...at(0.29)); ctx.beginPath(); ctx.arc(ex, ey, u * 0.016, ang + Math.PI / 2, ang + Math.PI * 1.5); ctx.stroke();
+  }
+  // baselines: two lines with a red circle at each end, all four sides
+  for (let side = 0; side < 4; side++) {
+    const a = (S - BASE_LEN) / 2, b = (S + BASE_LEN) / 2, y = S - BASE_IN;
+    const pts = [[a, y - RS], [b, y - RS], [a, y + RS], [b, y + RS], [a, y], [b, y]].map(([x, yy]) => quarter(x, yy, (4 - side) % 4));
+    line(...pts[0], ...pts[1], ink, lw * 1.2); line(...pts[2], ...pts[3], ink, lw * 1.2);
+    for (const pt of [pts[4], pts[5]]) { circle(...pt, RS, '#b3202f', GOLD, lw * 1.6); circle(...pt, RS * 0.55, null, 'rgba(255,227,154,.7)', lw * 0.8); }
+  }
+  // centre: gold ring, maroon ring, eight-petal lotus, red heart
+  const [cx, cy] = toScreen(S / 2, S / 2);
+  circle(S / 2, S / 2, 0.088, null, GOLD, lw * 2.2); circle(S / 2, S / 2, 0.082, null, ink, lw);
+  for (let i = 0; i < 8; i++) {
+    const a = (i * Math.PI) / 4, r1 = u * 0.026, r2 = u * 0.074;
+    ctx.save(); ctx.translate(cx, cy); ctx.rotate(a);
+    ctx.beginPath(); ctx.moveTo(r1, 0); ctx.quadraticCurveTo((r1 + r2) / 2, -u * 0.017, r2, 0); ctx.quadraticCurveTo((r1 + r2) / 2, u * 0.017, r1, 0);
+    ctx.fillStyle = i % 2 ? 'rgba(122,20,36,.82)' : 'rgba(217,169,58,.9)'; ctx.fill(); ctx.strokeStyle = ink; ctx.lineWidth = lw * 0.7; ctx.stroke();
+    ctx.restore();
+  }
+  circle(S / 2, S / 2, 0.024, '#b3202f', GOLD, lw * 1.6);
+  // pockets: brass ring, deep black well
+  for (const p of POCKETS) {
+    const [X, Y] = toScreen(p.x, p.y), r = POCKET_R * u;
+    ctx.beginPath(); ctx.arc(X, Y, r * 1.45, 0, Math.PI * 2); ctx.fillStyle = 'rgba(40,10,0,.35)'; ctx.fill();
+    ctx.beginPath(); ctx.arc(X, Y, r * 1.36, 0, Math.PI * 2); ctx.fillStyle = goldStroke(X - r, Y - r, X + r, Y + r); ctx.fill();
+    const w = ctx.createRadialGradient(X, Y - r * 0.2, r * 0.1, X, Y, r);
+    w.addColorStop(0, '#000'); w.addColorStop(0.8, '#120804'); w.addColorStop(1, '#3a2210');
+    ctx.beginPath(); ctx.arc(X, Y, r, 0, Math.PI * 2); ctx.fillStyle = w; ctx.fill();
+  }
+}
 function drawBoard() {
   const size = (S + 2 * FRAME) * k.s;
   ctx.setTransform(k.dpr, 0, 0, k.dpr, 0, 0);
   ctx.clearRect(0, 0, size, size);
-  // frame and surface
-  const g = ctx.createLinearGradient(0, 0, size, size);
-  g.addColorStop(0, '#6b3f1d'); g.addColorStop(1, '#3d220e');
-  ctx.fillStyle = g; ctx.beginPath(); ctx.roundRect(0, 0, size, size, 10); ctx.fill();
-  const sg = ctx.createRadialGradient(size / 2, size / 2, size * 0.1, size / 2, size / 2, size * 0.7);
-  sg.addColorStop(0, '#f6dfb2'); sg.addColorStop(1, '#e2bf85');
-  ctx.fillStyle = sg; ctx.fillRect(k.ox, k.oy, S * k.s, S * k.s);
-  const ink = 'rgba(70,35,10,.75)';
-  // baselines: two lines with a circle at each end, all four sides (side 0's coordinates turned round the board)
-  for (let side = 0; side < 4; side++) {
-    const a = (S - BASE_LEN) / 2, b = (S + BASE_LEN) / 2, y = S - BASE_IN;
-    const pts = [[a, y - RS], [b, y - RS], [a, y + RS], [b, y + RS], [a, y], [b, y]].map(([x, yy]) => quarter(x, yy, (4 - side) % 4));
-    line(...pts[0], ...pts[1], ink, 1.2); line(...pts[2], ...pts[3], ink, 1.2);
-    circle(...pts[4], RS, 'rgba(200,40,30,.35)', ink, 1.2); circle(...pts[5], RS, 'rgba(200,40,30,.35)', ink, 1.2);
+  if (boardCache?.w !== cv.width) {
+    const off = document.createElement('canvas'); off.width = off.height = cv.width;
+    const main = ctx; ctx = off.getContext('2d'); ctx.setTransform(k.dpr, 0, 0, k.dpr, 0, 0);
+    try { paintBoard(); } finally { ctx = main; }
+    boardCache = { w: cv.width, img: off };
   }
-  // centre design
-  circle(S / 2, S / 2, 0.085, null, ink, 1.4); circle(S / 2, S / 2, 0.02, 'rgba(200,40,30,.35)', ink, 1.2);
-  // pockets
-  for (const p of POCKETS) circle(p.x, p.y, POCKET_R, '#1a0e05', 'rgba(255,255,255,.12)', 1);
+  ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.drawImage(boardCache.img, 0, 0); ctx.setTransform(k.dpr, 0, 0, k.dpr, 0, 0);
 }
 
+// A disc with a drop shadow, a lit face and engraved rings.
+function disc(X, Y, r, face, rim, rings) {
+  ctx.beginPath(); ctx.arc(X + r * 0.12, Y + r * 0.2, r, 0, Math.PI * 2); ctx.fillStyle = 'rgba(40,15,0,.35)'; ctx.fill();
+  ctx.beginPath(); ctx.arc(X, Y, r, 0, Math.PI * 2); ctx.fillStyle = rim; ctx.fill();
+  const g = ctx.createRadialGradient(X - r * 0.35, Y - r * 0.4, r * 0.05, X, Y, r * 0.9);
+  g.addColorStop(0, face[0]); g.addColorStop(1, face[1]);
+  ctx.beginPath(); ctx.arc(X, Y, r * 0.86, 0, Math.PI * 2); ctx.fillStyle = g; ctx.fill();
+  for (const [f, c] of rings) { ctx.beginPath(); ctx.arc(X, Y, r * f, 0, Math.PI * 2); ctx.strokeStyle = c; ctx.lineWidth = Math.max(0.8, r * 0.09); ctx.stroke(); }
+}
 function drawCoin(c) {
-  const col = c.n === P.QUEEN ? ['#e2333a', '#9a1218'] : P.WHITE(c.n) ? ['#fff8ea', '#c9b48e'] : ['#3b3b3b', '#0d0d0d'];
   const [X, Y] = toScreen(c.x, c.y), r = R * k.s;
-  const g = ctx.createRadialGradient(X - r * 0.35, Y - r * 0.35, r * 0.1, X, Y, r);
-  g.addColorStop(0, col[0]); g.addColorStop(1, col[1]);
-  ctx.beginPath(); ctx.arc(X + 1, Y + 1.5, r, 0, Math.PI * 2); ctx.fillStyle = 'rgba(0,0,0,.25)'; ctx.fill();
-  ctx.beginPath(); ctx.arc(X, Y, r, 0, Math.PI * 2); ctx.fillStyle = g; ctx.fill();
-  ctx.beginPath(); ctx.arc(X, Y, r * 0.55, 0, Math.PI * 2); ctx.strokeStyle = 'rgba(0,0,0,.18)'; ctx.lineWidth = 1; ctx.stroke();
+  if (c.n === P.QUEEN) disc(X, Y, r, ['#ff6b74', '#8e0d1b'], goldStroke(X - r, Y - r, X + r, Y + r), [[0.55, 'rgba(255,227,154,.85)'], [0.25, 'rgba(255,227,154,.6)']]);
+  else if (P.WHITE(c.n)) disc(X, Y, r, ['#fffaf0', '#e4cfa6'], '#c8ac78', [[0.6, 'rgba(150,100,40,.45)'], [0.3, 'rgba(150,100,40,.3)']]);
+  else disc(X, Y, r, ['#4a3a32', '#0b0705'], '#1a100b', [[0.6, 'rgba(217,169,58,.7)'], [0.3, 'rgba(217,169,58,.45)']]);
 }
 function drawStriker(x, y, bad) {
   const [X, Y] = toScreen(x, y), r = RS * k.s;
-  const g = ctx.createRadialGradient(X - r * 0.35, Y - r * 0.35, r * 0.1, X, Y, r);
-  g.addColorStop(0, bad ? '#ff9a9a' : '#bfe6ff'); g.addColorStop(1, bad ? '#b02020' : '#2c7fc0');
-  ctx.beginPath(); ctx.arc(X + 1, Y + 2, r, 0, Math.PI * 2); ctx.fillStyle = 'rgba(0,0,0,.3)'; ctx.fill();
-  ctx.beginPath(); ctx.arc(X, Y, r, 0, Math.PI * 2); ctx.fillStyle = g; ctx.fill();
-  ctx.beginPath(); ctx.arc(X, Y, r * 0.6, 0, Math.PI * 2); ctx.strokeStyle = 'rgba(255,255,255,.6)'; ctx.lineWidth = 1.5; ctx.stroke();
+  disc(X, Y, r, bad ? ['#ffb0b0', '#a81c1c'] : ['#fffdf6', '#e8d6ae'], goldStroke(X - r, Y - r, X + r, Y + r), [[0.62, bad ? 'rgba(255,255,255,.6)' : 'rgba(122,20,36,.7)']]);
+  // an eight-point star crest
+  ctx.beginPath();
+  for (let i = 0; i < 16; i++) { const a = (i * Math.PI) / 8, rr = (i % 2 ? 0.2 : 0.42) * r; ctx.lineTo(X + Math.cos(a) * rr, Y + Math.sin(a) * rr); }
+  ctx.closePath(); ctx.fillStyle = bad ? '#fff' : GOLD; ctx.fill();
 }
 function drawAim(st, a) {
   if (!a || a.power <= 0) return;
