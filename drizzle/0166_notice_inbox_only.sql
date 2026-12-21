@@ -1,0 +1,1 @@
+ALTER TABLE "notices" ADD COLUMN "in_carousel" boolean DEFAULT true NOT NULL;

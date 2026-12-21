@@ -20,9 +20,9 @@ const card = { id: notices.id, title: notices.title, imageUrl: notices.imageUrl,
 const started = and(eq(notices.published, true), lte(notices.startsAt, sql`now()`));
 const forEveryone = isNull(notices.userId); // personal messages (a gift receipt) only go to their user's inbox
 
-// Carousel: live now.
+// Carousel: live now, unless it's an inbox-only notice.
 noticeRoutes.get("/notices", async (c) =>
-  c.json({ notices: await db.select(card).from(notices).where(and(started, forEveryone, gt(notices.endsAt, sql`now()`))).orderBy(asc(notices.sortOrder), desc(notices.startsAt)) }),
+  c.json({ notices: await db.select(card).from(notices).where(and(started, forEveryone, eq(notices.inCarousel, true), gt(notices.endsAt, sql`now()`))).orderBy(asc(notices.sortOrder), desc(notices.startsAt)) }),
 );
 
 // Inbox tile: every started inbox notice, newest first, and how many came since I last looked.
@@ -59,6 +59,7 @@ const fields = z.object({
   endsAt: z.coerce.date(),
   published: z.boolean(),
   inInbox: z.boolean(),
+  inCarousel: z.boolean().optional(), // unset: a banner too (column default)
   homeTab: z.enum(["BOTH", "LIVE", "ROOMS"]).optional(), // unset: both (column default)
   sortOrder: z.number().int().min(0).max(100_000),
 });

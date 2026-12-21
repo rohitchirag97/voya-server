@@ -1428,6 +1428,7 @@ export const notices = pgTable(
     endsAt: ts("ends_at").notNull(),
     published: boolean("published").notNull().default(false),
     inInbox: boolean("in_inbox").notNull().default(false),
+    inCarousel: boolean("in_carousel").notNull().default(true), // false: inbox only, never a home banner
     // A personal message (e.g. "You received..."): only this user sees it, in their inbox; never in the carousel.
     userId: uuid("user_id").references(() => users.id),
     homeTab: text("home_tab").$type<HomeTab>().notNull().default("BOTH"),

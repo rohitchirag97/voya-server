@@ -5244,6 +5244,11 @@ describe("notices", () => {
     expect((await api("GET", "/notices/inbox", fan.token)).body.notices.some((n: any) => n.id === id)).toBe(true);
     expect((await api("PATCH", `/admin/notices/${id}`, adm.token, { homeTab: "LIVE" })).body.homeTab).toBe("LIVE");
     expect((await api("DELETE", `/admin/notices/${id}`, adm.token)).status).toBe(200);
+
+    // Inbox only: in every inbox, never a home banner.
+    const quiet = await api("POST", "/admin/notices", adm.token, { ...body, title: "Update 1.9.2 is out", published: true, inCarousel: false });
+    expect((await api("GET", "/notices", fan.token)).body.notices.some((n: any) => n.id === quiet.body.id)).toBe(false);
+    expect((await api("GET", "/notices/inbox", fan.token)).body.notices.some((n: any) => n.id === quiet.body.id)).toBe(true);
   });
 });
 
