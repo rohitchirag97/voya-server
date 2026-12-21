@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import { z } from "zod";
 import { json, requireAuth, schemas, type Env } from "../http";
+import { config } from "../config";
 import * as chat from "../services/chat";
 import * as pockets from "../services/luckyPocket";
 import * as gifts from "../services/gifts";
@@ -425,6 +426,8 @@ roomRoutes.get("/lives", async (c) => {
   return c.json(await live.listLives(q.cursor, q.limit));
 });
 roomRoutes.get("/me/live", async (c) => c.json({ room: await rooms.getMyRoom(c.get("user"), "LIVE") }));
+// The go-live screen's camera preview starts the ZEGO engine before any room exists (the app id is public).
+roomRoutes.get("/lives/preview", (c) => c.json({ appId: config.zegoAppId }));
 roomRoutes.post("/lives", async (c) => {
   const { title } = await json(c, z.object({ title: z.string().trim().min(1).max(60) }));
   await assertClean(c.get("user"), "ROOM", title);
