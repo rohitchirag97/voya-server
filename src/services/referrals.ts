@@ -129,7 +129,9 @@ export async function mine(user: User) {
       .orderBy(desc(referrals.createdAt))
       .limit(100),
   ]);
-  const link = config.appStoreUrl || `${config.publicUrl}/download`;
+  // Google Play hands `referrer` to the app on its first launch (Install Referrer), which fills in the code by itself.
+  const store = config.appStoreUrl || "https://play.google.com/store/apps/details?id=com.voyalive";
+  const link = /play\.google\.com/.test(store) ? `${store}${store.includes("?") ? "&" : "?"}referrer=${encodeURIComponent(`invite=${code}`)}` : store;
   return {
     enabled: s.enabled,
     code,
@@ -138,7 +140,7 @@ export async function mine(user: User) {
     joined: t?.joined ?? 0,
     counted: t?.counted ?? 0,
     earned: Number(t?.earned ?? 0),
-    shareText: `Join me on VoyaLive, live voice rooms and fun with friends! Use my invite code ${code} when you set up your profile and get ${s.inviteeCoins.toLocaleString("en-IN")} coins free. ${link}`,
+    shareText: `Join me on VoyaLive, live voice rooms and fun with friends! Install with this link (or enter my invite code ${code} when you set up your profile) and get ${s.inviteeCoins.toLocaleString("en-IN")} coins free. ${link}`,
     friends,
   };
 }

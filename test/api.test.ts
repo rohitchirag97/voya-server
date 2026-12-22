@@ -6424,6 +6424,7 @@ describe("referrals", () => {
     const mine = (await api("GET", "/me/referrals", inviter.token)).body;
     expect(mine).toMatchObject({ code, joined: 1, counted: 1, earned: 5000, inviteeCoins: 13000, inviterCoins: 5000 });
     expect(mine.shareText).toContain(code);
+    expect(mine.shareText).toContain(`referrer=invite%3D${code}`); // Play passes it to the app, which fills the code in
     const panel = (await api("GET", "/admin/referrals", adm.token)).body;
     expect(panel.rows.filter((r: any) => r.inviter.userId === inviter.id).length).toBe(1);
 
