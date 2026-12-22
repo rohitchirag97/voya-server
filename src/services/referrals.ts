@@ -130,8 +130,9 @@ export async function mine(user: User) {
       .limit(100),
   ]);
   // Google Play hands `referrer` to the app on its first launch (Install Referrer), which fills in the code by itself.
-  const store = config.appStoreUrl || "https://play.google.com/store/apps/details?id=com.voyalive";
-  const link = /play\.google\.com/.test(store) ? `${store}${store.includes("?") ? "&" : "?"}referrer=${encodeURIComponent(`invite=${code}`)}` : store;
+  // Always the Play Store (never the website APK): only Play passes the code on. APP_STORE_URL is used only if it's a Play link.
+  const store = /play\.google\.com/.test(config.appStoreUrl) ? config.appStoreUrl : "https://play.google.com/store/apps/details?id=com.voyalive";
+  const link = `${store}${store.includes("?") ? "&" : "?"}referrer=${encodeURIComponent(`invite=${code}`)}`;
   return {
     enabled: s.enabled,
     code,
