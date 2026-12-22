@@ -4,6 +4,7 @@ import { and, asc, count, desc, eq, inArray, isNull, lt, lte, ne, notInArray, or
 import { Hono, type Context, type Next } from "hono";
 import { z } from "zod";
 import { db, isUniqueViolation, pgCode } from "../db";
+import * as referrals from "../services/referrals";
 import { agencies, blocks, coinSellers, cosmetics, cpPairs, directMessages, dmReads, families, familyMembers, follows, payoutDetails, postComments, postLikes, posts, profileLikes, profileVisits, reports, roomAdmins, roomParticipants, rooms, SPECIAL_ID_STYLES, SYSTEM_PHONE, userSessions, users } from "../db/schema";
 import { json, requireAuth, schemas, type Env } from "../http";
 import { io, isOnline, userChannel } from "../io";
@@ -245,6 +246,9 @@ account.put("/me/hidden-medals", async (c) => {
   return c.json({ hiddenMedals: hidden });
 });
 
+// My invite code, the rewards, and the friends who joined with it.
+account.get("/me/referrals", async (c) => c.json(await referrals.mine(c.get("user"))));
+
 account.patch("/me/profile", async (c) => {
   const b = await json(
     c,
@@ -267,10 +271,15 @@ account.patch("/me/profile", async (c) => {
         .optional(),
       hometown: z.string().trim().max(40).nullable().optional(),
       interests: z.array(z.enum(INTERESTS)).max(MAX_INTERESTS).optional(),
+      inviteCode: z.string().trim().max(20).optional(), // only when finishing the profile for the first time
     }),
   );
-  if (b.hometown === "") b.hometown = null;
-  if (b.interests) b.interests = [...new Set(b.interests)];
+  const { inviteCode, ...fields } = b;
+  const me = c.get("user");
+  // A friend's invite code, checked before saving so a wrong one can be fixed (services/referrals.ts).
+  const inviter = inviteCode && (!me.displayName || !me.gender) ? await referrals.inviterFor(me, inviteCode) : null;
+  if (b.hometown === "") fields.hometown = null;
+  if (fields.interests) fields.interests = [...new Set(fields.interests)];
   await assertClean(c.get("user"), "NAME", b.displayName);
   await assertClean(c.get("user"), "BIO", b.bio);
   // Staff may use these words; everyone else is stopped from posing as staff.
@@ -279,8 +288,12 @@ account.patch("/me/profile", async (c) => {
     if (b.bio && impersonatingBio(b.bio)) throw new AppError("IMPERSONATION", 400, "Your bio can't claim to be official VoyaLive staff");
   }
   try {
-    const [u] = await db.update(users).set({ ...b, updatedAt: new Date() }).where(eq(users.id, c.get("user").id)).returning();
-    return c.json(publicUser(u!));
+    const u = await db.transaction(async (tx) => {
+      const [u] = await tx.update(users).set({ ...fields, updatedAt: new Date() }).where(eq(users.id, me.id)).returning();
+      if (inviter && u!.displayName && u!.gender) await referrals.claim(tx, u!, inviter, c.req.header("X-Device-Id"));
+      return u!;
+    });
+    return c.json(publicUser(u));
   } catch (e) {
     if (isUniqueViolation(e)) throw new AppError("DISPLAY_NAME_TAKEN", 409);
     throw e;

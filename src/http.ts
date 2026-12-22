@@ -1,7 +1,9 @@
 import type { Context } from "hono";
 import { createMiddleware } from "hono/factory";
 import { z } from "zod";
-import type { User } from "./db/schema";
+import { eq } from "drizzle-orm";
+import { db } from "./db";
+import { users, type User } from "./db/schema";
 import { AppError } from "./lib/errors";
 import { authenticate } from "./services/auth";
 
@@ -11,6 +13,12 @@ export const requireAuth = createMiddleware<Env>(async (c, next) => {
   const { user, sessionId } = await authenticate(c.req.header("Authorization")?.replace(/^Bearer /, ""));
   c.set("user", user);
   c.set("sessionId", sessionId);
+  // The phone it came from (the app's Android ID), saved when it changes: referrals from the inviter's own phone don't count.
+  const device = c.req.header("X-Device-Id");
+  if (device && device !== user.deviceId && /^[A-Za-z0-9._:-]{4,128}$/.test(device)) {
+    user.deviceId = device;
+    db.update(users).set({ deviceId: device }).where(eq(users.id, user.id)).catch(() => {});
+  }
   await next();
 });
 

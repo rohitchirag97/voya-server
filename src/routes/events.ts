@@ -56,7 +56,7 @@ const configSchema = z.object({
       z.object({
         id: z.string().max(16).default(""),
         title: z.string().trim().min(1).max(40),
-        metric: z.enum(["GIFTS_SENT", "GIFTS_RECEIVED", "ROOM_GIFTS", "RECHARGE", "GAME_WINS", "CP_POINTS"]),
+        metric: z.enum(["GIFTS_SENT", "GIFTS_RECEIVED", "ROOM_GIFTS", "RECHARGE", "GAME_WINS", "CP_POINTS", "REFERRALS"]),
         ...counting,
         size: z.number().int().min(1).max(100),
         rewards: z.array(reward.extend({ from: z.number().int().min(1), to: z.number().int().min(1), min: z.number().int().min(0).max(1_000_000_000).optional() })).max(20),

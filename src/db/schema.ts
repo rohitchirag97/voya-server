@@ -154,6 +154,8 @@ export const users = pgTable(
     coverUrls: text("cover_urls").array().notNull().default(sql`'{}'`),
     bannedUntil: ts("banned_until"), // status BANNED: when it lifts by itself (null = lifetime)
     banReason: text("ban_reason"), // shown to them when they try to sign in
+    // The phone they last used (Android ID, sent by the app on every request): a referral from the inviter's own phone doesn't count.
+    deviceId: text("device_id"),
     lastSeenAt: ts("last_seen_at"), // when their app last connected or went away ("Last seen …"); online is live (isOnline)
     createdAt: createdAt(),
     updatedAt: ts("updated_at").notNull().defaultNow(),
@@ -1337,7 +1339,7 @@ export type RewardItem =
   | { type: "SVIP"; tier: number; days: number }
   | { type: "GIFT"; id: string; count: number }; // gifts into the Bag (gift_bag)
 export type EventReward = { items: RewardItem[] };
-export type EventMetric = "GIFTS_SENT" | "GIFTS_RECEIVED" | "ROOM_GIFTS" | "RECHARGE" | "GAME_WINS" | "CP_POINTS";
+export type EventMetric = "GIFTS_SENT" | "GIFTS_RECEIVED" | "ROOM_GIFTS" | "RECHARGE" | "GAME_WINS" | "CP_POINTS" | "REFERRALS"; // REFERRALS: friends invited (counted), boards only
 export type EventGame = "ALL" | "GREEDY_JUNGLE" | "GREEDY_GALAXY" | "ROCKET" | "SLOT" | "ROULETTE" | "MAHJONG" | "GOAT";
 // Optional limits on what counts: which gifts, and who can take part.
 export type EventFilter =
@@ -1752,3 +1754,29 @@ export const wordHits = pgTable(
   (t) => [index("word_hits_user_time").on(t.userId, t.createdAt)],
 );
 
+
+// Referrals: a new user who entered someone's invite code while finishing their profile (at most one per new user).
+// The new user always gets inviteeCoins; the inviter gets inviterCoins only when `counted`: not when the phone already
+// completed a counted referral, is the inviter's own phone, or sent no device ID (reason says which).
+export const referrals = pgTable(
+  "referrals",
+  {
+    inviteeId: uuid("invitee_id").primaryKey().references(() => users.id),
+    inviterId: uuid("inviter_id").notNull().references(() => users.id),
+    deviceId: text("device_id"),
+    counted: boolean("counted").notNull(),
+    reason: text("reason"), // SAME_DEVICE | INVITER_DEVICE | NO_DEVICE; null when counted
+    inviteeCoins: integer("invitee_coins").notNull(),
+    inviterCoins: integer("inviter_coins").notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [index("referrals_inviter").on(t.inviterId, t.createdAt), index("referrals_device").on(t.deviceId), index("referrals_time").on(t.createdAt)],
+);
+
+// Settings the owner changes in the admin panel, one JSON value per key (e.g. "referral").
+export const appSettings = pgTable("app_settings", {
+  key: text("key").primaryKey(),
+  value: jsonb("value").notNull(),
+  updatedBy: uuid("updated_by").references(() => users.id),
+  updatedAt: ts("updated_at").notNull().defaultNow(),
+});

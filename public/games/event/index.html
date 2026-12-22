@@ -127,7 +127,7 @@
   const fmt = (n) => Math.round(n).toLocaleString('en-IN');
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
   const img = (u) => (!u ? '' : /^https?:/.test(u) ? u : '/' + u.replace(/^\//, ''));
-  const unit = (u, n) => (u === 'rupees' ? '₹' + fmt(n) : u === 'points' ? fmt(n) + ' pts' : fmt(n));
+  const unit = (u, n) => (u === 'rupees' ? '₹' + fmt(n) : u === 'points' ? fmt(n) + ' pts' : u === 'friends' ? fmt(n) + (n === 1 ? ' friend' : ' friends') : fmt(n));
   const KIND = { AVATAR_FRAME: 'Frame', CARD_DECOR: 'Profile card', CHAT_BUBBLE: 'Chat bubble', ENTRY_EFFECT: 'Entrance' };
   const lasts = (n) => (n ? n + ' days' : 'Forever');
   const dateText = (t) => new Date(t).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });

@@ -1170,6 +1170,13 @@
       "when": 1797842545044,
       "tag": "0166_notice_inbox_only",
       "breakpoints": true
+    },
+    {
+      "idx": 167,
+      "version": "7",
+      "when": 1797916047008,
+      "tag": "0167_referrals",
+      "breakpoints": true
     }
   ]
 }

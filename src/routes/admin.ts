@@ -15,6 +15,7 @@ import * as agencies from "../services/agencies";
 import * as cash from "../services/cash";
 import { analytics } from "../services/analytics";
 import { gameProfit, profitQuery } from "../services/gameProfit";
+import * as referrals from "../services/referrals";
 import { purchases, purchasesCsv, purchasesQuery } from "../services/purchases";
 import { freeSongsOn, gamesOn, setFreeSongsOn, setGamesOn, setSongsAutoApproveOn, songsAutoApproveOn } from "../services/flags";
 import { coinLedger, coinLedgerCsv, ledgerQuery } from "../services/coinAudit";
@@ -235,6 +236,9 @@ admin.get("/admin/analytics", requirePerm("analytics.view"), async (c) => c.json
 admin.get("/admin/game-profit", requirePerm("games.profit"), async (c) => c.json(await gameProfit(profitQuery.parse(c.req.query()))));
 
 // Feature switches: the coin games (all of them together) on or off for everyone.
+// Referrals: the rewards for each side, totals, and the latest invites (with why one didn't count).
+admin.get("/admin/referrals", requirePerm("events.manage"), async (c) => c.json(await referrals.adminList()));
+admin.put("/admin/referrals/settings", requirePerm("events.manage"), async (c) => c.json(await referrals.saveSettings(c.get("user"), await json(c, referrals.referralSettings))));
 admin.get("/admin/features", requirePerm("features.manage"), async (c) => c.json({ games: await gamesOn(), freeSongUpload: await freeSongsOn(), songAutoApprove: await songsAutoApproveOn() }));
 // Song approval: songs users add go into the app at once (on), or wait for staff approval in Karaoke songs (off).
 admin.post("/admin/features/song-approval", requirePerm("features.manage"), async (c) => {

@@ -125,6 +125,12 @@ async function totals(e: Event, c: EventCounting, opts: { limit?: number; userId
         ) t group by 1, 2 order by value desc ${limit}`;
       break;
     }
+    case "REFERRALS":
+      // Friends who joined with this person's invite code and counted (services/referrals.ts).
+      q = sql`select r.inviter_id::text as key ${day("r.created_at")} as day, count(*)::float8 as value from referrals r
+        where r.counted and r.created_at >= ${e.startsAt} and r.created_at < ${to}${peopleFilters(c, "r.inviter_id")}${mine("r.inviter_id")}
+        group by 1, 2 order by value desc ${limit}`;
+      break;
     case "CP_POINTS": {
       // CP points are kept per day: whole India-time days from the start's day to the end's.
       const pairs = opts.userId ? sql` and d.pair_id in (select id from cp_pairs where user_a = ${opts.userId} or user_b = ${opts.userId})` : sql``;
@@ -193,7 +199,7 @@ async function board(e: Event, b: Board, me?: string) {
     id: b.id,
     title: b.title,
     metric: b.metric,
-    unit: b.metric === "CP_POINTS" ? "points" : "coins",
+    unit: b.metric === "CP_POINTS" ? "points" : b.metric === "REFERRALS" ? "friends" : "coins",
     rewards: b.rewards,
     rows: rows.map((r, i) => ({ rank: i + 1, value: r.value, ...(names.get(r.key) ?? { key: r.key }) })),
     mine,
