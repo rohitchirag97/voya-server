@@ -41,6 +41,34 @@ export function mediaExt(head: Uint8Array) {
 
 // Saves an uploaded photo/video under uploadsDir after sniffing its real type; also used for room covers.
 // "gif" is its own kind: only allowed where asked for (SVIP2+ profile pictures).
+// GIFs repeat only as often as the file says, and one with no loop setting plays once (that's how Android shows it):
+// mark every GIF "loop forever". Sets the NETSCAPE2.0 loop count to 0, or adds that block after the colour table.
+// Returns null if it already loops forever (or isn't a GIF it understands).
+export function loopForever(b: Uint8Array): Uint8Array | null {
+  if (b.length < 13 || !/^GIF8[79]a$/.test(String.fromCharCode(...b.slice(0, 6)))) return null;
+  const tag = new TextEncoder().encode("NETSCAPE2.0");
+  for (let i = 0; i + 16 < b.length; i++) {
+    if (b[i] !== 0x21 || b[i + 1] !== 0xff || b[i + 2] !== 0x0b) continue;
+    if (!tag.every((c, k) => b[i + 3 + k] === c)) continue;
+    const at = i + 14; // sub-block: 03 01 <lo> <hi> 00
+    if (b[at] !== 0x03 || b[at + 1] !== 0x01) return null;
+    if (b[at + 2] === 0 && b[at + 3] === 0) return null;
+    const out = b.slice();
+    out[at + 2] = 0;
+    out[at + 3] = 0;
+    return out;
+  }
+  const packed = b[10]!;
+  const pos = 13 + (packed & 0x80 ? 3 * 2 ** ((packed & 7) + 1) : 0);
+  if (pos > b.length) return null;
+  const block = new Uint8Array([0x21, 0xff, 0x0b, ...tag, 0x03, 0x01, 0, 0, 0]);
+  const out = new Uint8Array(b.length + block.length);
+  out.set(b.subarray(0, pos));
+  out.set(block, pos);
+  out.set(b.subarray(pos), pos + block.length);
+  return out;
+}
+
 export async function store(file: File, allowed: ("image" | "video" | "gif")[], maxVideoBytes = MAX_VIDEO_BYTES) {
   const ext = mediaExt(new Uint8Array(await file.slice(0, 16).arrayBuffer()));
   const isVideo = ext === "mp4" || ext === "mov";
@@ -49,7 +77,8 @@ export async function store(file: File, allowed: ("image" | "video" | "gif")[], 
   if (file.size > (isVideo ? maxVideoBytes : MAX_IMAGE_BYTES)) throw new AppError("MEDIA_TOO_LARGE", 413, isVideo ? `Video is too large (max ${Math.round(maxVideoBytes / 1024 / 1024)} MB)` : "Photo is too large (max 10 MB)");
   const name = `${randomUUID()}.${ext}`;
   await mkdir(config.uploadsDir, { recursive: true });
-  await Bun.write(join(config.uploadsDir, name), file);
+  const looped = ext === "gif" ? loopForever(new Uint8Array(await file.arrayBuffer())) : null;
+  await Bun.write(join(config.uploadsDir, name), looped ?? file);
   return { name, isVideo };
 }
 
@@ -212,8 +241,17 @@ postRoutes.delete("/posts/:postId/like", async (c) => c.json(await setLike(schem
 postRoutes.get("/uploads/:name", async (c) => {
   const name = c.req.param("name");
   if (!FILE_NAME.test(name)) throw new AppError("NOT_FOUND", 404);
-  const f = Bun.file(join(config.uploadsDir, name));
+  const path = join(config.uploadsDir, name);
+  let f = Bun.file(path);
   if (!(await f.exists())) throw new AppError("NOT_FOUND", 404);
+  // GIFs uploaded before they were made to loop: fixed on disk the first time they're asked for.
+  if (name.endsWith(".gif")) {
+    const looped = loopForever(new Uint8Array(await f.arrayBuffer()));
+    if (looped) {
+      await Bun.write(path, looped);
+      f = Bun.file(path);
+    }
+  }
   const headers: Record<string, string> = {
     "content-type": CONTENT_TYPES[name.split(".").pop()!]!,
     "cache-control": "public, max-age=31536000, immutable",

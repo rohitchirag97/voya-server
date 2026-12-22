@@ -873,7 +873,8 @@ const invites = new Map<string, { seatIndex: number; expiresAt: number; invitedB
 const inviteKey = (roomId: string, userId: string) => `${roomId}:${userId}`;
 
 // `invited`: the user is accepting an invite for this seat; that is the only way onto a locked seat.
-export async function claimSeat(user: User, roomId: string, seatIndex: number, { invited = false } = {}) {
+// `cameraOff`: a live co-host joining audio only, set with the seat so nobody's screen opens a video tile first.
+export async function claimSeat(user: User, roomId: string, seatIndex: number, { invited = false, cameraOff = false } = {}) {
   assertCanParticipate(user);
   rateLimit(`seat:${user.id}`, 10, 10_000);
   if (invited) {
@@ -905,6 +906,7 @@ export async function claimSeat(user: User, roomId: string, seatIndex: number, {
         streamId: streamIdFor(room, user.id),
         micMuted: current?.micMuted ?? false,
         modMuted: current?.modMuted ?? false,
+        cameraOff: current?.cameraOff ?? cameraOff,
         assignedAt: current?.assignedAt ?? sql`now()`, // a move keeps the seat time (and so the charisma); database clock, like gifts
         updatedAt: new Date(),
       })
@@ -932,7 +934,7 @@ export async function claimSeat(user: User, roomId: string, seatIndex: number, {
   // No chat notice for taking/moving seats; the seat grid already shows it.
   if (result) await broadcastSeats(roomId, result.roomVersion);
   // Fresh token with publish privilege; client must only start publishing after this returns.
-  return { seatIndex, zego: await zegoCredentials(roomId, user.id) };
+  return { seatIndex, cameraOff, zego: await zegoCredentials(roomId, user.id) };
 }
 
 // Owner/admins, empty guest seats only; a locked seat can still be filled through an invite.

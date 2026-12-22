@@ -153,9 +153,9 @@ io.on("connection", (socket: Socket) => {
 
   handle("room:chat:send", (user, p) => chat.sendChat(user, id(p), schemas.chat.parse(p)));
   handle("room:emote", (user, p) => chat.sendEmote(user, id(p), chat.emoteSchema.parse(p)));
-  handle("room:seat:claim", (user, p) => rooms.claimSeat(user, id(p), schemas.seatIndex.parse(p.seatIndex)));
+  handle("room:seat:claim", (user, p) => rooms.claimSeat(user, id(p), schemas.seatIndex.parse(p.seatIndex), { cameraOff: p.cameraOff === true }));
   handle("room:seat:release", (user, p) => rooms.releaseSeat(user, id(p), schemas.seatIndex.parse(p.seatIndex)));
-  handle("room:seat:accept", (user, p) => rooms.claimSeat(user, id(p), schemas.seatIndex.parse(p.seatIndex), { invited: true }));
+  handle("room:seat:accept", (user, p) => rooms.claimSeat(user, id(p), schemas.seatIndex.parse(p.seatIndex), { invited: true, cameraOff: p.cameraOff === true }));
   handle("room:gift:send", (user, p) => gifts.sendGift(user, id(p), schemas.gift.parse(p), p.idempotencyKey));
   handle("room:gift:send-all", (user, p) => gifts.sendGiftToAllSeated(user, id(p), schemas.giftAll.parse(p), p.idempotencyKey));
 
