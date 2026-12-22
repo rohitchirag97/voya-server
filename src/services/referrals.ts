@@ -1,10 +1,9 @@
-import { and, count, desc, eq, sql } from "drizzle-orm";
+import { and, count, desc, eq, isNull, sql } from "drizzle-orm";
 import { z } from "zod";
-import { db, type Tx } from "../db";
+import { db, isUniqueViolation, type Tx } from "../db";
 import { appSettings, referrals, users, walletAccounts, walletLedger, type User } from "../db/schema";
 import { AppError } from "../lib/errors";
 import { config } from "../config";
-import { findUserByRef } from "./auth";
 import { userSummary } from "./rooms";
 
 // Referral rewards, set in the admin panel (Referrals). The new user gets inviteeCoins when they finish their profile
@@ -43,48 +42,80 @@ const credit = async (tx: Tx, userId: string, coins: number, entryType: string, 
   await tx.insert(walletLedger).values({ userId, entryType, amount: coins, referenceType: "REFERRAL", referenceId: ref });
 };
 
-// Find the inviter for a code (public ID or Special ID), before the profile is saved, so a wrong code can be fixed.
-export async function inviterFor(invitee: User, code: string) {
+// Invite codes: 6 random characters, without look-alikes (0/O, 1/I) so they're easy to read out and type.
+const ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+const newCode = () => Array.from(crypto.getRandomValues(new Uint8Array(6)), (b) => ALPHABET[b % ALPHABET.length]).join("");
+
+// My code, made on first use (a clash with someone else's just tries another).
+export async function codeFor(user: User) {
+  if (user.inviteCode) return user.inviteCode;
+  for (let i = 0; i < 5; i++) {
+    const code = newCode();
+    const made = await db
+      .update(users)
+      .set({ inviteCode: code })
+      .where(and(eq(users.id, user.id), isNull(users.inviteCode)))
+      .returning({ code: users.inviteCode })
+      .catch((e) => {
+        if (isUniqueViolation(e)) return [];
+        throw e;
+      });
+    if (made[0]?.code) return made[0].code;
+    const [again] = await db.select({ code: users.inviteCode }).from(users).where(eq(users.id, user.id));
+    if (again?.code) return again.code; // made by a request at the same moment
+  }
+  throw new AppError("INVITE_CODE_BUSY", 503, "Couldn't make your invite code, try again");
+}
+
+// One reward per phone: only the first account on a phone that uses an invite code gets the coins and counts for
+// the inviter (and in event rankings). Anything else is refused with the reason, before the profile is saved.
+async function phoneProblem(q: Tx | typeof db, inviter: User, deviceId: string | null) {
+  if (!deviceId) return new AppError("INVITE_NO_DEVICE", 400, "Update the app to use an invite code");
+  if (inviter.deviceId === deviceId) return new AppError("INVITE_OWN_PHONE", 400, "An invite code can't be used on the inviter's own phone. Leave it empty to continue.");
+  const [used] = await q.select({ id: referrals.inviteeId }).from(referrals).where(eq(referrals.deviceId, deviceId)).limit(1);
+  if (used) return new AppError("INVITE_PHONE_USED", 400, "This phone already got an invite reward. Leave the code empty to continue.");
+  return null;
+}
+
+// Find the inviter for a code and check the phone, before the profile is saved, so the person can fix it or leave
+// the code empty.
+export async function inviterFor(invitee: User, code: string, rawDevice: string | undefined) {
   const s = await getSettings();
   if (!s.enabled) throw new AppError("REFERRALS_OFF", 409, "Invite codes aren't being accepted right now");
   const [done] = await db.select({ id: referrals.inviteeId }).from(referrals).where(eq(referrals.inviteeId, invitee.id));
   if (done) throw new AppError("ALREADY_REFERRED", 409, "You already used an invite code");
-  const inviter = await findUserByRef(code).catch(() => null);
-  if (!inviter || inviter.status !== "ACTIVE" || !/^[A-Za-z0-9]+$/.test(code.trim())) throw new AppError("INVITE_CODE_NOT_FOUND", 400, "That invite code doesn't exist. Check it, or leave it empty.");
+  const c = code.trim().toUpperCase();
+  const [inviter] = /^[A-Z0-9]{6}$/.test(c) ? await db.select().from(users).where(eq(users.inviteCode, c)) : [];
+  if (!inviter || inviter.status !== "ACTIVE") throw new AppError("INVITE_CODE_NOT_FOUND", 400, "That invite code doesn't exist. Check it, or leave it empty.");
   if (inviter.id === invitee.id) throw new AppError("INVITE_CODE_SELF", 400, "You can't use your own invite code");
+  const problem = await phoneProblem(db, inviter, cleanDeviceId(rawDevice));
+  if (problem) throw problem;
   return inviter;
 }
 
-// The new user finished their profile with an invite code: pay them, and the inviter if the referral counts.
-// Locked per phone so two accounts finishing at once on the same phone can't both count.
+// The new user finished their profile with an invite code: pay both. Locked per phone and checked again, so two
+// accounts finishing at the same moment on one phone can't both be paid (the second one's save is refused).
 export async function claim(tx: Tx, invitee: User, inviter: User, rawDevice: string | undefined) {
   const s = await getSettings(tx);
   const deviceId = cleanDeviceId(rawDevice);
   if (deviceId) await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${"referral:" + deviceId}))`);
-  let reason: string | null = null;
-  if (!deviceId) reason = "NO_DEVICE";
-  else if (inviter.deviceId === deviceId) reason = "INVITER_DEVICE";
-  else {
-    const [used] = await tx.select({ id: referrals.inviteeId }).from(referrals).where(and(eq(referrals.deviceId, deviceId), eq(referrals.counted, true))).limit(1);
-    if (used) reason = "SAME_DEVICE";
-  }
-  const counted = reason === null;
-  const inviterCoins = counted ? s.inviterCoins : 0;
+  const problem = await phoneProblem(tx, inviter, deviceId);
+  if (problem) throw problem;
   const inserted = await tx
     .insert(referrals)
-    .values({ inviteeId: invitee.id, inviterId: inviter.id, deviceId, counted, reason, inviteeCoins: s.inviteeCoins, inviterCoins })
+    .values({ inviteeId: invitee.id, inviterId: inviter.id, deviceId, counted: true, reason: null, inviteeCoins: s.inviteeCoins, inviterCoins: s.inviterCoins })
     .onConflictDoNothing()
     .returning();
   if (!inserted.length) return null; // a retry: already paid
   await credit(tx, invitee.id, s.inviteeCoins, "REFERRAL_BONUS", inviter.id);
-  await credit(tx, inviter.id, inviterCoins, "REFERRAL_REWARD", invitee.id);
-  return { counted, inviteeCoins: s.inviteeCoins };
+  await credit(tx, inviter.id, s.inviterCoins, "REFERRAL_REWARD", invitee.id);
+  return { inviteeCoins: s.inviteeCoins };
 }
 
 // My invite page: my code, what each side gets, and the friends who joined with it.
 export async function mine(user: User) {
   const s = await getSettings();
-  const code = user.specialId ?? String(user.publicId);
+  const code = await codeFor(user);
   const [[t], friends] = await Promise.all([
     db
       .select({ joined: count(), counted: sql<number>`count(*) filter (where ${referrals.counted})::int`, earned: sql<number>`coalesce(sum(${referrals.inviterCoins}), 0)::float8` })

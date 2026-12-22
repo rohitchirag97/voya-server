@@ -6385,47 +6385,49 @@ describe("referrals", () => {
     api("PATCH", "/me/profile", token, { displayName: `ref_${n++}`, gender: "FEMALE", inviteCode }, device ? { "X-Device-Id": device } : {});
   const balance = async (token: string) => (await api("GET", "/wallet", token)).body.balance as number;
 
-  test("new user gets the bonus, the inviter is paid once per phone, and an event ranks inviters", async () => {
+  test("random codes, one reward per phone for both sides, and an event ranks inviters", async () => {
     const adm = await signup("refadm");
     await db.execute(sql`update users set staff_role = 'ADMIN' where id = ${adm.id}`);
     expect((await api("PUT", "/admin/referrals/settings", adm.token, { enabled: true, inviteeCoins: 13000, inviterCoins: 5000 })).status).toBe(200);
 
     const inviter = await signup("inviter");
     await api("GET", "/me", inviter.token, undefined, { "X-Device-Id": "phone-inviter" }); // the inviter's own phone is noted
-    const code = String((await api("GET", "/me", inviter.token)).body.publicId);
+    const code = (await api("GET", "/me/referrals", inviter.token)).body.code as string;
+    expect(code).toMatch(/^[A-HJ-NP-Z2-9]{6}$/); // 6 random characters, no 0/O/1/I
+    expect((await api("GET", "/me/referrals", inviter.token)).body.code).toBe(code); // and it stays the same
+    const publicId = String((await api("GET", "/me", inviter.token)).body.publicId);
     const start = await balance(inviter.token);
 
-    // A wrong code is refused and nothing is saved, so it can be fixed.
+    // A wrong code, the inviter's ID instead of the code, no phone ID, the inviter's own phone: refused, nothing saved.
     const b = await fresh();
-    expect((await finish(b.token, "000000000", "phone-b")).body.error.code).toBe("INVITE_CODE_NOT_FOUND");
+    const b0 = await balance(b.token); // the signup bonus, if the server gives one
+    expect((await finish(b.token, "ZZZZZZ", "phone-b")).body.error.code).toBe("INVITE_CODE_NOT_FOUND");
+    expect((await finish(b.token, publicId, "phone-b")).body.error.code).toBe("INVITE_CODE_NOT_FOUND");
+    expect((await finish(b.token, code)).body.error.code).toBe("INVITE_NO_DEVICE");
+    expect((await finish(b.token, code, "phone-inviter")).body.error.code).toBe("INVITE_OWN_PHONE");
     expect((await api("GET", "/me", b.token)).body.gender).toBeNull();
 
-    // First account on a phone: both paid.
-    const b0 = await balance(b.token); // the signup bonus, if the server gives one
-    expect((await finish(b.token, code, "phone-b")).status).toBe(200);
+    // First account on a phone (code typed in lower case): both paid.
+    expect((await finish(b.token, code.toLowerCase(), "phone-b")).status).toBe(200);
     expect(await balance(b.token)).toBe(b0 + 13000);
     expect(await balance(inviter.token)).toBe(start + 5000);
-    // Using a code again (or after finishing) changes nothing.
-    expect((await finish(b.token, code, "phone-b")).status).toBe(200);
+    expect((await finish(b.token, code, "phone-b")).status).toBe(200); // finishing again changes nothing
     expect(await balance(b.token)).toBe(b0 + 13000);
 
-    // A second account on the same phone, and one on the inviter's own phone: the new user still gets the bonus,
-    // the inviter gets nothing.
+    // A second account on the same phone: refused, no coins for anyone; it can still finish without the code.
     const c = await fresh();
-    expect((await finish(c.token, code, "phone-b")).status).toBe(200);
-    const d = await fresh();
-    expect((await finish(d.token, code, "phone-inviter")).status).toBe(200);
-    expect(await balance(c.token)).toBe(b0 + 13000);
-    expect(await balance(d.token)).toBe(b0 + 13000);
+    expect((await finish(c.token, code, "phone-b")).body.error.code).toBe("INVITE_PHONE_USED");
+    expect((await api("PATCH", "/me/profile", c.token, { displayName: `ref_${n++}`, gender: "MALE" }, { "X-Device-Id": "phone-b" })).status).toBe(200);
+    expect(await balance(c.token)).toBe(b0);
     expect(await balance(inviter.token)).toBe(start + 5000);
 
     const mine = (await api("GET", "/me/referrals", inviter.token)).body;
-    expect(mine).toMatchObject({ code, joined: 3, counted: 1, earned: 5000, inviteeCoins: 13000, inviterCoins: 5000 });
+    expect(mine).toMatchObject({ code, joined: 1, counted: 1, earned: 5000, inviteeCoins: 13000, inviterCoins: 5000 });
     expect(mine.shareText).toContain(code);
     const panel = (await api("GET", "/admin/referrals", adm.token)).body;
-    expect(panel.rows.filter((r: any) => r.inviter.userId === inviter.id).map((r: any) => r.reason).sort()).toEqual([null, "INVITER_DEVICE", "SAME_DEVICE"].sort());
+    expect(panel.rows.filter((r: any) => r.inviter.userId === inviter.id).length).toBe(1);
 
-    // A referral event board counts only the counted one.
+    // A referral event board ranks the inviter.
     const now = Date.now();
     const config = { page: { headerUrl: null, color: "#08C9D9", description: "", rules: "" }, boards: [{ title: "Top inviters", metric: "REFERRALS", size: 10, rewards: [] }], tasks: [] };
     const made = await api("POST", "/admin/events", adm.token, { title: `Invite week ${now}`, startsAt: new Date(now - 3_600_000).toISOString(), endsAt: new Date(now + 3_600_000).toISOString(), published: true, bannerHome: false, bannerRoom: false, sortOrder: 0, giftCategoryId: null, config });

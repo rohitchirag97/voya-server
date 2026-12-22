@@ -156,6 +156,8 @@ export const users = pgTable(
     banReason: text("ban_reason"), // shown to them when they try to sign in
     // The phone they last used (Android ID, sent by the app on every request): a referral from the inviter's own phone doesn't count.
     deviceId: text("device_id"),
+    // My referral code: 6 random characters, made the first time I open Invite friends; never changes (services/referrals.ts).
+    inviteCode: text("invite_code").unique(),
     lastSeenAt: ts("last_seen_at"), // when their app last connected or went away ("Last seen …"); online is live (isOnline)
     createdAt: createdAt(),
     updatedAt: ts("updated_at").notNull().defaultNow(),

@@ -277,7 +277,7 @@ account.patch("/me/profile", async (c) => {
   const { inviteCode, ...fields } = b;
   const me = c.get("user");
   // A friend's invite code, checked before saving so a wrong one can be fixed (services/referrals.ts).
-  const inviter = inviteCode && (!me.displayName || !me.gender) ? await referrals.inviterFor(me, inviteCode) : null;
+  const inviter = inviteCode && (!me.displayName || !me.gender) ? await referrals.inviterFor(me, inviteCode, c.req.header("X-Device-Id")) : null;
   if (b.hometown === "") fields.hometown = null;
   if (fields.interests) fields.interests = [...new Set(fields.interests)];
   await assertClean(c.get("user"), "NAME", b.displayName);
