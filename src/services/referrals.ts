@@ -113,6 +113,22 @@ export async function claim(tx: Tx, invitee: User, inviter: User, rawDevice: str
 }
 
 // My invite page: my code, what each side gets, and the friends who joined with it.
+// The invite message. *bold* and _italic_ are WhatsApp formatting (shown as plain text elsewhere, still reads fine).
+function shareText(name: string | null, code: string, coins: number, link: string) {
+  return [
+    `🎉 *${name ? `${name} invited you` : "You're invited"} to VoyaLive!*`,
+    "",
+    "Live voice rooms, games and new friends, all in one app.",
+    "",
+    `🎁 *Get ${coins.toLocaleString("en-IN")} free coins* when you join with my invite.`,
+    "",
+    `👉 Install here: ${link}`,
+    "",
+    `🔑 Invite code: *${code}*`,
+    "_Added automatically when you install from the link above._",
+  ].join("\n");
+}
+
 export async function mine(user: User) {
   const s = await getSettings();
   const code = await codeFor(user);
@@ -141,7 +157,7 @@ export async function mine(user: User) {
     joined: t?.joined ?? 0,
     counted: t?.counted ?? 0,
     earned: Number(t?.earned ?? 0),
-    shareText: `Join me on VoyaLive, live voice rooms and fun with friends! Install with this link (or enter my invite code ${code} when you set up your profile) and get ${s.inviteeCoins.toLocaleString("en-IN")} coins free. ${link}`,
+    shareText: shareText(user.displayName, code, s.inviteeCoins, link),
     friends,
   };
 }
