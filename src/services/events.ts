@@ -126,9 +126,10 @@ async function totals(e: Event, c: EventCounting, opts: { limit?: number; userId
       break;
     }
     case "REFERRALS":
-      // Friends who joined with this person's invite code and counted (services/referrals.ts).
+      // Friends who joined with this person's invite code and counted (services/referrals.ts). One-off events also count
+      // referrals from before the start (owner 2026-12-23); repeating events keep fresh scores each period.
       q = sql`select r.inviter_id::text as key ${day("r.created_at")} as day, count(*)::float8 as value from referrals r
-        where r.counted and r.created_at >= ${e.startsAt} and r.created_at < ${to}${peopleFilters(c, "r.inviter_id")}${mine("r.inviter_id")}
+        where r.counted${e.repeat === "NONE" ? sql`` : sql` and r.created_at >= ${e.startsAt}`} and r.created_at < ${to}${peopleFilters(c, "r.inviter_id")}${mine("r.inviter_id")}
         group by 1, 2 order by value desc ${limit}`;
       break;
     case "CP_POINTS": {

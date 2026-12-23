@@ -6436,5 +6436,15 @@ describe("referrals", () => {
     const ev = (await api("GET", `/events/${made.body.id}`, inviter.token)).body;
     expect(ev.boards[0]).toMatchObject({ unit: "friends", mine: { rank: 1, value: 1 } });
     expect(ev.boards[0].rows[0]).toMatchObject({ userId: inviter.id, value: 1 });
+
+    // Started after the referral: a one-off event still counts it, a weekly one starts fresh.
+    await new Promise((r) => setTimeout(r, 50));
+    const later = new Date().toISOString();
+    for (const [repeat, rank] of [["NONE", 1], ["WEEKLY", null]] as const) {
+      const ev2 = await api("POST", "/admin/events", adm.token, { title: `Invite ${repeat} ${now}`, startsAt: later, endsAt: new Date(now + 3_600_000).toISOString(), repeat, published: true, bannerHome: false, bannerRoom: false, sortOrder: 0, giftCategoryId: null, config });
+      expect(ev2.status).toBe(201);
+      const b = (await api("GET", `/events/${ev2.body.id}`, inviter.token)).body.boards[0];
+      expect(b.mine?.rank ?? null).toBe(rank);
+    }
   });
 });
