@@ -3195,8 +3195,8 @@ describe("lucky gifts", () => {
     await setCoins(fan.id, 10_000);
     const send = (body: object, key: string = crypto.randomUUID(), who = fan) => api("POST", `/rooms/${roomId}/gifts`, who.token, body, { "Idempotency-Key": key });
     const clover = { recipientUserId: host.id, giftId: "lucky_clover", quantity: 5 };
-    expect((await send(clover)).status).toBe(403); // games open at Level 5
-    await db.execute(sql`update users set xp = ${xpToReach(5)} where id = ${fan.id}`);
+    expect((await send(clover)).status).toBe(403); // games open at Level 3
+    await db.execute(sql`update users set xp = ${xpToReach(3)} where id = ${fan.id}`);
 
     const key = crypto.randomUUID();
     const r = await send(clover, key);
@@ -5982,7 +5982,7 @@ describe("mahjong tiles", () => {
   test("a spin takes the bet and pays what its steps add up to; too small a bet and not enough coins are refused", async () => {
     const { UNITS_PER_BET } = await import("../src/lib/mahjong");
     const a = await signup("mahja");
-    await db.execute(sql`update users set xp = ${xpToReach(5)} where id = ${a.id}`); // games open at Level 5
+    await db.execute(sql`update users set xp = ${xpToReach(3)} where id = ${a.id}`); // games open at Level 3
     const sa = socketFor(a.token);
     await nextEvent(sa, "connect");
     expect((await emit(sa, "mahjong:join", {})).data).toMatchObject({ minBet: 20, ladder: [1, 2, 3, 5], maxWin: 2000 });
@@ -6012,7 +6012,7 @@ describe("goat dash", () => {
   test("start takes the bet and hops; steps are idempotent; cash out pays once; a hit pays nothing; one open run", async () => {
     const { mult100 } = await import("../src/lib/goat");
     const a = await signup("goata");
-    await db.execute(sql`update users set xp = ${xpToReach(5)} where id = ${a.id}`);
+    await db.execute(sql`update users set xp = ${xpToReach(3)} where id = ${a.id}`);
     const sa = socketFor(a.token);
     await nextEvent(sa, "connect");
     expect((await emit(sa, "goat:join", {})).data).toMatchObject({ run: null, maxBet: 100_000 });

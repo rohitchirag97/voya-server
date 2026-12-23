@@ -27,7 +27,7 @@ export async function assertGamesOn() {
 }
 
 // The coin games (anything you bet coins on) open at this level; the app shows them locked below it.
-export const MIN_GAME_LEVEL = 5;
+export const MIN_GAME_LEVEL = 3;
 export async function assertCanPlay(user: Pick<User, "xp">) {
   await assertGamesOn();
   if (levelOf(user.xp) < MIN_GAME_LEVEL) throw new AppError("GAME_LEVEL", 403, `Upgrade to Level ${MIN_GAME_LEVEL} to unlock games`);
