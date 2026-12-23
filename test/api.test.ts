@@ -6015,6 +6015,23 @@ describe("Cashfree (UPI and cards)", () => {
 });
 
 describe("mahjong tiles", () => {
+  test("below Level 3 games are refused until the level lock is switched off", async () => {
+    const { setGameLevelLock } = await import("../src/services/flags");
+    const a = await signup("mahjlk");
+    const sa = socketFor(a.token);
+    await nextEvent(sa, "connect");
+    await setCoins(a.id, 10_000);
+    expect((await emit(sa, "mahjong:spin", { amount: 100 })).error.code).toBe("GAME_LEVEL");
+    await setGameLevelLock(false, a.id);
+    try {
+      expect((await emit(sa, "mahjong:spin", { amount: 100 })).ok).toBe(true); // Level 0 plays
+      expect((await api("GET", "/me", a.token)).body.gameLevelLock).toBe(false);
+    } finally {
+      await setGameLevelLock(true, a.id);
+    }
+    expect((await emit(sa, "mahjong:spin", { amount: 100 })).error.code).toBe("GAME_LEVEL");
+  });
+
   test("a spin takes the bet and pays what its steps add up to; too small a bet and not enough coins are refused", async () => {
     const { UNITS_PER_BET } = await import("../src/lib/mahjong");
     const a = await signup("mahja");

@@ -17,7 +17,7 @@ import { analytics } from "../services/analytics";
 import { gameProfit, profitQuery } from "../services/gameProfit";
 import * as referrals from "../services/referrals";
 import { purchases, purchasesCsv, purchasesQuery } from "../services/purchases";
-import { freeSongsOn, gamesOn, setFreeSongsOn, setGamesOn, setSongsAutoApproveOn, songsAutoApproveOn } from "../services/flags";
+import { freeSongsOn, gameLevelLockOn, gamesOn, setFreeSongsOn, setGameLevelLock, setGamesOn, setSongsAutoApproveOn, songsAutoApproveOn } from "../services/flags";
 import { coinLedger, coinLedgerCsv, ledgerQuery } from "../services/coinAudit";
 import * as giftAdmin from "../services/giftAdmin";
 import * as songAdmin from "../services/songs";
@@ -239,7 +239,7 @@ admin.get("/admin/game-profit", requirePerm("games.profit"), async (c) => c.json
 // Referrals: the rewards for each side, totals, and the latest invites (with why one didn't count).
 admin.get("/admin/referrals", requirePerm("events.manage"), async (c) => c.json(await referrals.adminList()));
 admin.put("/admin/referrals/settings", requirePerm("events.manage"), async (c) => c.json(await referrals.saveSettings(c.get("user"), await json(c, referrals.referralSettings))));
-admin.get("/admin/features", requirePerm("features.manage"), async (c) => c.json({ games: await gamesOn(), freeSongUpload: await freeSongsOn(), songAutoApprove: await songsAutoApproveOn() }));
+admin.get("/admin/features", requirePerm("features.manage"), async (c) => c.json({ games: await gamesOn(), gameLevelLock: await gameLevelLockOn(), freeSongUpload: await freeSongsOn(), songAutoApprove: await songsAutoApproveOn() }));
 // Song approval: songs users add go into the app at once (on), or wait for staff approval in Karaoke songs (off).
 admin.post("/admin/features/song-approval", requirePerm("features.manage"), async (c) => {
   const { enabled } = await json(c, z.object({ enabled: z.boolean() }));
@@ -253,6 +253,11 @@ admin.post("/admin/features/free-songs", requirePerm("features.manage"), async (
 admin.post("/admin/features/games", requirePerm("features.manage"), async (c) => {
   const { enabled } = await json(c, z.object({ enabled: z.boolean() }));
   return c.json(await setGamesOn(enabled, c.get("user").id));
+});
+// Game level lock: coin games open only from Level 3 (on, the default), or to every level (off).
+admin.post("/admin/features/game-level-lock", requirePerm("features.manage"), async (c) => {
+  const { enabled } = await json(c, z.object({ enabled: z.boolean() }));
+  return c.json(await setGameLevelLock(enabled, c.get("user").id));
 });
 
 // Every coin movement (user wallets or seller wallets), newest first, filtered; format=csv downloads the same rows.

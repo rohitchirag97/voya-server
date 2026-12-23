@@ -1,5 +1,5 @@
 import { teamRoleOf } from "../services/team";
-import { gamesOn } from "../services/flags";
+import { gameLevelLockOn, gamesOn } from "../services/flags";
 import { and, asc, count, desc, eq, inArray, isNull, lt, lte, ne, notInArray, or, sql } from "drizzle-orm";
 import { Hono, type Context, type Next } from "hono";
 import { z } from "zod";
@@ -109,7 +109,7 @@ account.get("/me", async (c) => {
   const u = c.get("user");
   // Sign-in methods are private: only you see your phone and whether Google is linked.
   // Staff also get their role's switches (the panel shows only their menus; the app only their powers).
-  return c.json({ ...publicUser(u), avatarUrl: visibleAvatar(u.avatarUrl, await svipOf(u.id)), phone: u.phone, googleLinked: !!u.googleSub, permissions: await permissionsOf(u), games: await gamesOn(), teamRole: await teamRoleOf(u.id) }); // games: the coin games are switched on; teamRole: approved business team role (My team)
+  return c.json({ ...publicUser(u), avatarUrl: visibleAvatar(u.avatarUrl, await svipOf(u.id)), phone: u.phone, googleLinked: !!u.googleSub, permissions: await permissionsOf(u), games: await gamesOn(), gameLevelLock: await gameLevelLockOn(), teamRole: await teamRoleOf(u.id) }); // games: the coin games are switched on; teamRole: approved business team role (My team)
 });
 
 // Staff roles' names, colours and whether they show the official tick (the app draws staff ticks from this).

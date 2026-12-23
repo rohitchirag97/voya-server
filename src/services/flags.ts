@@ -13,14 +13,20 @@ export const GAMES = "games";
 // shortcut: cached per process (cleared on every change made here), so with several server instances a switch takes
 // up to CACHE_MS to reach the others; move to a shared cache or pub/sub before scaling out.
 const CACHE_MS = 30_000;
-let cache: { at: number; games: boolean } | null = null;
+// "games.anyLevel": games open to every level. Off (no row, the default) keeps the Level lock below.
+export const GAMES_ANY_LEVEL = "games.anyLevel";
+let cache: { at: number; games: boolean; anyLevel: boolean } | null = null;
 
-export async function gamesOn() {
-  if (cache && Date.now() - cache.at < CACHE_MS) return cache.games;
-  const [row] = await db.select({ enabled: featureFlags.enabled }).from(featureFlags).where(eq(featureFlags.key, GAMES));
-  cache = { at: Date.now(), games: !!row?.enabled };
-  return cache.games;
+async function cached() {
+  if (cache && Date.now() - cache.at < CACHE_MS) return cache;
+  const rows = await db.select({ key: featureFlags.key, enabled: featureFlags.enabled }).from(featureFlags);
+  const on = (k: string) => !!rows.find((r) => r.key === k)?.enabled;
+  cache = { at: Date.now(), games: on(GAMES), anyLevel: on(GAMES_ANY_LEVEL) };
+  return cache;
 }
+export const gamesOn = async () => (await cached()).games;
+// The games are locked below MIN_GAME_LEVEL (the panel switch can open them to every level).
+export const gameLevelLockOn = async () => !(await cached()).anyLevel;
 
 export async function assertGamesOn() {
   if (!(await gamesOn())) throw new AppError("GAMES_OFF", 403, "Games aren't available right now");
@@ -30,7 +36,7 @@ export async function assertGamesOn() {
 export const MIN_GAME_LEVEL = 3;
 export async function assertCanPlay(user: Pick<User, "xp">) {
   await assertGamesOn();
-  if (levelOf(user.xp) < MIN_GAME_LEVEL) throw new AppError("GAME_LEVEL", 403, `Upgrade to Level ${MIN_GAME_LEVEL} to unlock games`);
+  if ((await gameLevelLockOn()) && levelOf(user.xp) < MIN_GAME_LEVEL) throw new AppError("GAME_LEVEL", 403, `Upgrade to Level ${MIN_GAME_LEVEL} to unlock games`);
 }
 
 export async function setGamesOn(enabled: boolean, by: string) {
@@ -39,8 +45,18 @@ export async function setGamesOn(enabled: boolean, by: string) {
     .values({ key: GAMES, enabled, updatedBy: by })
     .onConflictDoUpdate({ target: featureFlags.key, set: { enabled, updatedBy: by, updatedAt: new Date() } });
   cache = null;
-  io.emit("app:games", { enabled }); // open apps show or hide the games right away
+  io.emit("app:games", { enabled, levelLock: await gameLevelLockOn() }); // open apps show or hide the games right away
   return { games: enabled };
+}
+
+export async function setGameLevelLock(locked: boolean, by: string) {
+  await db
+    .insert(featureFlags)
+    .values({ key: GAMES_ANY_LEVEL, enabled: !locked, updatedBy: by })
+    .onConflictDoUpdate({ target: featureFlags.key, set: { enabled: !locked, updatedBy: by, updatedAt: new Date() } });
+  cache = null;
+  io.emit("app:games", { enabled: await gamesOn(), levelLock: locked }); // open apps lock or unlock the tiles right away
+  return { gameLevelLock: locked };
 }
 
 // "songs.freeUpload": every user may add karaoke songs on the website's Add songs page, not only song uploaders.
