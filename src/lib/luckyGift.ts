@@ -1,4 +1,5 @@
 import { randomInt } from "node:crypto";
+import { sql } from "drizzle-orm";
 
 // Lucky gift odds: every gift sent (each piece, to each person) rolls once. [multiplier, chance per 1,000,000].
 // Payback = sum(mult × chance) / 1,000,000 = 90%. Wins something about 1 roll in 3.5; ×1000 is 1 in 20,000.
@@ -14,8 +15,14 @@ export const LUCKY_TABLE: readonly (readonly [number, number])[] = [
   [1, 100_000],
 ];
 export const LUCKY_TOP = 1000;
-// Share of a lucky send's cost that counts as the sender's contribution (profile and Top senders). The receiver gets nothing.
-export const LUCKY_CONTRIBUTION = 0.03;
+// Share of a lucky send's cost that counts like a normal gift (2026-12-23; 3% for the sender only before): the sender's
+// contribution, and, split evenly between the receivers, their charisma and diamonds (salary). PK, CP, family points,
+// light-ups and room levels still skip lucky gifts.
+export const LUCKY_CONTRIBUTION = 0.1;
+// Each receiver's part of every lucky send: one row per (send, receiver), coins = their share of LUCKY_CONTRIBUTION.
+export const luckyReceipts = sql`(select unnest(recipient_ids) as recipient_id, sender_id, room_id, created_at,
+  floor(cost * ${LUCKY_CONTRIBUTION}::numeric / cardinality(recipient_ids))::float8 as coins from lucky_gift_sends)`;
+export const luckyShare = (cost: number, receivers: number) => Math.floor((cost * LUCKY_CONTRIBUTION) / receivers);
 
 export function rollLucky(rolls: number, rand: (max: number) => number = randomInt) {
   let sum = 0;

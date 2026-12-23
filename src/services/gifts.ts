@@ -12,7 +12,7 @@ import { awardGift } from "./cp";
 import { afterMemberGift } from "./familyLevels";
 import { creditGifts } from "./diamonds";
 import { assertCanPlay, gamesOn } from "./flags";
-import { LUCKY_CONTRIBUTION, LUCKY_TOP, rollLucky } from "../lib/luckyGift";
+import { LUCKY_CONTRIBUTION, LUCKY_TOP, luckyReceipts, luckyShare, rollLucky } from "../lib/luckyGift";
 import { unionAll } from "drizzle-orm/pg-core";
 import { giftCoins as karaokeCoins } from "./karaoke";
 
@@ -160,8 +160,9 @@ async function announceLightUps(roomId: string, sender: User, gift: { id: string
   }
 }
 
-// Lucky gifts: charged like any gift, but recorded only in lucky_gift_sends, so nothing counts for the receiver or the
-// sender (no diamonds, charisma, PK, CP, family points, light-ups), except 3% of the cost as the sender's contribution. Each piece to each person rolls once and
+// Lucky gifts: charged like any gift, but recorded only in lucky_gift_sends, so no PK, CP, family points or light-ups.
+// LUCKY_CONTRIBUTION (10%) of the cost counts as the sender's contribution and, split between the receivers, as their
+// charisma and diamonds (into a host's salary pool like any gift). Each piece to each person rolls once and
 // the sender wins back price × multiplier (lib/luckyGift.ts, 90% payback). Runs inside the send's transaction.
 type Gift = typeof giftCatalog.$inferSelect;
 type LuckyPlay = typeof luckyGiftSends.$inferSelect;
@@ -184,6 +185,9 @@ async function playLucky(tx: Tx, sender: User, roomId: string, gift: Gift, quant
       .where(eq(walletAccounts.userId, sender.id));
     await tx.insert(walletLedger).values({ userId: sender.id, entryType: "LUCKY_GIFT_WIN", amount: win, referenceType: "LUCKY_GIFT", referenceId: play!.id });
   }
+  const [room] = await tx.select({ kind: rooms.kind }).from(rooms).where(eq(rooms.id, roomId));
+  const share = luckyShare(cost, recipientIds.length);
+  await creditGifts(tx, recipientIds.map((recipientId) => ({ id: play!.id, recipientId, coinsDebited: share })), room!.kind);
   return { play: play!, balance: await getBalanceTx(tx, sender.id) };
 }
 
@@ -212,7 +216,10 @@ async function announceLucky(sender: User, roomId: string, gift: Gift, play: Luc
   if (play.best === LUCKY_TOP)
     io.emit("game:bigwin", { userId: sender.id, displayName: sender.displayName, avatarUrl: sender.avatarUrl, game: "lucky", amount: play.win, at: new Date() });
 }
-const luckyResult = (play: LuckyPlay, balance: number) => ({ lucky: { win: play.win, best: play.best }, balance, replayed: false });
+const luckyResult = async (play: LuckyPlay, balance: number) => {
+  await refreshCharisma(play.roomId).catch(() => {}); // receivers' share counts on their seats; never fails the gift
+  return { lucky: { win: play.win, best: play.best }, balance, replayed: false };
+};
 
 export async function sendGiftToAllSeated(sender: User, roomId: string, input: GiftAllInput, idempotencyKey: string | undefined) {
   if (!idempotencyKey || idempotencyKey.length > 64) throw new AppError("IDEMPOTENCY_KEY_REQUIRED", 400);
@@ -433,7 +440,8 @@ export async function sendGift(sender: User, roomId: string, input: GiftInput, i
 }
 
 // This week's gift totals for a profile card (Monday 00:00 to Sunday 23:59, India time; resets every Monday).
-// contribution = coins spent on gifts sent (plus 3% of lucky gifts); charisma = coins' worth of gifts received.
+// contribution = coins spent on gifts sent (plus 10% of lucky gifts); charisma = coins' worth of gifts received (plus
+// each receiver's share of 10% of lucky gifts).
 const IST = sql.raw(`'Asia/Kolkata'`);
 const weekStart = sql`(date_trunc('week', now() at time zone ${IST}) at time zone ${IST})`;
 export async function weeklyGiftStats(userId: string) {
@@ -443,7 +451,8 @@ export async function weeklyGiftStats(userId: string) {
   const { rows } = await db.execute<{ contribution: string; charisma: string; ends_at: Date }>(sql`select
     ${sum(giftTransactions.senderId)} + (select floor(coalesce(sum(${luckyGiftSends.cost}), 0) * ${LUCKY_CONTRIBUTION}::numeric) from ${luckyGiftSends}
       where ${luckyGiftSends.senderId} = ${userId} and ${luckyGiftSends.createdAt} >= ${weekStart}) as contribution,
-    ${sum(giftTransactions.recipientId)} as charisma,
+    ${sum(giftTransactions.recipientId)} + (select coalesce(sum(l.coins), 0) from ${luckyReceipts} l
+      where l.recipient_id = ${userId} and l.created_at >= ${weekStart}) as charisma,
     ((date_trunc('week', now() at time zone ${IST}) + interval '1 week') at time zone ${IST}) as ends_at`);
   const r = rows[0]!;
   return { contribution: Number(r.contribution), charisma: Number(r.charisma), endsAt: new Date(r.ends_at) };
@@ -495,15 +504,21 @@ export type RankPeriod = "day" | "week" | "month";
 export async function rankings(o: { by: "senders" | "receivers"; period: RankPeriod; roomId?: string; meId?: string; limit?: number }) {
   const since = sql`(date_trunc(${o.period}, now() at time zone ${IST}) at time zone ${IST})`;
   const gifts = db
-    .select({ id: sql<string>`${o.by === "senders" ? giftTransactions.senderId : giftTransactions.recipientId}`.as("g_id"), coins: sql<number>`${giftTransactions.coinsDebited}::numeric`.as("g_coins"), roomId: giftTransactions.roomId, at: giftTransactions.createdAt })
+    .select({ id: sql<string>`${o.by === "senders" ? giftTransactions.senderId : giftTransactions.recipientId}`.as("g_id"), coins: sql<number>`${giftTransactions.coinsDebited}::numeric`.as("g_coins"), roomId: sql<string>`${giftTransactions.roomId}`.as("g_room"), at: sql<Date>`${giftTransactions.createdAt}`.as("g_at") })
     .from(giftTransactions)
     .where(and(eq(giftTransactions.status, "SETTLED"), gte(giftTransactions.createdAt, since)));
-  // Senders also get LUCKY_CONTRIBUTION of what they spent on lucky gifts (receivers get nothing for them).
-  const lucky = db
-    .select({ id: sql<string>`${luckyGiftSends.senderId}`.as("g_id"), coins: sql<number>`${luckyGiftSends.cost} * ${LUCKY_CONTRIBUTION}::numeric`.as("g_coins"), roomId: luckyGiftSends.roomId, at: luckyGiftSends.createdAt })
-    .from(luckyGiftSends)
-    .where(gte(luckyGiftSends.createdAt, since));
-  const g = (o.by === "senders" ? unionAll(gifts, lucky) : gifts).as("gs");
+  // Lucky gifts count LUCKY_CONTRIBUTION of their cost: all of it for the sender, split evenly between the receivers.
+  const lucky =
+    o.by === "senders"
+      ? db
+          .select({ id: sql<string>`${luckyGiftSends.senderId}`.as("g_id"), coins: sql<number>`${luckyGiftSends.cost} * ${LUCKY_CONTRIBUTION}::numeric`.as("g_coins"), roomId: sql<string>`${luckyGiftSends.roomId}`.as("g_room"), at: sql<Date>`${luckyGiftSends.createdAt}`.as("g_at") })
+          .from(luckyGiftSends)
+          .where(gte(luckyGiftSends.createdAt, since))
+      : db
+          .select({ id: sql<string>`l.recipient_id`.as("g_id"), coins: sql<number>`l.coins::numeric`.as("g_coins"), roomId: sql<string>`l.room_id`.as("g_room"), at: sql<Date>`l.created_at`.as("g_at") })
+          .from(sql`${luckyReceipts} l`)
+          .where(sql`l.created_at >= ${since}`);
+  const g = unionAll(gifts, lucky).as("gs");
   const coins = sql<number>`floor(sum(${g.coins}))::float8`.mapWith(Number);
   const inRoom = o.roomId ? eq(g.roomId, o.roomId) : undefined;
   const rows = await db

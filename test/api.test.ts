@@ -2868,6 +2868,11 @@ describe("charisma counter", () => {
     expect((await gift("chai", 2, "c-1")).status).toBe(200); // 2 × 1,000 coins
     expect((await live).charisma.totals).toEqual({ [host.id]: 2000 });
     expect((await api("GET", `/rooms/${roomId}`, fan.token)).body.charisma.totals).toEqual({ [host.id]: 2000 });
+    // A lucky gift adds 10% of its cost: 10 clovers = 100 coins -> 10.
+    await db.execute(sql`update users set xp = ${xpToReach(3)} where id = ${fan.id}`);
+    const lucky = nextEvent(sf, "room:charisma");
+    expect((await gift("lucky_clover", 10, "c-lucky")).status).toBe(200);
+    expect((await lucky).charisma.totals).toEqual({ [host.id]: 2010 });
 
     // Starting again (Reset) restarts from zero for everyone; stopping turns it off.
     const reset = nextEvent(sf, "room:charisma");
@@ -3189,7 +3194,7 @@ describe("lucky gifts", () => {
     expect(rollLucky(n).sum / n).toBeLessThan(0.94);
   });
 
-  test("the sender pays and may win; nothing counts for the receiver; retries replay", async () => {
+  test("the sender pays and may win; 10% counts for both sides; retries replay", async () => {
     const { host, roomId } = await liveRoom();
     const fan = await joined(roomId, "lkfan");
     await setCoins(fan.id, 10_000);
@@ -3209,16 +3214,20 @@ describe("lucky gifts", () => {
     const ledger = (await db.execute<{ t: string; a: number }>(sql`select entry_type as t, amount::int as a from wallet_ledger where user_id = ${fan.id} and reference_type = 'LUCKY_GIFT' order by id`)).rows;
     expect(ledger).toEqual(win ? [{ t: "LUCKY_GIFT_BET", a: -50 }, { t: "LUCKY_GIFT_WIN", a: win }] : [{ t: "LUCKY_GIFT_BET", a: -50 }]);
 
-    // Nothing counted for the receiver: no gift transaction, no receiver ranking, no diamonds.
+    // 10% of the cost counts like a normal gift: the receiver's charisma and diamonds, the sender's contribution.
+    // Still no gift transaction, so PK, CP, family points and light-ups skip it.
     expect((await db.execute(sql`select 1 from gift_transactions where sender_id = ${fan.id}`)).rows.length).toBe(0);
-    expect((await api("GET", `/rankings?by=receivers&period=day&roomId=${roomId}`, host.token)).body.rows).toEqual([]);
-    // The sender's contribution gets 3% of the cost: 50 + 950 = 1,000 spent -> 30.
-    expect((await send({ ...clover, quantity: 95 })).status).toBe(200);
+    const receivers = async () => (await api("GET", `/rankings?by=receivers&period=day&roomId=${roomId}`, host.token)).body.rows.map((r: any) => [r.userId, r.coins]);
+    expect(await receivers()).toEqual([[host.id, 5]]); // 10% of 50
+    expect((await send({ ...clover, quantity: 95 })).status).toBe(200); // 50 + 950 = 1,000 spent -> 100
     const senders = (await api("GET", `/rankings?by=senders&period=day&roomId=${roomId}`, fan.token)).body;
-    expect(senders.rows.map((r: any) => [r.userId, r.coins])).toEqual([[fan.id, 30]]);
-    expect(senders.me).toEqual({ rank: 1, coins: 30 });
-    expect((await api("GET", `/users/${fan.id}`, host.token)).body.week.contribution).toBe(30);
-    expect((await db.execute(sql`select 1 from diamond_ledger where user_id = ${host.id}`)).rows.length).toBe(0);
+    expect(senders.rows.map((r: any) => [r.userId, r.coins])).toEqual([[fan.id, 100]]);
+    expect(senders.me).toEqual({ rank: 1, coins: 100 });
+    expect(await receivers()).toEqual([[host.id, 100]]);
+    const week = (await api("GET", `/users/${fan.id}`, host.token)).body.week;
+    expect(week.contribution).toBe(100);
+    expect((await api("GET", `/users/${host.id}`, fan.token)).body.week.charisma).toBe(100);
+    expect((await api("GET", "/wallet/diamonds", host.token)).body.balance).toBe(3 + 66); // 70% of 5 and of 95, rounded down
 
     expect((await send({ ...clover, fromBag: true })).status).toBe(400);
     expect((await api("GET", "/gifts", fan.token)).body.find((g: any) => g.id === "lucky_clover")).toMatchObject({ lucky: true, coinPrice: 10 });

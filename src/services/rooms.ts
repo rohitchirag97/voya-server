@@ -7,6 +7,7 @@ import { AppError } from "../lib/errors";
 import { can } from "./roles";
 import { SEAT_LAYOUTS, seatPositions, type SeatCount } from "../lib/layout";
 import { rateLimit } from "../lib/rateLimit";
+import { luckyReceipts } from "../lib/luckyGift";
 import { MAX_MINUTES_PER_VISIT, POINTS_PER_LISTENER_MINUTE, roomLevel } from "../lib/roomLevels";
 import { generateToken04, roomPrivilege } from "../lib/zegoToken";
 import { assertCanParticipate } from "./auth";
@@ -268,12 +269,24 @@ async function assertCanEnter(user: User, room: Room, password: string | undefin
 // latest: when each last received a gift (ms), so a tie for the top goes to whoever got a gift last.
 async function charismaState(roomId: string, startedAt: Date | null) {
   if (!startedAt) return null;
-  const rows = await db
+  const gifts = await db
     .select({ userId: giftTransactions.recipientId, coins: sql<number>`sum(${giftTransactions.coinsDebited})::float8`, latest: sql<number>`(extract(epoch from max(${giftTransactions.createdAt})) * 1000)::float8` })
     .from(giftTransactions)
     .innerJoin(roomSeats, and(eq(roomSeats.roomId, roomId), eq(roomSeats.occupantUserId, giftTransactions.recipientId)))
     .where(and(eq(giftTransactions.roomId, roomId), gte(giftTransactions.createdAt, startedAt), gte(giftTransactions.createdAt, roomSeats.assignedAt)))
     .groupBy(giftTransactions.recipientId);
+  // Each receiver's share of lucky gifts counts too (LUCKY_CONTRIBUTION).
+  const { rows: lucky } = await db.execute<{ userId: string; coins: number; latest: number }>(sql`
+    select l.recipient_id as "userId", sum(l.coins)::float8 as coins, (extract(epoch from max(l.created_at)) * 1000)::float8 as latest
+    from ${luckyReceipts} l join ${roomSeats} s on s.room_id = ${roomId} and s.occupant_user_id = l.recipient_id
+    where l.room_id = ${roomId} and l.created_at >= ${startedAt} and l.created_at >= s.assigned_at group by 1`);
+  const rows = Object.values(
+    [...gifts, ...lucky].reduce<Record<string, { userId: string; coins: number; latest: number }>>((m, r) => {
+      const t = m[r.userId] ?? { userId: r.userId, coins: 0, latest: 0 };
+      m[r.userId] = { userId: r.userId, coins: t.coins + Number(r.coins), latest: Math.max(t.latest, Number(r.latest)) };
+      return m;
+    }, {}),
+  );
   return {
     startedAt,
     totals: Object.fromEntries(rows.map((r) => [r.userId, r.coins])) as Record<string, number>,
@@ -296,7 +309,17 @@ export async function charismaContributors(roomId: string, userId: string) {
     .groupBy(users.id)
     .orderBy(desc(coins), desc(sql`max(${giftTransactions.createdAt})`))
     .limit(50);
-  return { total: contributors.reduce((t, c) => t + c.coins, 0), contributors };
+  const { rows: lucky } = await db.execute<{ userId: string; coins: number }>(sql`
+    select l.sender_id as "userId", sum(l.coins)::float8 as coins from ${luckyReceipts} l
+    where l.room_id = ${roomId} and l.recipient_id = ${userId} and l.created_at >= ${room.charismaStartedAt} and l.created_at >= ${seat.assignedAt} group by 1`);
+  for (const l of lucky) {
+    const c = contributors.find((x) => x.userId === l.userId);
+    if (c) c.coins += Number(l.coins);
+  }
+  // shortcut: a lucky-only sender isn't listed here (their coins are in the total); list them if people ask.
+  const total = contributors.reduce((t, c) => t + c.coins, 0) + lucky.filter((l) => !contributors.some((c) => c.userId === l.userId)).reduce((t, l) => t + Number(l.coins), 0);
+  contributors.sort((a, b) => b.coins - a.coins);
+  return { total, contributors };
 }
 
 // Owner and admins switch it on (from zero) or off; on while already on resets it to zero. Everyone in the room sees
