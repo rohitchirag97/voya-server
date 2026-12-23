@@ -17,6 +17,26 @@
       "anchor": 168,
       "scale": 1.15,
       "lift": -0.05
+    },
+    {
+      "id": "viking-helmet",
+      "name": "Viking helmet",
+      "kind": "deepar",
+      "url": "/games/stickers/viking-helmet.deepar",
+      "thumb": "/games/stickers/viking-helmet-thumb.png",
+      "anchor": 0,
+      "scale": 0,
+      "lift": 0
+    },
+    {
+      "id": "devil-horns",
+      "name": "Devil horns",
+      "kind": "deepar",
+      "url": "/games/stickers/devil-horns.deepar",
+      "thumb": "/games/stickers/devil-horns-thumb.png",
+      "anchor": 0,
+      "scale": 0,
+      "lift": 0
     }
   ]
 }
