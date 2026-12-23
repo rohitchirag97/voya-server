@@ -352,24 +352,24 @@ describe("svip", () => {
           + ${when === "this" ? sql`interval '1 minute'` : when === "last" ? sql`interval '-1 day'` : sql`interval '-40 days'`})`);
 
   test("a month's recharges set the tier, and it's kept through the next month; nine tiers", async () => {
-    // Tiers are coins recharged this month: SVIP1 3,00,000 … SVIP9 5,00,00,000 (₹3,000 … ₹5,00,000 at ₹1 = 100 coins).
-    expect([2_99_999, 3_00_000, 7_99_999, 8_00_000, 1_00_00_000, 3_50_00_000, 5_00_00_000, 9_99_99_999].map(tierFor)).toEqual([0, 1, 1, 2, 6, 8, 9, 9]); // SVIP9 is the top
+    // Tiers are coins recharged this month: SVIP1 2,00,000 … SVIP9 3,50,00,000 (₹2,000 … ₹3,50,000 at ₹1 = 100 coins).
+    expect([1_99_999, 2_00_000, 3_99_999, 4_00_000, 50_00_000, 1_85_00_000, 3_49_99_999, 3_50_00_000, 9_99_99_999].map(tierFor)).toEqual([0, 1, 1, 2, 6, 8, 8, 9, 9]); // SVIP9 is the top
     const a = await signup("sva");
-    expect((await api("GET", "/me/svip", a.token)).body).toMatchObject({ tier: 0, validUntil: null, next: { tier: 1, remaining: 3_00_000 } });
+    expect((await api("GET", "/me/svip", a.token)).body).toMatchObject({ tier: 0, validUntil: null, next: { tier: 1, remaining: 2_00_000 } });
 
     await paid(a.id, 2_50_000, "older"); // two months back, however big, doesn't count
     expect((await api("GET", "/me/svip", a.token)).body).toMatchObject({ tier: 0, thisMonthCoins: 0 });
     // Last month's tier carries on through this month, and the page says what keeps it.
     const k = await signup("svkeep");
-    await paid(k.id, 15_000, "last"); // SVIP3
+    await paid(k.id, 7_500, "last"); // SVIP3
     const kept = (await api("GET", "/me/svip", k.token)).body;
-    expect(kept).toMatchObject({ tier: 3, thisMonthCoins: 0, keep: { tier: 3, remaining: 15_00_000 } });
+    expect(kept).toMatchObject({ tier: 3, thisMonthCoins: 0, keep: { tier: 3, remaining: 7_50_000 } });
     expect((await api("GET", `/users/${k.id}`, a.token)).body.svip).toBe(3);
     const istMonth = (iso: string) => new Date(new Date(iso).getTime() + 5.5 * 3600_000).getUTCMonth();
     expect(istMonth(kept.validUntil)).toBe((istMonth(new Date().toISOString()) + 1) % 12); // the 1st of next month
-    await paid(a.id, 6_000, "this");
-    expect((await api("GET", "/me/svip", a.token)).body).toMatchObject({ tier: 1, thisMonthCoins: 6_00_000, next: { tier: 2, remaining: 2_00_000 } });
-    await paid(a.id, 24_000, "this"); // ₹30,000 this month → SVIP4
+    await paid(a.id, 3_000, "this");
+    expect((await api("GET", "/me/svip", a.token)).body).toMatchObject({ tier: 1, thisMonthCoins: 3_00_000, next: { tier: 2, remaining: 1_00_000 } });
+    await paid(a.id, 11_000, "this"); // ₹14,000 this month → SVIP4
     const up = (await api("GET", "/me/svip", a.token)).body;
     expect(up.tier).toBe(4);
     // Active until the end of next month (00:00 on the 1st after it, India time).
@@ -405,7 +405,7 @@ describe("svip", () => {
     );
     expect(items.map((x: any) => x.id)).toContain("svip9_frame");
     expect((await api("PATCH", "/me/cosmetics", a.token, { avatarFrameId: "svip3_frame" })).body.error.code).toBe("SVIP_REQUIRED");
-    await paid(a.id, 15_000, "this"); // SVIP3
+    await paid(a.id, 7_500, "this"); // SVIP3
     expect((await api("PATCH", "/me/cosmetics", a.token, { avatarFrameId: "svip3_frame", chatBubbleId: "svip2_bubble" })).status).toBe(200);
     expect((await api("PATCH", "/me/cosmetics", a.token, { avatarFrameId: "svip4_frame" })).body.error.code).toBe("SVIP_REQUIRED");
     expect((await api("GET", `/users/${a.id}`, b.token)).body.avatarFrame).toMatchObject({ id: "svip3_frame", svga: "games/fx/svip/v2/frame/3.svga?v=2" });
@@ -423,7 +423,7 @@ describe("svip", () => {
     await new Promise<void>((r) => s.once("connect", () => r()));
     const got: any[] = [];
     s.on("app:announce", (a) => got.push(a));
-    await paid(u.id, 2_500, "this"); // 2,50,000 coins so far; the ₹700 package (56,000 coins) crosses 3,00,000 → SVIP1
+    await paid(u.id, 1_500, "this"); // 1,50,000 coins so far; the ₹700 package (56,000 coins) crosses 2,00,000 → SVIP1
     expect((await api("POST", "/wallet/recharge", u.token, { packageId: "coins_70000" }, { "Idempotency-Key": crypto.randomUUID() })).status).toBe(200);
     await Bun.sleep(300);
     expect(got).toEqual(
@@ -443,14 +443,14 @@ describe("svip", () => {
     const owner = await signup("svo");
     const seen = await signup("svseen");
     const ghost = await signup("svghost");
-    await paid(ghost.id, 30_000, "this"); // SVIP4
+    await paid(ghost.id, 14_000, "this"); // SVIP4
     await api("GET", `/users/${owner.id}`, seen.token);
     await api("GET", `/users/${owner.id}`, ghost.token);
     expect((await api("GET", `/users/${owner.id}`, owner.token)).body.visitors).toBe(1);
 
     const { host, roomId } = await liveRoom();
     const vip = await signup("svvip");
-    await paid(vip.id, 60_000, "this"); // SVIP5
+    await paid(vip.id, 26_000, "this"); // SVIP5
     expect((await api("POST", `/rooms/${roomId}/join`, vip.token)).status).toBe(200);
     const plain = await joined(roomId, "svplain");
     const notices = (await api("GET", `/rooms/${roomId}/messages?limit=50`, host.token)).body.messages.filter((m: any) => m.payload?.kind === "JOIN");
@@ -458,7 +458,7 @@ describe("svip", () => {
 
     expect((await api("POST", `/rooms/${roomId}/participants/${vip.id}/mute`, host.token, { muted: true })).body.error.code).toBe("SVIP_PROTECTED");
     expect((await api("POST", `/rooms/${roomId}/participants/${vip.id}/remove`, host.token)).body.error.code).toBe("SVIP_PROTECTED");
-    await paid(host.id, 1_00_000, "this"); // an SVIP6 owner can't either
+    await paid(host.id, 50_000, "this"); // an SVIP6 owner can't either
     expect((await api("POST", `/rooms/${roomId}/participants/${vip.id}/remove`, host.token)).body.error.code).toBe("SVIP_PROTECTED");
   });
 });
@@ -504,7 +504,7 @@ describe("svip privacy perks", () => {
   test("entrance off: no entry effect for anyone, and the app is told not to play the SVIP one", async () => {
     const { roomId } = await liveRoom();
     const vip = await signup("pquiet");
-    await coins(vip.id, 5_00_000); // SVIP1: has an entrance
+    await coins(vip.id, 3_00_000); // SVIP1: has an entrance
     expect((await api("PATCH", "/me/style", vip.token, { showEntrance: false })).body.showEntrance).toBe(false);
     expect((await api("POST", `/rooms/${roomId}/join`, vip.token)).body.entryFx).toBeNull();
     expect((await api("GET", `/users/${vip.id}`, vip.token)).body.showEntrance).toBe(false);
@@ -513,7 +513,7 @@ describe("svip privacy perks", () => {
   test("full-screen entrance off: the banner still plays, the app is told to skip the full-screen one", async () => {
     const a = await liveRoom();
     const vip = await signup("pfull");
-    await coins(vip.id, 5_00_000);
+    await coins(vip.id, 3_00_000);
     expect((await api("POST", `/rooms/${a.roomId}/join`, vip.token)).body.noFullEntry).toBeUndefined(); // on by default
     expect((await api("PATCH", "/me/style", vip.token, { showFullEntrance: false })).body.showFullEntrance).toBe(false);
     const b = await liveRoom();

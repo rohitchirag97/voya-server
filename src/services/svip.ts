@@ -6,17 +6,17 @@ import { AppError, toSafeError } from "../lib/errors";
 
 // SVIP: tier from the coins recharged (app or coin seller) in a calendar month (India time), kept until the end of the
 // next month. Perk minimums: see SVIP_PERKS.
-// Nine tiers (re-spread 2026-12-16 when the SVIP1-9 designs arrived); existing members may land a tier higher.
+// Nine tiers, ₹2,000 to ₹3,50,000 at an even ratio (re-spread 2026-12-23, was ₹3,000 to ₹5,00,000); lowering them can only lift members a tier.
 export const SVIP_TIERS = [
-  { tier: 1, coins: 3_00_000 }, // ₹3,000 at ₹1 = 100 coins
-  { tier: 2, coins: 8_00_000 },
-  { tier: 3, coins: 15_00_000 },
-  { tier: 4, coins: 30_00_000 },
-  { tier: 5, coins: 60_00_000 },
-  { tier: 6, coins: 1_00_00_000 },
-  { tier: 7, coins: 2_00_00_000 },
-  { tier: 8, coins: 3_50_00_000 },
-  { tier: 9, coins: 5_00_00_000 },
+  { tier: 1, coins: 2_00_000 }, // ₹2,000 at ₹1 = 100 coins; each tier about ×1.9 the last
+  { tier: 2, coins: 4_00_000 }, // ₹4,000
+  { tier: 3, coins: 7_50_000 }, // ₹7,500
+  { tier: 4, coins: 14_00_000 }, // ₹14,000
+  { tier: 5, coins: 26_00_000 }, // ₹26,000
+  { tier: 6, coins: 50_00_000 }, // ₹50,000
+  { tier: 7, coins: 95_00_000 }, // ₹95,000
+  { tier: 8, coins: 1_85_00_000 }, // ₹1,85,000
+  { tier: 9, coins: 3_50_00_000 }, // ₹3,50,000
 ] as const;
 export const TOP_TIER = SVIP_TIERS.at(-1)!.tier;
 
