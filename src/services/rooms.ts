@@ -427,7 +427,7 @@ export async function refreshPk(roomId: string) {
 
 // ---------- room rank & heart level ----------
 // Rank: this week's gift coins received in the room vs every other room (Monday 00:00 India time; null = no gifts yet).
-// Heart level: lifetime gift coins received in the room.
+// Heart level: lifetime gift coins received in the room, plus an official room's bonus points.
 export const HEART_LEVELS = [0, 100_000, 1_000_000, 5_000_000, 20_000_000, 100_000_000, 500_000_000, 2_000_000_000, 5_000_000_000, 10_000_000_000];
 const IST = sql.raw(`'Asia/Kolkata'`);
 export async function roomStats(roomId: string) {
@@ -442,7 +442,8 @@ export async function roomStats(roomId: string) {
       coalesce((select coins from weekly where room_id = ${roomId}), 0) as week,
       case when exists (select 1 from weekly where room_id = ${roomId})
         then (select 1 + count(*) from weekly where coins > (select coins from weekly where room_id = ${roomId})) end as rank,
-      (select coalesce(sum(${giftTransactions.coinsDebited}), 0) from ${giftTransactions} where ${giftTransactions.roomId} = ${roomId}) as lifetime,
+      (select coalesce(sum(${giftTransactions.coinsDebited}), 0) from ${giftTransactions} where ${giftTransactions.roomId} = ${roomId})
+        + (select ${rooms.bonusPoints} from ${rooms} where ${rooms.id} = ${roomId}) as lifetime,
       ((date_trunc('week', now() at time zone ${IST}) + interval '1 week') at time zone ${IST}) as ends_at`);
   const r = rows[0]!;
   const lifetime = Number(r.lifetime);

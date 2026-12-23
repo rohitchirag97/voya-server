@@ -4212,6 +4212,7 @@ describe("Room levels", () => {
     const { host, roomId } = await liveRoom();
     await db.execute(sql`update rooms set bonus_points = 200000000 where id = ${roomId}`);
     expect((await api("GET", `/rooms/${roomId}`, host.token)).body.level).toMatchObject({ level: 6, adminLimit: 15, next: null });
+    expect((await api("GET", `/rooms/${roomId}/stats`, host.token)).body.heart.level).toBe(6); // the top-bar chip too
   });
 });
 
