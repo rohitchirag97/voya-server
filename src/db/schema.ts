@@ -211,6 +211,8 @@ export const rooms = pgTable(
     createdAt: createdAt(),
     startedAt: ts("started_at"),
     endedAt: ts("ended_at"),
+    // Room level points given by an admin (official rooms), added to the earned ones; set by SQL.
+    bonusPoints: bigint("bonus_points", { mode: "number" }).notNull().default(0),
     // Charisma counter: while set, each person's charisma = coins of gifts they received in this room since then. null = off.
     charismaStartedAt: ts("charisma_started_at"),
     // Running PK 1v1 battle between two seated people (null = none). Scores = gift coins each receives in this room in [startedAt, endsAt).

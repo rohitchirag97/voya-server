@@ -4207,6 +4207,12 @@ describe("Room levels", () => {
     expect(lvl.points).toBeGreaterThanOrEqual(50_400);
     expect((await api("POST", `/rooms/${roomId}/admins/${people[3]!.id}`, host.token)).status).toBe(200);
   });
+
+  test("an official room's bonus points lift it to the top level", async () => {
+    const { host, roomId } = await liveRoom();
+    await db.execute(sql`update rooms set bonus_points = 200000000 where id = ${roomId}`);
+    expect((await api("GET", `/rooms/${roomId}`, host.token)).body.level).toMatchObject({ level: 6, adminLimit: 15, next: null });
+  });
 });
 
 describe("Coin audit", () => {

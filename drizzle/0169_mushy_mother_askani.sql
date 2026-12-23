@@ -1,0 +1,1 @@
+ALTER TABLE "rooms" ADD COLUMN "bonus_points" bigint DEFAULT 0 NOT NULL;
