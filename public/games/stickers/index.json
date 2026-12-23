@@ -1,5 +1,5 @@
 {
   "stickers": [
-    { "id": "bear-ears", "name": "Bear ears", "url": "/games/stickers/bear-ears.png", "thumb": "/games/stickers/bear-ears-thumb.png", "anchor": 10, "scale": 1.5, "lift": 0.5 }
+    { "id": "bear-ears", "name": "Bear ears", "url": "/games/stickers/bear-ears.png", "thumb": "/games/stickers/bear-ears-thumb.png", "anchor": 10, "scale": 1.5, "lift": 0.65 }
   ]
 }
