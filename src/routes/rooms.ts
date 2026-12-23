@@ -432,7 +432,7 @@ roomRoutes.get("/lives/preview", async (c) => c.json({ appId: config.zegoAppId, 
 roomRoutes.post("/lives", async (c) => {
   const { title, ...opts } = await json(
     c,
-    z.object({ title: z.string().trim().min(1).max(60), sameCover: z.boolean().optional(), password: z.string().regex(/^\d{4}$/, "The code must be 4 digits").optional(), cameraOff: z.boolean().optional() }),
+    z.object({ title: z.string().trim().min(1).max(60), sameCover: z.boolean().optional(), password: z.string().regex(/^\d{4}$/, "The code must be 4 digits").optional(), cameraOff: z.boolean().optional(), noScreenshots: z.boolean().optional() }),
   );
   await assertClean(c.get("user"), "ROOM", title);
   return c.json(await live.startLive(c.get("user"), title, opts), 201);

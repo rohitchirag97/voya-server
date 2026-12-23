@@ -10,11 +10,12 @@ import { clearCoHosts, createRoom, endRoom, getRoom, listRooms, systemMessage, u
 // A live stream is a room of kind LIVE with 4 seats: seat 0 = the host's camera, seats 1-3 = co-hosts (invited like
 // stage seats). It's created on "Go live" and ends when the host stops or leaves.
 // `sameCover`: reuse the cover of the host's last live, so it isn't uploaded again every time. `password` (4 digits):
-// the live starts locked, viewers need the code. `cameraOff`: the host starts audio only.
-export async function startLive(user: User, title: string, opts: { sameCover?: boolean; password?: string; cameraOff?: boolean } = {}) {
+// the live starts locked, viewers need the code. `cameraOff`: the host starts audio only. `noScreenshots`: screenshots
+// and recordings are blocked for everyone in the live from the start.
+export async function startLive(user: User, title: string, opts: { sameCover?: boolean; password?: string; cameraOff?: boolean; noScreenshots?: boolean } = {}) {
   const coverUrl = opts.sameCover ? (await lastLive(user.id))?.coverUrl ?? undefined : undefined;
   const lock = opts.password ? { privacy: "LOCKED" as const, passwordHash: await Bun.password.hash(opts.password) } : {};
-  return createRoom(user, { title, seatCount: 4, kind: "LIVE", category: "Live", cameraOff: !!opts.cameraOff, ...lock, ...(coverUrl && { coverUrl }) });
+  return createRoom(user, { title, seatCount: 4, kind: "LIVE", category: "Live", cameraOff: !!opts.cameraOff, noScreenshots: !!opts.noScreenshots, ...lock, ...(coverUrl && { coverUrl }) });
 }
 // The host's most recent live that had a cover: the go-live screen starts with its cover and title.
 export async function lastLive(userId: string) {

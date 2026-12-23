@@ -3606,8 +3606,8 @@ describe("live streams", () => {
   test("a live can start locked with a 4-digit code and with the host's camera off", async () => {
     const { host } = await liveRoom();
     expect((await api("POST", "/lives", host.token, { title: "Close friends", password: "12a4" })).status).toBe(400);
-    const started = (await api("POST", "/lives", host.token, { title: "Close friends", password: "1234", cameraOff: true })).body.room;
-    expect(started).toMatchObject({ privacy: "LOCKED" });
+    const started = (await api("POST", "/lives", host.token, { title: "Close friends", password: "1234", cameraOff: true, noScreenshots: true })).body.room;
+    expect(started).toMatchObject({ privacy: "LOCKED", noScreenshots: true });
     expect(started.seats[0]).toMatchObject({ cameraOff: true, occupant: { userId: host.id } });
     const viewer = await signup("lvlock");
     expect((await api("POST", `/rooms/${started.roomId}/join`, viewer.token)).body.error.code).toBe("PASSWORD_REQUIRED");
@@ -3617,6 +3617,7 @@ describe("live streams", () => {
     const plain = (await api("POST", "/lives", host.token, { title: "Open" })).body.room;
     expect(plain.privacy).toBe("PUBLIC");
     expect(plain.seats[0].cameraOff).toBe(false);
+    expect(plain.noScreenshots).toBe(false);
     await api("POST", `/lives/${plain.roomId}/end`, host.token);
   });
 
