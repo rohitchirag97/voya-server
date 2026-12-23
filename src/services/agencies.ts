@@ -63,7 +63,9 @@ export async function createAgency(owner: User, name: string, kind: Agency["kind
 
 export async function listAgencies() {
   await expireLeaves();
-  const hosts = sql<number>`(select count(*)::int from ${agencyHosts} h where h.agency_id = ${agencies.id} and h.status in ('ACTIVE', 'LEAVING'))`;
+  // The owner is a host of their own agency too (services/diamonds.ts), so an open agency counts them.
+  const hosts = sql<number>`((select count(*)::int from ${agencyHosts} h where h.agency_id = ${agencies.id} and h.status in ('ACTIVE', 'LEAVING'))
+    + (case when ${agencies.status} <> 'CLOSED' then 1 else 0 end))`;
   return db
     .select({ agencyId: agencies.id, code: agencies.code, name: agencies.name, imageUrl: agencies.imageUrl, status: agencies.status, kind: agencies.kind, createdAt: agencies.createdAt, hosts, owner: { ...userSummary, publicId: users.publicId } })
     .from(agencies)
@@ -103,7 +105,8 @@ export async function myAgency(userId: string) {
     membership: m
       ? { ...publicAgency(m.agencies), hostStatus: m.agency_hosts.status, requestedAt: m.agency_hosts.requestedAt, joinedAt: m.agency_hosts.joinedAt, leaveRequestedAt: m.agency_hosts.leaveRequestedAt }
       : null,
-    month: m?.agency_hosts.joinedAt ? await monthForHost(userId, m.agencies.id) : null, // my diamonds, mic time and level this month
+    // My diamonds, mic time and level this month: as a host, or as the owner (a host of their own agency too).
+    month: owned ? await monthForHost(userId, owned.id) : m?.agency_hosts.joinedAt ? await monthForHost(userId, m.agencies.id) : null,
     salaryInCoins: (await db.select({ v: users.salaryInCoins }).from(users).where(eq(users.id, userId)))[0]?.v ?? false,
     inactiveMonths: INACTIVE_MONTHS,
   };
@@ -187,6 +190,9 @@ export async function ownerView(owner: User) {
     .orderBy(asc(agencyHosts.requestedAt));
   // Hosts carry this month's figures; best month first. Totals are what the owner can expect so far.
   const month = await monthForAgency(a.id);
+  // The owner first, as a host of their own agency (hostStatus OWNER; older apps don't list it).
+  const [me] = await db.select({ ...userSummary, publicId: users.publicId }).from(users).where(eq(users.id, owner.id));
+  rows.unshift({ ...me!, hostStatus: "OWNER" as never, requestedAt: a.createdAt, joinedAt: a.createdAt, leaveRequestedAt: null });
   const people = rows.map((r) => ({ ...r, month: month.get(r.userId) ?? null })).sort((x, y) => (y.month?.diamonds ?? -1) - (x.month?.diamonds ?? -1));
   const hosts = [...month.values()];
   const totals = {

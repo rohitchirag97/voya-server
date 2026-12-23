@@ -39,11 +39,13 @@ export async function creditGifts(tx: Tx, gifts: { id: string; recipientId: stri
 // else's to their account. The ledger row says which (HOST_<entryType> for a pool). source: where they were earned;
 // a live agency's pool takes only live-stream gifts, an audio agency's everything else.
 export async function creditDiamonds(tx: Tx, userId: string, amount: number, entryType: string, referenceType: string, referenceId: string, source: "AUDIO" | "LIVE" = "AUDIO") {
+  // An agency owner is also a host of their own agency by default.
   const [host] = await tx
     .select({ agencyId: agencyHosts.agencyId })
     .from(agencyHosts)
     .innerJoin(agencies, eq(agencies.id, agencyHosts.agencyId))
-    .where(and(eq(agencyHosts.userId, userId), sql`${agencyHosts.status} in ('ACTIVE', 'LEAVING')`, eq(agencies.kind, source)));
+    .where(and(eq(agencyHosts.userId, userId), sql`${agencyHosts.status} in ('ACTIVE', 'LEAVING')`, eq(agencies.kind, source)))
+    .union(tx.select({ agencyId: agencies.id }).from(agencies).where(and(eq(agencies.ownerId, userId), sql`${agencies.status} <> 'CLOSED'`, eq(agencies.kind, source))));
   if (host) {
     await tx
       .insert(hostMonths)

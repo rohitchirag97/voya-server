@@ -4,6 +4,7 @@ import { json, requireAuth, schemas, type Env } from "../http";
 import { findUserByRef } from "../services/auth";
 import { listItems } from "../services/items";
 import { requirePerm } from "../services/roles";
+import { teamMonth } from "../services/salaries";
 import * as team from "../services/team";
 
 // The business team (services/team.ts), for the app's My team screen and the panel's Team page.
@@ -15,6 +16,7 @@ const role = z.enum(team.TEAM_ROLES);
 const userId = (c: { req: { param: (k: "userId") => string } }) => schemas.uuid.parse(c.req.param("userId"));
 
 teamRoutes.get("/team", async (c) => c.json(await team.myTeam(c.get("user"))));
+teamRoutes.get("/team/month", async (c) => c.json(await teamMonth(c.get("user"))));
 // user: their profile ID or special ID (the app checks the name first).
 teamRoutes.post("/team", async (c) => {
   const b = await json(c, z.object({ user: z.string().trim().min(1).max(40), role, agencyName: z.string().trim().min(1).max(40).optional(), agencyKind: z.enum(["AUDIO", "LIVE"]).optional() }));

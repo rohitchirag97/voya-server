@@ -108,6 +108,56 @@ async function teamLines(month: string) {
   return out;
 }
 
+// My team this month, live (the app's My team screen, for a Super Admin, Admin or BD): everyone under me at every
+// depth, the gift revenue of the agencies under each of them (what their hosts received, at the price senders paid),
+// and my commission so far. It's an estimate until the month is paid: the same numbers payMonth uses.
+export async function teamMonth(user: User) {
+  const [me] = await db.select().from(teamMembers).where(eq(teamMembers.userId, user.id));
+  if (me?.status !== "APPROVED" || !(me.role in TEAM_SHARES)) throw new AppError("NOT_TEAM_LEAD", 403, "Only a Super Admin, Admin or BD can see this");
+  const { rows: [m] } = await db.execute<{ month: string }>(sql`select ${IST_MONTH} as month`);
+  const month = m!.month;
+  const all = await db
+    .select({ ...userSummary, publicId: users.publicId, role: teamMembers.role, parentId: teamMembers.parentId, agencyName: teamMembers.agencyName })
+    .from(teamMembers)
+    .innerJoin(users, eq(users.id, teamMembers.userId))
+    .where(eq(teamMembers.status, "APPROVED"));
+  const kids = new Map<string, typeof all>();
+  for (const a of all) if (a.parentId) kids.set(a.parentId, [...(kids.get(a.parentId) ?? []), a]);
+  const { rows } = await db.execute<{ owner_id: string; earned: number; hosts: number }>(sql`
+    select a.owner_id, sum(h.earned)::float8 as earned, count(*) filter (where h.earned > 0)::int as hosts
+    from ${hostMonths} h join ${agencies} a on a.id = h.agency_id where h.month = ${day1(month)} group by a.owner_id`);
+  const own = new Map(rows.map((r) => [r.owner_id, { paise: Math.round((Number(r.earned) * 100) / DIAMOND_SHARE_PERCENT), hosts: r.hosts }]));
+  // Depth-first from me: each member's revenue is their own agency's plus everyone's under them.
+  const members: ((typeof all)[number] & { depth: number; revenueRupees: number; hosts: number })[] = [];
+  const walk = (id: string, depth: number, seen: Set<string>): { paise: number; hosts: number } => {
+    let paise = 0, hosts = 0;
+    for (const k of kids.get(id) ?? []) {
+      if (seen.has(k.userId)) continue; // a loop in the tree would never end
+      seen.add(k.userId);
+      const at = members.push({ ...k, depth, revenueRupees: 0, hosts: 0 }) - 1;
+      const o = own.get(k.userId) ?? { paise: 0, hosts: 0 };
+      const below = walk(k.userId, depth + 1, seen);
+      members[at]!.revenueRupees = (o.paise + below.paise) / 100;
+      members[at]!.hosts = o.hosts + below.hosts;
+      paise += o.paise + below.paise;
+      hosts += o.hosts + below.hosts;
+    }
+    return { paise, hosts };
+  };
+  const total = walk(user.id, 0, new Set([user.id]));
+  const mine = (await teamLines(month)).filter((l) => l.userId === user.id).reduce((s, l) => s + l.payPaise, 0);
+  return {
+    month,
+    role: me.role,
+    sharePercent: TEAM_SHARES[me.role as keyof typeof TEAM_SHARES] * 100,
+    revenueRupees: total.paise / 100,
+    commissionRupees: mine / 100,
+    hosts: total.hosts,
+    agencies: members.filter((x) => x.role === "AGENCY").length,
+    members,
+  };
+}
+
 export async function payMonth(staff: User, month: string) {
   if (!(await isOver(month))) throw new AppError("MONTH_NOT_OVER", 409, "This month isn't over yet");
   const [run] = await db.insert(salaryRuns).values({ month: day1(month), startedBy: staff.id }).onConflictDoNothing().returning();

@@ -16,6 +16,7 @@ import { decideCoinSeller } from "../src/services/sellers";
 import { levelInfo, levelOf, loadLevels, maxLevel, xpToReach } from "../src/lib/levels";
 import { maskHidden, tierFor } from "../src/services/svip";
 import { sweepBackgrounds } from "../src/services/rooms";
+import { sampleMicTime } from "../src/services/hostMonth";
 import { splitShares, sweepPockets } from "../src/services/luckyPocket";
 import { LUCKY_TABLE, rollLucky } from "../src/lib/luckyGift";
 import * as ludo from "../src/services/ludo";
@@ -4440,7 +4441,7 @@ describe("Agencies", () => {
     expect((await api("POST", "/agencies/me/cancel", h3.token)).body.membership).toBeNull();
 
     const people = (await api("GET", "/agencies/owned", owner.token)).body.people;
-    expect(people.map((p: any) => [p.userId, p.hostStatus])).toEqual([[h1.id, "ACTIVE"], [h2.id, "ACTIVE"]]);
+    expect(people.map((p: any) => [p.userId, p.hostStatus])).toEqual([[owner.id, "OWNER"], [h1.id, "ACTIVE"], [h2.id, "ACTIVE"]]); // the owner is listed as a host too
 
     // Suspended: no badge, no invites. Reactivated: back. Closed: everyone is let go, and the owner may get a new agency.
     expect((await api("PATCH", `/admin/agencies/${agencyId}`, adm.token, { status: "SUSPENDED" })).body.status).toBe("SUSPENDED");
@@ -4448,7 +4449,7 @@ describe("Agencies", () => {
     expect((await api("POST", "/agencies/owned/invite", owner.token, { user: h3.handle })).body.error.code).toBe("AGENCY_SUSPENDED");
     expect((await api("PATCH", `/admin/agencies/${agencyId}`, adm.token, { status: "ACTIVE", name: "Star Hosts India" })).body).toMatchObject({ status: "ACTIVE", name: "Star Hosts India" });
     expect(await badgeIds(owner.id, h1.token)).toContain("agency_owner");
-    expect((await api("GET", "/admin/agencies", adm.token)).body.agencies.find((a: any) => a.agencyId === agencyId)).toMatchObject({ hosts: 2, owner: { userId: owner.id } });
+    expect((await api("GET", "/admin/agencies", adm.token)).body.agencies.find((a: any) => a.agencyId === agencyId)).toMatchObject({ hosts: 3, owner: { userId: owner.id } }); // 2 hosts + the owner
     expect((await api("PATCH", `/admin/agencies/${agencyId}`, adm.token, { status: "CLOSED" })).status).toBe(200);
     expect((await mine(h1)).membership).toBeNull();
     expect(await badgeIds(owner.id, h1.token)).not.toContain("agency_owner");
@@ -4567,6 +4568,24 @@ describe("Salaries and withdrawals", () => {
     expect(Number(after[0]!.converted)).toBe(3500);
   });
 
+  test("an agency owner is a host of their own agency: their gifts and mic time count toward a salary", async () => {
+    const { owner, agencyId } = await agencyWithHost("ownhost");
+    const { host, roomId } = await liveRoom();
+    await setCoins(host.id, 10_000);
+    await api("POST", `/rooms/${roomId}/join`, owner.token);
+    await api("POST", `/rooms/${roomId}/seats/1/claim`, owner.token);
+    expect((await api("POST", `/rooms/${roomId}/gifts`, host.token, { recipientUserId: owner.id, giftId: "star", quantity: 1 }, { "Idempotency-Key": crypto.randomUUID() })).status).toBe(200);
+    const { rows } = await db.execute<{ earned: number }>(sql`select earned from host_months where user_id = ${owner.id} and agency_id = ${agencyId}`);
+    expect(Number(rows[0]?.earned)).toBe(3500);
+    await sampleMicTime();
+    const { rows: mic } = await db.execute(sql`select 1 from mic_sessions where user_id = ${owner.id} and agency_id = ${agencyId}`);
+    expect(mic.length).toBe(1);
+    // The owner's agency page lists them first-class as a host, and /agencies/me gives them their own month card.
+    const view = (await api("GET", "/agencies/owned", owner.token)).body;
+    expect(view.people.find((p: any) => p.userId === owner.id)).toMatchObject({ hostStatus: "OWNER", month: { diamonds: 3500 } });
+    expect((await api("GET", "/agencies/me", owner.token)).body.month).toMatchObject({ diamonds: 3500 });
+  });
+
   test("staff pay a finished month once: salary minus early conversions, cash or coins +20% as chosen, 10% to the owner, team commission up the tree", async () => {
     const { adm, owner, h, agencyId } = await agencyWithHost("pay");
     const small = await signup("paysmall");
@@ -4589,6 +4608,15 @@ describe("Salaries and withdrawals", () => {
       (${sa.id}, 'SUPER_ADMIN', null, 'APPROVED', ${sa.id}), (${ad.id}, 'ADMIN', ${sa.id}, 'APPROVED', ${sa.id}),
       (${bd.id}, 'BD', ${ad.id}, 'APPROVED', ${ad.id}), (${owner.id}, 'AGENCY', ${bd.id}, 'APPROVED', ${bd.id})
       on conflict (user_id) do update set role = excluded.role, parent_id = excluded.parent_id, status = 'APPROVED'`);
+
+    // This month, live in the app: the Super Admin sees the whole tree under them and the agency's gift revenue so far.
+    await db.execute(sql`insert into host_months (user_id, agency_id, month, earned) values (${h.id}, ${agencyId}, date_trunc('month', now() at time zone 'Asia/Kolkata')::date, 7000)`);
+    const live = (await api("GET", "/team/month", sa.token)).body;
+    expect(live).toMatchObject({ role: "SUPER_ADMIN", sharePercent: 1, revenueRupees: 100, commissionRupees: 1, hosts: 1, agencies: 1 });
+    expect(live.members.map((x: any) => [x.userId, x.depth, x.revenueRupees])).toEqual([[ad.id, 0, 100], [bd.id, 1, 100], [owner.id, 2, 100]]);
+    expect((await api("GET", "/team/month", bd.token)).body).toMatchObject({ revenueRupees: 100, commissionRupees: 3 });
+    expect((await api("GET", "/team/month", owner.token)).body.error.code).toBe("NOT_TEAM_LEAD");
+    await db.execute(sql`delete from host_months where user_id = ${h.id} and month = date_trunc('month', now() at time zone 'Asia/Kolkata')::date`);
 
     const sheet = (await api("GET", `/admin/salaries/${month}`, adm.token)).body;
     expect(sheet.over).toBe(true);

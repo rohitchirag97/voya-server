@@ -5,7 +5,7 @@ import { LIVE_VALID_DAY_MINUTES, MIC, standing } from "../lib/salaryLevels";
 
 // ---------- mic time ----------
 
-// Every minute: each agency host on a seat in a live room (and connected) extends their session in that room, or starts
+// Every minute: each agency host (an owner counts as a host of their own agency) on a seat in a live room (and connected) extends their session in that room, or starts
 // a new one. A gap of more than ~1.5 minutes starts a new session. Muted time counts. Sessions remember the agency.
 export async function sampleMicTime() {
   const { rows } = await db.execute(sql`
@@ -14,7 +14,8 @@ export async function sampleMicTime() {
       from ${roomSeats} s
       join ${rooms} r on r.id = s.room_id and r.status = 'LIVE'
       join ${roomParticipants} p on p.room_id = s.room_id and p.user_id = s.occupant_user_id and p.left_at is null and p.presence = 'CONNECTED'
-      join ${agencyHosts} h on h.user_id = s.occupant_user_id and h.status in ('ACTIVE', 'LEAVING')
+      join (select user_id, agency_id from ${agencyHosts} where status in ('ACTIVE', 'LEAVING')
+            union select owner_id, id from ${agencies} where status <> 'CLOSED') h on h.user_id = s.occupant_user_id
     ), extended as (
       update ${micSessions} m set last_at = now() from seated
       where m.user_id = seated.user_id and m.room_id = seated.room_id and m.agency_id = seated.agency_id and m.last_at > now() - interval '90 seconds'
