@@ -1777,6 +1777,15 @@ export const referrals = pgTable(
   (t) => [index("referrals_inviter").on(t.inviterId, t.createdAt), index("referrals_device").on(t.deviceId), index("referrals_time").on(t.createdAt)],
 );
 
+// The joining bonus for people who join without an invite code: one per phone (the unique device), and never on a
+// phone that already got an invite reward (services/referrals.ts).
+export const joinBonuses = pgTable("join_bonuses", {
+  userId: uuid("user_id").primaryKey().references(() => users.id),
+  deviceId: text("device_id").notNull().unique(),
+  coins: integer("coins").notNull(),
+  createdAt: createdAt(),
+});
+
 // Settings the owner changes in the admin panel, one JSON value per key (e.g. "referral").
 export const appSettings = pgTable("app_settings", {
   key: text("key").primaryKey(),

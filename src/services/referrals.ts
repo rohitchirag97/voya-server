@@ -1,20 +1,22 @@
 import { and, count, desc, eq, isNull, sql } from "drizzle-orm";
 import { z } from "zod";
 import { db, isUniqueViolation, type Tx } from "../db";
-import { appSettings, referrals, users, walletAccounts, walletLedger, type User } from "../db/schema";
+import { appSettings, joinBonuses, referrals, users, walletAccounts, walletLedger, type User } from "../db/schema";
 import { AppError } from "../lib/errors";
 import { config } from "../config";
 import { userSummary } from "./rooms";
 
 // Referral rewards, set in the admin panel (Referrals). The new user gets inviteeCoins when they finish their profile
-// with an invite code; the inviter gets inviterCoins for each counted referral.
+// with an invite code; the inviter gets inviterCoins for each counted referral. Someone who joins without a code gets
+// joinCoins instead (one per phone, and not on a phone that already got an invite reward).
 export const referralSettings = z.object({
   enabled: z.boolean(),
   inviteeCoins: z.number().int().min(0).max(10_000_000),
   inviterCoins: z.number().int().min(0).max(10_000_000),
+  joinCoins: z.number().int().min(0).max(10_000_000).default(13_000),
 });
 export type ReferralSettings = z.infer<typeof referralSettings>;
-const DEFAULTS: ReferralSettings = { enabled: true, inviteeCoins: 13_000, inviterCoins: 0 };
+const DEFAULTS: ReferralSettings = { enabled: true, inviteeCoins: 13_000, inviterCoins: 5_000, joinCoins: 13_000 };
 
 export async function getSettings(q: Tx | typeof db = db): Promise<ReferralSettings> {
   const [row] = await q.select({ value: appSettings.value }).from(appSettings).where(eq(appSettings.key, "referral"));
@@ -72,9 +74,30 @@ export async function codeFor(user: User) {
 async function phoneProblem(q: Tx | typeof db, inviter: User, deviceId: string | null) {
   if (!deviceId) return new AppError("INVITE_NO_DEVICE", 400, "Update the app to use an invite code");
   if (inviter.deviceId === deviceId) return new AppError("INVITE_OWN_PHONE", 400, "An invite code can't be used on the inviter's own phone. Leave it empty to continue.");
-  const [used] = await q.select({ id: referrals.inviteeId }).from(referrals).where(eq(referrals.deviceId, deviceId)).limit(1);
-  if (used) return new AppError("INVITE_PHONE_USED", 400, "This phone already got an invite reward. Leave the code empty to continue.");
+  if (await phoneRewarded(q, deviceId)) return new AppError("INVITE_PHONE_USED", 400, "This phone already got a joining reward. Leave the code empty to continue.");
   return null;
+}
+
+// Did any account on this phone already get an invite reward or the joining bonus?
+async function phoneRewarded(q: Tx | typeof db, deviceId: string) {
+  const [ref] = await q.select({ id: referrals.inviteeId }).from(referrals).where(eq(referrals.deviceId, deviceId)).limit(1);
+  if (ref) return true;
+  const [join] = await q.select({ id: joinBonuses.userId }).from(joinBonuses).where(eq(joinBonuses.deviceId, deviceId)).limit(1);
+  return !!join;
+}
+
+// Finished the profile without an invite code: the joining bonus, once per phone. No phone ID (a very old app) gets
+// nothing, since there's no way to stop extra accounts.
+export async function claimJoinBonus(tx: Tx, user: User, rawDevice: string | undefined) {
+  const s = await getSettings(tx);
+  const deviceId = cleanDeviceId(rawDevice);
+  if (!deviceId || s.joinCoins <= 0) return null;
+  await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${"referral:" + deviceId}))`);
+  if (await phoneRewarded(tx, deviceId)) return null;
+  const inserted = await tx.insert(joinBonuses).values({ userId: user.id, deviceId, coins: s.joinCoins }).onConflictDoNothing().returning();
+  if (!inserted.length) return null; // this account already got it
+  await credit(tx, user.id, s.joinCoins, "JOIN_BONUS", "join");
+  return { joinCoins: s.joinCoins };
 }
 
 // Find the inviter for a code and check the phone, before the profile is saved, so the person can fix it or leave

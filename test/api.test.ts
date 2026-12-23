@@ -6527,6 +6527,36 @@ describe("referrals", () => {
       expect(b.mine?.rank ?? null).toBe(rank);
     }
   });
+
+  test("joining without a code: the joining bonus once per phone, and it blocks an invite reward on that phone", async () => {
+    const adm = await signup("joinadm");
+    await db.execute(sql`update users set staff_role = 'ADMIN' where id = ${adm.id}`);
+    expect((await api("PUT", "/admin/referrals/settings", adm.token, { enabled: true, inviteeCoins: 13000, inviterCoins: 5000, joinCoins: 13000 })).status).toBe(200);
+    const plain = (token: string, device?: string) =>
+      api("PATCH", "/me/profile", token, { displayName: `join_${n++}`, gender: "MALE" }, device ? { "X-Device-Id": device } : {});
+
+    const a = await fresh();
+    const a0 = await balance(a.token);
+    expect((await plain(a.token, "phone-join-a")).status).toBe(200);
+    expect(await balance(a.token)).toBe(a0 + 13000);
+    expect((await plain(a.token, "phone-join-a")).status).toBe(200); // editing the profile again pays nothing
+    expect(await balance(a.token)).toBe(a0 + 13000);
+
+    // A second account on the same phone: no bonus, and an invite code is refused there too.
+    const inviter = await signup("joininv");
+    const code = (await api("GET", "/me/referrals", inviter.token)).body.code as string;
+    const b = await fresh();
+    const b0 = await balance(b.token);
+    expect((await finish(b.token, code, "phone-join-a")).body.error.code).toBe("INVITE_PHONE_USED");
+    expect((await plain(b.token, "phone-join-a")).status).toBe(200);
+    expect(await balance(b.token)).toBe(b0);
+
+    // No phone ID (a very old app): no bonus.
+    const c = await fresh();
+    const c0 = await balance(c.token);
+    expect((await plain(c.token)).status).toBe(200);
+    expect(await balance(c.token)).toBe(c0);
+  });
 });
 
 describe("analytics", () => {

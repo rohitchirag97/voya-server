@@ -277,7 +277,8 @@ account.patch("/me/profile", async (c) => {
   const { inviteCode, ...fields } = b;
   const me = c.get("user");
   // A friend's invite code, checked before saving so a wrong one can be fixed (services/referrals.ts).
-  const inviter = inviteCode && (!me.displayName || !me.gender) ? await referrals.inviterFor(me, inviteCode, c.req.header("X-Device-Id")) : null;
+  const firstFinish = !me.displayName || !me.gender;
+  const inviter = inviteCode && firstFinish ? await referrals.inviterFor(me, inviteCode, c.req.header("X-Device-Id")) : null;
   if (b.hometown === "") fields.hometown = null;
   if (fields.interests) fields.interests = [...new Set(fields.interests)];
   await assertClean(c.get("user"), "NAME", b.displayName);
@@ -290,7 +291,10 @@ account.patch("/me/profile", async (c) => {
   try {
     const u = await db.transaction(async (tx) => {
       const [u] = await tx.update(users).set({ ...fields, updatedAt: new Date() }).where(eq(users.id, me.id)).returning();
-      if (inviter && u!.displayName && u!.gender) await referrals.claim(tx, u!, inviter, c.req.header("X-Device-Id"));
+      if (firstFinish && u!.displayName && u!.gender) {
+        if (inviter) await referrals.claim(tx, u!, inviter, c.req.header("X-Device-Id"));
+        else await referrals.claimJoinBonus(tx, u!, c.req.header("X-Device-Id"));
+      }
       return u!;
     });
     return c.json(publicUser(u));
