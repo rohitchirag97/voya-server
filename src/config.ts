@@ -33,7 +33,11 @@ export const config = {
   publicUrl: (process.env.PUBLIC_URL ?? "https://voyalive.tech").replace(/\/$/, ""),
   // Where shared room links send people without the app: the Play Store page once published; empty = our /download page.
   appStoreUrl: process.env.APP_STORE_URL ?? "",
+  // Paid launch moment (ISO time): the panel's Analytics counts nothing before it. Unset = no cut-off.
+  launchAt: process.env.LAUNCH_AT ? new Date(process.env.LAUNCH_AT) : null,
 };
+
+if (config.launchAt && Number.isNaN(config.launchAt.getTime())) throw new Error("LAUNCH_AT must be an ISO time");
 
 if (config.zegoServerSecret.length !== 32) {
   throw new Error("ZEGO_SERVER_SECRET must be exactly 32 characters");

@@ -1,4 +1,5 @@
 import { sql } from "drizzle-orm";
+import { config } from "../config";
 import { db } from "../db";
 import { io } from "../io";
 import { sellerCostPaise } from "./recharge";
@@ -23,7 +24,9 @@ export async function analytics() {
   const perCoin = sql.raw(String(sellerCostPaise(1_000_000) / 1_000_000 / 100)); // ₹ per minted coin
   const minted = (lo: ReturnType<typeof sql>, hi?: ReturnType<typeof sql>) =>
     sql`(select coalesce(sum(amount), 0) * ${perCoin} from seller_ledger where kind = 'MINT' and created_at >= ${lo}${hi ? sql` and created_at < ${hi}` : sql``})::float8`;
-  const start = (n: number) => sql`(date_trunc('day', now() at time zone ${tz}) - ${sql.raw(`interval '${n} days'`)}) at time zone ${tz}`;
+  // Launch (LAUNCH_AT): free-period sign-ups and visits don't count; windows start at launch at the earliest.
+  const launch = config.launchAt ? sql.raw(`'${config.launchAt.toISOString()}'::timestamptz`) : sql.raw(`'-infinity'::timestamptz`);
+  const start = (n: number) => sql`greatest((date_trunc('day', now() at time zone ${tz}) - ${sql.raw(`interval '${n} days'`)}) at time zone ${tz}, ${launch})`;
   const [{ rows: [k] }, { rows: days }] = await Promise.all([
     db.execute<Record<string, number>>(sql`
       select
@@ -43,7 +46,8 @@ export async function analytics() {
         (select coalesce(sum(coins_debited), 0) from gift_transactions where created_at >= ${start(29)} and not from_bag)::float8 as "giftCoins30d"`),
     db.execute<AnalyticsDay>(sql`
       with days as (select ((now() at time zone ${tz})::date - n) as d from generate_series(0, ${last}) n),
-      w as (select d, d::timestamp at time zone ${tz} as lo, (d + 1)::timestamp at time zone ${tz} as hi from days)
+      w as (select d, greatest(d::timestamp at time zone ${tz}, ${launch}) as lo, (d + 1)::timestamp at time zone ${tz} as hi from days
+        where (d + 1)::timestamp at time zone ${tz} > ${launch})
       select to_char(w.d, 'YYYY-MM-DD') as day,
         (select count(*) from users u where u.created_at >= w.lo and u.created_at < w.hi)::int as "newUsers",
         (select count(distinct p.user_id) from room_participants p where p.created_at >= w.lo and p.created_at < w.hi)::int as "activeUsers",

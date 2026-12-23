@@ -6448,3 +6448,24 @@ describe("referrals", () => {
     }
   });
 });
+
+describe("analytics", () => {
+  test("LAUNCH_AT: sign-ups before launch don't count, the daily chart starts at launch", async () => {
+    const adm = await signup("anadm");
+    await db.execute(sql`update users set staff_role = null where staff_role = 'OWNER'`);
+    await db.execute(sql`update users set staff_role = 'OWNER' where id = ${adm.id}`);
+    const get = async () => (await api("GET", "/admin/analytics", adm.token)).body;
+    const before = await get();
+    expect(before.newToday).toBeGreaterThan(0);
+    config.launchAt = new Date(Date.now() + 1000);
+    try {
+      const after = await get();
+      expect(after.newToday).toBe(0);
+      expect(after.new30d).toBe(0);
+      expect(after.days.length).toBeLessThanOrEqual(1); // only launch day, and only once it has started
+      expect(after.totalUsers).toBe(before.totalUsers); // the real total stays
+    } finally {
+      config.launchAt = null;
+    }
+  });
+});
