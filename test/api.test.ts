@@ -3589,6 +3589,20 @@ describe("live streams", () => {
     expect((await api("GET", "/me/live", host.token)).body.room).toBeNull();
   });
 
+  test("the next go-live starts with the last live's cover and title; the cover is reused without uploading", async () => {
+    const { host } = await liveRoom();
+    expect((await api("GET", "/lives/preview", host.token)).body.last).toBeNull();
+    const first = (await api("POST", "/lives", host.token, { title: "Chai and chat" })).body.room.roomId as string;
+    await db.execute(sql`update rooms set cover_url = '/v1/uploads/mycover.jpg' where id = ${first}`);
+    await api("POST", `/lives/${first}/end`, host.token);
+    expect((await api("GET", "/lives/preview", host.token)).body.last).toEqual({ title: "Chai and chat", coverUrl: "/v1/uploads/mycover.jpg" });
+    const next = (await api("POST", "/lives", host.token, { title: "Chai and chat", sameCover: true })).body.room;
+    expect(next.coverUrl).toBe("/v1/uploads/mycover.jpg");
+    await api("POST", `/lives/${next.roomId}/end`, host.token);
+    // someone else's preview never shows this host's cover
+    expect((await api("GET", "/lives/preview", (await signup("lvother")).token)).body.last).toBeNull();
+  });
+
   test("a live host can turn karaoke on, so they can sing in the live; viewers can't", async () => {
     const { host } = await liveRoom();
     const liveId = (await api("POST", "/lives", host.token, { title: "Sing along" })).body.room.roomId as string;

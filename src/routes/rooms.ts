@@ -426,12 +426,13 @@ roomRoutes.get("/lives", async (c) => {
   return c.json(await live.listLives(q.cursor, q.limit));
 });
 roomRoutes.get("/me/live", async (c) => c.json({ room: await rooms.getMyRoom(c.get("user"), "LIVE") }));
-// The go-live screen's camera preview starts the ZEGO engine before any room exists (the app id is public).
-roomRoutes.get("/lives/preview", (c) => c.json({ appId: config.zegoAppId }));
+// The go-live screen's camera preview starts the ZEGO engine before any room exists (the app id is public); `last`:
+// the cover and title of your last live, filled in so they aren't entered again every time.
+roomRoutes.get("/lives/preview", async (c) => c.json({ appId: config.zegoAppId, last: await live.lastLive(c.get("user").id) }));
 roomRoutes.post("/lives", async (c) => {
-  const { title } = await json(c, z.object({ title: z.string().trim().min(1).max(60) }));
+  const { title, sameCover } = await json(c, z.object({ title: z.string().trim().min(1).max(60), sameCover: z.boolean().optional() }));
   await assertClean(c.get("user"), "ROOM", title);
-  return c.json(await live.startLive(c.get("user"), title), 201);
+  return c.json(await live.startLive(c.get("user"), title, sameCover), 201);
 });
 roomRoutes.post("/lives/:roomId/end", async (c) => c.json(await live.endLive(c.get("user"), roomId(c))));
 

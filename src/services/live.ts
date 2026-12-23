@@ -9,7 +9,21 @@ import { clearCoHosts, createRoom, endRoom, getRoom, listRooms, systemMessage, u
 // ---------- live streams ----------
 // A live stream is a room of kind LIVE with 4 seats: seat 0 = the host's camera, seats 1-3 = co-hosts (invited like
 // stage seats). It's created on "Go live" and ends when the host stops or leaves.
-export const startLive = (user: User, title: string) => createRoom(user, { title, seatCount: 4, kind: "LIVE", category: "Live" });
+// `sameCover`: reuse the cover of the host's last live, so it isn't uploaded again every time.
+export async function startLive(user: User, title: string, sameCover = false) {
+  const coverUrl = sameCover ? (await lastLive(user.id))?.coverUrl ?? undefined : undefined;
+  return createRoom(user, { title, seatCount: 4, kind: "LIVE", category: "Live", ...(coverUrl && { coverUrl }) });
+}
+// The host's most recent live that had a cover: the go-live screen starts with its cover and title.
+export async function lastLive(userId: string) {
+  const [r] = await db
+    .select({ title: rooms.title, coverUrl: rooms.coverUrl })
+    .from(rooms)
+    .where(and(eq(rooms.hostUserId, userId), eq(rooms.kind, "LIVE"), sql`${rooms.coverUrl} is not null`))
+    .orderBy(desc(rooms.createdAt))
+    .limit(1);
+  return r ?? null;
+}
 
 export async function endLive(user: User, roomId: string) {
   const room = await getRoom(roomId);
