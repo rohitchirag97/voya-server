@@ -3603,6 +3603,23 @@ describe("live streams", () => {
     expect((await api("GET", "/lives/preview", (await signup("lvother")).token)).body.last).toBeNull();
   });
 
+  test("a live can start locked with a 4-digit code and with the host's camera off", async () => {
+    const { host } = await liveRoom();
+    expect((await api("POST", "/lives", host.token, { title: "Close friends", password: "12a4" })).status).toBe(400);
+    const started = (await api("POST", "/lives", host.token, { title: "Close friends", password: "1234", cameraOff: true })).body.room;
+    expect(started).toMatchObject({ privacy: "LOCKED" });
+    expect(started.seats[0]).toMatchObject({ cameraOff: true, occupant: { userId: host.id } });
+    const viewer = await signup("lvlock");
+    expect((await api("POST", `/rooms/${started.roomId}/join`, viewer.token)).body.error.code).toBe("PASSWORD_REQUIRED");
+    expect((await api("POST", `/rooms/${started.roomId}/join`, viewer.token, { password: "1234" })).status).toBe(200);
+    await api("POST", `/lives/${started.roomId}/end`, host.token);
+    // a plain start stays public with the camera on
+    const plain = (await api("POST", "/lives", host.token, { title: "Open" })).body.room;
+    expect(plain.privacy).toBe("PUBLIC");
+    expect(plain.seats[0].cameraOff).toBe(false);
+    await api("POST", `/lives/${plain.roomId}/end`, host.token);
+  });
+
   test("a live host can turn karaoke on, so they can sing in the live; viewers can't", async () => {
     const { host } = await liveRoom();
     const liveId = (await api("POST", "/lives", host.token, { title: "Sing along" })).body.room.roomId as string;

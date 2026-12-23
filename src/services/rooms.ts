@@ -753,7 +753,11 @@ async function assertCoHostAllowed(room: Room, seatIndex: number) {
 
 // ---------- commands ----------
 
-export async function createRoom(user: User, input: { title: string; category?: string; coverUrl?: string; seatCount: SeatCount; kind?: "AUDIO" | "LIVE" }) {
+// Lives may start locked (privacy LOCKED + passwordHash) and with the host's camera off (audio only).
+export async function createRoom(
+  user: User,
+  { cameraOff = false, ...input }: { title: string; category?: string; coverUrl?: string; seatCount: SeatCount; kind?: "AUDIO" | "LIVE"; privacy?: RoomPrivacy; passwordHash?: string; cameraOff?: boolean },
+) {
   assertCanParticipate(user);
   rateLimit(`room:create:${user.id}`, 5, 10 * 60_000);
   try {
@@ -766,7 +770,7 @@ export async function createRoom(user: User, input: { title: string; category?: 
         seatPositions(input.seatCount).map((p) => ({
           roomId: room!.id,
           ...p,
-          ...(p.seatIndex === 0 && { occupantUserId: user.id, streamId: streamIdFor(room!, user.id), assignedAt: sql`now()` }),
+          ...(p.seatIndex === 0 && { occupantUserId: user.id, streamId: streamIdFor(room!, user.id), assignedAt: sql`now()`, cameraOff }),
         })),
       );
       await tx.insert(roomParticipants).values({ roomId: room!.id, userId: user.id, role: "HOST" });

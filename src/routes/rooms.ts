@@ -430,9 +430,12 @@ roomRoutes.get("/me/live", async (c) => c.json({ room: await rooms.getMyRoom(c.g
 // the cover and title of your last live, filled in so they aren't entered again every time.
 roomRoutes.get("/lives/preview", async (c) => c.json({ appId: config.zegoAppId, last: await live.lastLive(c.get("user").id) }));
 roomRoutes.post("/lives", async (c) => {
-  const { title, sameCover } = await json(c, z.object({ title: z.string().trim().min(1).max(60), sameCover: z.boolean().optional() }));
+  const { title, ...opts } = await json(
+    c,
+    z.object({ title: z.string().trim().min(1).max(60), sameCover: z.boolean().optional(), password: z.string().regex(/^\d{4}$/, "The code must be 4 digits").optional(), cameraOff: z.boolean().optional() }),
+  );
   await assertClean(c.get("user"), "ROOM", title);
-  return c.json(await live.startLive(c.get("user"), title, sameCover), 201);
+  return c.json(await live.startLive(c.get("user"), title, opts), 201);
 });
 roomRoutes.post("/lives/:roomId/end", async (c) => c.json(await live.endLive(c.get("user"), roomId(c))));
 
