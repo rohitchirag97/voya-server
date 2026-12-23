@@ -4512,19 +4512,19 @@ describe("Host month: mic time, diamonds and level", () => {
 
     const month = (await api("GET", "/agencies/me", h.token)).body.month;
     // 1630 min is short of level 1's 30 h, but level 2 (43,000) needs no mic time.
-    expect(month).toMatchObject({ diamonds: 60000, micMinutes: 1630, level: 2, salary: 215, agencyBonus: 53.75 });
-    expect(month.next).toMatchObject({ level: 3, diamonds: 74000, minutes: 0, salary: 370 });
+    expect(month).toMatchObject({ diamonds: 60000, micMinutes: 1630, level: 2, salary: 226, agencyBonus: 22.6 });
+    expect(month.next).toMatchObject({ level: 3, diamonds: 74000, minutes: 0, salary: 389 });
     expect((await api("GET", "/agencies/me", h.token)).body.salaryInCoins).toBe(false);
 
     const view = (await api("GET", "/agencies/owned", owner.token)).body;
     expect(view.people[0]).toMatchObject({ userId: h.id, month: { level: 2 } });
-    expect(view.totals).toEqual({ diamonds: 60000, salaries: 215, agencyBonus: 53.75 });
+    expect(view.totals).toEqual({ diamonds: 60000, salaries: 226, agencyBonus: 22.6 });
     expect((await api("GET", "/agencies/levels", h.token)).body.levels).toHaveLength(30);
     // The same table, public, for the website's /salary page.
     const policy = (await api("GET", "/salary-policy")).body;
-    expect(policy.levels[0]).toMatchObject({ level: 1, diamonds: 15000, hours: 30, salary: 75 });
-    expect(policy.levels[29]).toMatchObject({ level: 30, diamonds: 52_000_000, hours: 0, salary: 260_000 });
-    expect(policy).toMatchObject({ agencyShare: 0.25, coinBonus: 0.2, agencyMinHosts: 10, rupeesPerDiamond: 0.005, diamondSharePercent: 70, rupeesPerCoin: 0.01, minWithdrawalRupees: 500 });
+    expect(policy.levels[0]).toMatchObject({ level: 1, diamonds: 15000, hours: 30, salary: 79 });
+    expect(policy.levels[29]).toMatchObject({ level: 30, diamonds: 52_000_000, hours: 0, salary: 273_000 });
+    expect(policy).toMatchObject({ agencyShare: 0.1, teamShares: { BD: 0.03, ADMIN: 0.02, SUPER_ADMIN: 0.01 }, coinBonus: 0.2, agencyMinHosts: 10, rupeesPerDiamond: 0.00525, diamondSharePercent: 70, rupeesPerCoin: 0.01, minWithdrawalRupees: 500 });
   });
 });
 
@@ -4558,7 +4558,7 @@ describe("Salaries and withdrawals", () => {
     expect(Number(after[0]!.converted)).toBe(3500);
   });
 
-  test("staff pay a finished month once: salary minus early conversions, cash or coins +20% as chosen, 25% to the owner", async () => {
+  test("staff pay a finished month once: salary minus early conversions, cash or coins +20% as chosen, 10% to the owner, team commission up the tree", async () => {
     const { adm, owner, h, agencyId } = await agencyWithHost("pay");
     const small = await signup("paysmall");
     await api("POST", "/agencies/owned/invite", owner.token, { user: small.handle });
@@ -4574,13 +4574,22 @@ describe("Salaries and withdrawals", () => {
         await db.execute(sql`insert into mic_sessions (user_id, room_id, agency_id, started_at, last_at) values (${u}, ${roomId}, ${agencyId},
           (${month + "-01"}::timestamp + ${`${d} days 18:00`}::interval) at time zone 'Asia/Kolkata', (${month + "-01"}::timestamp + ${`${d} days 20:00`}::interval) at time zone 'Asia/Kolkata')`);
 
+    // The owner's upline: BD under Admin under Super Admin (3%, 2%, 1% of the gift price of the 80,000 diamonds).
+    const [bd, ad, sa] = [await signup("paybd"), await signup("payad"), await signup("paysa")];
+    await db.execute(sql`insert into team_members (user_id, role, parent_id, status, added_by) values
+      (${sa.id}, 'SUPER_ADMIN', null, 'APPROVED', ${sa.id}), (${ad.id}, 'ADMIN', ${sa.id}, 'APPROVED', ${sa.id}),
+      (${bd.id}, 'BD', ${ad.id}, 'APPROVED', ${ad.id}), (${owner.id}, 'AGENCY', ${bd.id}, 'APPROVED', ${bd.id})
+      on conflict (user_id) do update set role = excluded.role, parent_id = excluded.parent_id, status = 'APPROVED'`);
+
     const sheet = (await api("GET", `/admin/salaries/${month}`, adm.token)).body;
     expect(sheet.over).toBe(true);
+    const mine = sheet.team.filter((t: any) => t.agency.agencyId === agencyId).map((t: any) => [t.role, t.user.userId, t.giftPaise, t.payPaise]);
+    expect(mine.sort()).toEqual([["ADMIN", ad.id, 114286, 2286], ["BD", bd.id, 114286, 3429], ["SUPER_ADMIN", sa.id, 114286, 1143]]); // ₹1,142.86 of gifts
     const line = (id: string) => sheet.hosts.find((x: any) => x.user.userId === id);
-    expect(line(h.id)).toMatchObject({ level: 2, micMinutes: 1200, grossPaise: 21500, converted: 10000, payPaise: 16500, paidIn: "CASH", coins: 0, paid: false });
-    expect(line(small.id)).toMatchObject({ level: 1, micMinutes: 1920, grossPaise: 7500, payPaise: 7500, paidIn: "COINS", coins: 9000 });
+    expect(line(h.id)).toMatchObject({ level: 2, micMinutes: 1200, grossPaise: 22600, converted: 10000, payPaise: 17600, paidIn: "CASH", coins: 0, paid: false });
+    expect(line(small.id)).toMatchObject({ level: 1, micMinutes: 1920, grossPaise: 7900, payPaise: 7900, paidIn: "COINS", coins: 9480 });
     const ownerLine = sheet.owners.find((o: any) => o.agency.agencyId === agencyId); // the sheet covers every agency
-    expect(ownerLine).toMatchObject({ user: { userId: owner.id }, payPaise: 7250, leveledHosts: 2, belowMinimum: true, paid: false }); // 25% of 215 + 75
+    expect(ownerLine).toMatchObject({ user: { userId: owner.id }, payPaise: 3050, leveledHosts: 2, belowMinimum: true, paid: false }); // 10% of 226 + 79
 
     const thisMonth = (await db.execute<{ m: string }>(sql`select to_char(now() at time zone 'Asia/Kolkata', 'YYYY-MM') as m`)).rows[0]!.m;
     expect((await api("POST", `/admin/salaries/${thisMonth}/pay`, adm.token)).body.error.code).toBe("MONTH_NOT_OVER");
@@ -4591,9 +4600,11 @@ describe("Salaries and withdrawals", () => {
     expect(paid.hosts.every((x: any) => x.paid)).toBe(true);
     expect((await api("POST", `/admin/salaries/${month}/pay`, adm.token)).body.error.code).toBe("ALREADY_PAID");
 
-    expect((await api("GET", "/cash", h.token)).body.balancePaise).toBe(16500);
-    expect((await api("GET", "/cash", owner.token)).body.balancePaise).toBe(7250);
-    expect((await api("GET", "/wallet", small.token)).body.balance).toBe(coinsBefore + 9000); // ₹75 as coins, +20%
+    expect((await api("GET", "/cash", h.token)).body.balancePaise).toBe(17600);
+    expect((await api("GET", "/cash", owner.token)).body.balancePaise).toBe(3050);
+    for (const [u, paise] of [[bd, 3429], [ad, 2286], [sa, 1143]] as const) expect((await api("GET", "/cash", u.token)).body.balancePaise).toBe(paise);
+    expect(paid.team.filter((t: any) => t.agency.agencyId === agencyId).every((t: any) => t.paid)).toBe(true);
+    expect((await api("GET", "/wallet", small.token)).body.balance).toBe(coinsBefore + 9480); // ₹79 as coins, +20%
     const { rows } = await db.execute<{ n: number }>(sql`select count(*)::int as n from host_months where agency_id = ${agencyId} and settled_at is null`);
     expect(rows[0]!.n).toBe(0); // pools settled: what's left lapses
     expect((await api("GET", "/wallet/diamonds", h.token)).body.pool).toBe(0);
@@ -4622,11 +4633,11 @@ describe("Salaries and withdrawals", () => {
     for (let d = 1; d <= 20; d++) await session(roomId, d);
     await session(voice, 25);
     const sheet = (await api("GET", `/admin/salaries/${month}`, adm.token)).body;
-    expect(sheet.hosts.find((x: any) => x.user.userId === h.id)).toMatchObject({ sheet: "LIVE", level: 1, micMinutes: 2400, validDays: 20, grossPaise: 800000 });
-    expect(sheet.owners.find((o: any) => o.agency.agencyId === agencyId)).toMatchObject({ user: { userId: owner.id }, payPaise: 200000 });
+    expect(sheet.hosts.find((x: any) => x.user.userId === h.id)).toMatchObject({ sheet: "LIVE", level: 1, micMinutes: 2400, validDays: 20, grossPaise: 840000 });
+    expect(sheet.owners.find((o: any) => o.agency.agencyId === agencyId)).toMatchObject({ user: { userId: owner.id }, payPaise: 84000 });
     await db.execute(sql`delete from mic_sessions where user_id = ${h.id} and room_id = ${roomId} and started_at = (select min(started_at) from mic_sessions where user_id = ${h.id} and room_id = ${roomId})`);
     expect((await api("GET", `/admin/salaries/${month}`, adm.token)).body.hosts.find((x: any) => x.user.userId === h.id)).toMatchObject({ level: 0, validDays: 19 });
-    expect((await api("GET", "/agencies/levels", h.token)).body.live.levels[19]).toMatchObject({ level: 20, salary: 1169500, diamonds: 146187500, hours: 0, days: 0 });
+    expect((await api("GET", "/agencies/levels", h.token)).body.live.levels[19]).toMatchObject({ level: 20, salary: 1227975, diamonds: 146187500, hours: 0, days: 0 });
     expect((await api("GET", "/agencies/levels", h.token)).body.live.levels.slice(0, 5).map((l: any) => [l.hours, l.days])).toEqual([[40, 20], [30, 15], [20, 10], [10, 5], [0, 0]]);
   });
 

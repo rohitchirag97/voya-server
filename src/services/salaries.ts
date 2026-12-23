@@ -1,23 +1,25 @@
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { db, isUniqueViolation } from "../db";
-import { agencies, hostMonths, salaryLines, salaryRuns, users, walletAccounts, walletLedger, type User } from "../db/schema";
+import { agencies, hostMonths, salaryLines, salaryRuns, teamMembers, users, walletAccounts, walletLedger, type User } from "../db/schema";
 import { AppError } from "../lib/errors";
-import { AGENCY_MIN_HOSTS, AGENCY_SHARE, RUPEES_PER_DIAMOND, salaryCoins, standing } from "../lib/salaryLevels";
+import { AGENCY_MIN_HOSTS, AGENCY_SHARE, CONVERT_RUPEES_PER_DIAMOND, salaryCoins, standing, TEAM_SHARES } from "../lib/salaryLevels";
+import { DIAMOND_SHARE_PERCENT } from "./diamonds";
 import { creditCash } from "./cash";
 import { poolsOf } from "./hostMonth";
 import { userSummary } from "./rooms";
 
 // Monthly salaries. Staff open a finished month's sheet, check it, and pay it. Each host gets their level's salary minus
 // what they converted from that month's pool (₹0.005 a diamond), as cash, or as coins +20% if they chose coins (read at
-// payout). The rest of the pool lapses. Each owner gets 25% of their hosts' full level salaries, as cash. Paying is safe
-// to repeat: every line is written once, so a run that stopped halfway picks up where it left off.
+// payout). The rest of the pool lapses. Each owner gets 10% of their hosts' full level salaries, as cash, and the
+// owner's team upline (BD, Admin, Super Admin) a share of the gift price of what those hosts earned (TEAM_SHARES).
+// Paying is safe to repeat: every line is written once, so a run that stopped halfway picks up where it left off.
 
 const IST_MONTH = sql<string>`to_char(now() at time zone 'Asia/Kolkata', 'YYYY-MM')`;
 const day1 = (month: string) => `${month}-01`;
 
 function hostPay(level: number, salaryRupees: number, converted: number, inCoins: boolean) {
   const grossPaise = salaryRupees * 100;
-  const payPaise = Math.max(0, grossPaise - Math.round(converted * RUPEES_PER_DIAMOND * 100));
+  const payPaise = Math.max(0, grossPaise - Math.round(converted * CONVERT_RUPEES_PER_DIAMOND * 100));
   return { grossPaise, payPaise, paidIn: level === 0 ? "NONE" : inCoins ? "COINS" : "CASH" };
 }
 
@@ -74,7 +76,36 @@ export async function salarySheet(month: string) {
     return { user, agency: a, payPaise: line?.payPaise ?? Math.round(gross * AGENCY_SHARE), leveledHosts: leveled, belowMinimum: leveled < AGENCY_MIN_HOSTS, paid: !!line };
   });
 
-  return { month, over: await isOver(month), run: run ?? null, hosts, owners: ownerLines, agencyMinHosts: AGENCY_MIN_HOSTS };
+  const team = (await teamLines(month)).map((t) => ({ ...t, paid: done.has(`${t.kind}|${t.userId}|${t.agencyId}`) }));
+  const teamPeople = new Map((team.length ? await db.select({ ...userSummary, publicId: users.publicId }).from(users).where(inArray(users.id, [...new Set(team.map((t) => t.userId))])) : []).map((u) => [u.userId, u]));
+  const teamOut = team.map((t) => ({ user: teamPeople.get(t.userId)!, agency: agencyOf.get(t.agencyId)!, role: t.kind, giftPaise: t.giftPaise, payPaise: done.get(`${t.kind}|${t.userId}|${t.agencyId}`)?.payPaise ?? t.payPaise, paid: t.paid }));
+
+  return { month, over: await isOver(month), run: run ?? null, hosts, owners: ownerLines, team: teamOut, agencyMinHosts: AGENCY_MIN_HOSTS };
+}
+
+// The month's team commission: for each agency, the gift price of every diamond its hosts earned (diamonds are
+// DIAMOND_SHARE_PERCENT of the coins, 1 coin = 1 paise), and the first approved BD, Admin and Super Admin above its owner.
+// shortcut: host pools also hold room-reward diamonds, so those count as gifts here; split them out if that matters.
+async function teamLines(month: string) {
+  const { rows } = await db.execute<{ agency_id: string; owner_id: string; earned: number }>(sql`
+    select h.agency_id, a.owner_id, sum(h.earned)::float8 as earned from ${hostMonths} h join ${agencies} a on a.id = h.agency_id
+    where h.month = ${day1(month)} group by h.agency_id, a.owner_id having sum(h.earned) > 0`);
+  if (!rows.length) return [];
+  const tree = new Map((await db.select({ userId: teamMembers.userId, role: teamMembers.role, parentId: teamMembers.parentId }).from(teamMembers).where(eq(teamMembers.status, "APPROVED"))).map((m) => [m.userId, m]));
+  const out: { kind: keyof typeof TEAM_SHARES; userId: string; agencyId: string; giftPaise: number; payPaise: number }[] = [];
+  for (const r of rows) {
+    const giftPaise = Math.round((Number(r.earned) * 100) / DIAMOND_SHARE_PERCENT);
+    const found = new Set<string>();
+    for (let id = tree.get(r.owner_id)?.parentId, hops = 0; id && hops < 20; id = tree.get(id)?.parentId, hops++) {
+      const role = tree.get(id)?.role;
+      if (role && role in TEAM_SHARES && !found.has(role)) {
+        found.add(role);
+        const kind = role as keyof typeof TEAM_SHARES;
+        out.push({ kind, userId: id, agencyId: r.agency_id, giftPaise, payPaise: Math.round(giftPaise * TEAM_SHARES[kind]) });
+      }
+    }
+  }
+  return out;
 }
 
 export async function payMonth(staff: User, month: string) {
@@ -122,6 +153,19 @@ export async function payMonth(staff: User, month: string) {
           .values({ month: day1(month), userId: r.owner_id, agencyId: r.agency_id, kind: "OWNER", level: 0, diamonds: 0, micMinutes: 0, grossPaise: payPaise, convertedDiamonds: 0, payPaise, paidIn: "CASH" })
           .returning();
         if (payPaise > 0) await creditCash(tx, r.owner_id, payPaise, "AGENCY_BONUS", "SALARY_LINE", String(line!.id));
+      });
+    } catch (e) {
+      if (!isUniqueViolation(e)) throw e; // already paid by an earlier run
+    }
+  }
+  for (const t of await teamLines(month)) {
+    try {
+      await db.transaction(async (tx) => {
+        const [line] = await tx
+          .insert(salaryLines)
+          .values({ month: day1(month), userId: t.userId, agencyId: t.agencyId, kind: t.kind, level: 0, diamonds: 0, micMinutes: 0, grossPaise: t.giftPaise, convertedDiamonds: 0, payPaise: t.payPaise, paidIn: "CASH" })
+          .returning();
+        if (t.payPaise > 0) await creditCash(tx, t.userId, t.payPaise, "TEAM_COMMISSION", "SALARY_LINE", String(line!.id));
       });
     } catch (e) {
       if (!isUniqueViolation(e)) throw e; // already paid by an earlier run

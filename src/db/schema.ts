@@ -1194,11 +1194,11 @@ export const salaryLines = pgTable(
     month: date("month").notNull(),
     userId: uuid("user_id").notNull().references(() => users.id),
     agencyId: uuid("agency_id").notNull().references(() => agencies.id),
-    kind: text("kind").notNull(), // HOST | OWNER
+    kind: text("kind").notNull(), // HOST | OWNER | BD | ADMIN | SUPER_ADMIN (team commission)
     level: integer("level").notNull(),
     diamonds: integer("diamonds").notNull(),
     micMinutes: integer("mic_minutes").notNull(),
-    grossPaise: integer("gross_paise").notNull(), // the level's salary (HOST) or 25% of the hosts' (OWNER)
+    grossPaise: integer("gross_paise").notNull(), // the level's salary (HOST), 10% of the hosts' (OWNER), or the gift price commission is on (team)
     convertedDiamonds: integer("converted_diamonds").notNull(),
     payPaise: integer("pay_paise").notNull(), // after early conversions (paid as coins: × 1.2, see salaryCoins)
     paidIn: text("paid_in").notNull(), // COINS | CASH | NONE
