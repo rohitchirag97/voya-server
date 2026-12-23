@@ -5659,7 +5659,10 @@ describe("room backgrounds", () => {
     const list = async () => (await api("GET", `/rooms/${roomId}/backgrounds`, host.token)).body;
     const lock = async (id: string) => (await list()).items.find((i: any) => i.id === id)?.locked;
     expect((await list()).custom).toBe(false);
-    expect([await lock(free), await lock(lvl), await lock(vip), await lock(prize)]).toEqual([null, "Level 20", "SVIP1", "In the Mall"]);
+    // only what the owner may use is listed: the default and open ones; level, SVIP and prize ones stay hidden until earned
+    const shown = async () => (await list()).items.map((i: any) => i.id);
+    expect(await lock(free)).toBeNull();
+    expect((await shown()).filter((id: string) => [lvl, vip, prize].includes(id))).toEqual([]);
     // backgrounds stay out of the wearable catalog and the SVIP page
     expect((await api("GET", "/cosmetics", host.token)).body.some((c: any) => c.id === free)).toBe(false);
 
@@ -5668,6 +5671,7 @@ describe("room backgrounds", () => {
     expect(ok.body).toMatchObject({ backgroundItemId: free, backgroundUrl: expect.stringMatching(/^\/games\/items\/.+\.png$/) });
     expect((await set({ backgroundItemId: lvl })).body.error.code).toBe("BACKGROUND_LOCKED");
     await db.execute(sql`update users set xp = ${xpToReach(20)} where id = ${host.id}`);
+    expect(await shown()).toContain(lvl);
     expect((await set({ backgroundItemId: lvl })).status).toBe(200);
 
     // Own photo and SVIP pictures: SVIP owners only (also when an admin of the room does it)

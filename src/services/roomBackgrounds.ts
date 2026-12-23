@@ -39,8 +39,8 @@ export function lockReason(b: Rule, a: Access): string | null {
 
 const rule = { id: cosmetics.id, enabled: cosmetics.enabled, exclusive: cosmetics.exclusive, minLevel: cosmetics.minLevel, minSvip: cosmetics.minSvip, forMall: cosmetics.forMall, isDefault: cosmetics.isDefault };
 
-// For the room's settings: every enabled background picture, locked or not for the owner, and whether a custom
-// photo is allowed. Exclusive ones the owner doesn't have are shown locked, so people know they exist.
+// For the room's settings: the background pictures this owner may use (the default, plus what their level, SVIP or
+// owned items open), and whether a custom photo is allowed. Locked ones aren't listed (owner 2026-12-23).
 export async function backgroundsFor(ownerId: string) {
   const [a, list] = await Promise.all([
     accessOf(ownerId),
@@ -52,7 +52,7 @@ export async function backgroundsFor(ownerId: string) {
   ]);
   return {
     custom: a.svip >= CUSTOM_BACKGROUND_SVIP,
-    items: list.map((b) => ({ id: b.id, name: b.name, url: `/${b.art}`, isDefault: b.isDefault, locked: lockReason(b, a) })),
+    items: list.filter((b) => !lockReason(b, a)).map((b) => ({ id: b.id, name: b.name, url: `/${b.art}`, isDefault: b.isDefault, locked: null })),
   };
 }
 
