@@ -170,6 +170,50 @@ async function changeRole(actor: User, target: User, role: TeamRole, agencyName?
   return { userId: target.id, role, status: "APPROVED" as const };
 }
 
+// ---------- staff: the whole team, moving and removing ----------
+
+const parent = aliasedTable(users, "parent");
+// Everyone in the team, each with who they're under (null: directly under VoyaLive), top roles first.
+export async function everyone() {
+  return db
+    .select({ ...memberCols, under: { userId: parent.id, displayName: parent.displayName, publicId: parent.publicId } })
+    .from(teamMembers)
+    .innerJoin(users, eq(users.id, teamMembers.userId))
+    .leftJoin(parent, eq(parent.id, teamMembers.parentId))
+    .orderBy(asc(teamMembers.role), asc(users.displayName));
+}
+
+// Move a member (and everyone under them) under someone else: an approved member whose role may add theirs, or
+// nobody (null: directly under VoyaLive). Not under themselves or anyone in their own branch.
+export async function move(memberId: string, to: User | null) {
+  const m = await memberOf(memberId);
+  if (!m) throw new AppError("NOT_IN_TEAM", 404, "They're not in the team");
+  if (to) {
+    const p = await memberOf(to.id);
+    if (!p || p.status !== "APPROVED") throw new AppError("NOT_IN_TEAM", 409, "The new leader must be an approved team member");
+    if (!CAN_ADD[p.role].includes(m.role)) throw new AppError("TEAM_CANNOT_ADD", 409, `A ${ROLE_NAMES[p.role]} can't have a ${ROLE_NAMES[m.role]} under them`);
+    for (let up: string | null = to.id, i = 0; up && i < 10; i++) {
+      if (up === memberId) throw new AppError("TEAM_LOOP", 409, "That person is in their own branch");
+      up = (await memberOf(up))?.parentId ?? null;
+    }
+  }
+  await db.update(teamMembers).set({ parentId: to?.id ?? null }).where(eq(teamMembers.userId, memberId));
+  return { userId: memberId, under: to?.id ?? null };
+}
+
+// Take someone out of the team: the people under them move up to their leader, the role's badge and frame come off.
+// An agency or coin-seller account they run stays (close it in Agencies or Coin sellers).
+export async function remove(memberId: string) {
+  const m = await memberOf(memberId);
+  if (!m) throw new AppError("NOT_IN_TEAM", 404, "They're not in the team");
+  await db.transaction(async (tx) => {
+    await tx.update(teamMembers).set({ parentId: m.parentId }).where(eq(teamMembers.parentId, memberId));
+    await tx.delete(teamMembers).where(eq(teamMembers.userId, memberId));
+  });
+  if (m.status === "APPROVED") await dropLook(memberId, m.role, null);
+  return { userId: memberId, removed: true };
+}
+
 export async function reject(userId: string) {
   const [gone] = await db.delete(teamMembers).where(and(eq(teamMembers.userId, userId), eq(teamMembers.status, "PENDING"))).returning();
   if (!gone) throw new AppError("NOTHING_TO_APPROVE", 404, "Nothing waiting for this person");
@@ -190,8 +234,8 @@ async function giveLook(userId: string, role: TeamRole) {
 }
 
 // The old role's frame comes off (and out of their frames) and its badge goes, unless the new role uses the same one.
-async function dropLook(userId: string, from: TeamRole, to: TeamRole) {
-  const all = await db.select().from(teamLooks).where(inArray(teamLooks.role, [from, to]));
+async function dropLook(userId: string, from: TeamRole, to: TeamRole | null) {
+  const all = await db.select().from(teamLooks).where(inArray(teamLooks.role, to ? [from, to] : [from]));
   const old = all.find((l) => l.role === from);
   const next = all.find((l) => l.role === to);
   const gone = await db.delete(userCosmetics).where(and(eq(userCosmetics.userId, userId), eq(userCosmetics.fromRole, lookTag(from)))).returning({ id: userCosmetics.cosmeticId });

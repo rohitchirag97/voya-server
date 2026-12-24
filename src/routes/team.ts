@@ -31,6 +31,13 @@ teamRoutes.post("/team", async (c) => {
 teamRoutes.get("/team/pending", requirePerm("team.approve"), async (c) => c.json({ pending: await team.pending() }));
 teamRoutes.post("/team/:userId/approve", requirePerm("team.approve"), async (c) => c.json(await team.approve(c.get("user"), userId(c))));
 teamRoutes.post("/team/:userId/reject", requirePerm("team.approve"), async (c) => c.json(await team.reject(userId(c))));
+// The whole team, for moving someone under another leader or taking them out.
+teamRoutes.get("/team/all", requirePerm("team.approve"), async (c) => c.json({ members: await team.everyone() }));
+teamRoutes.post("/team/:userId/move", requirePerm("team.approve"), async (c) => {
+  const b = await json(c, z.object({ to: z.string().trim().max(40).nullable() })); // a profile or special ID; null: directly under VoyaLive
+  return c.json(await team.move(userId(c), b.to ? await findUserByRef(b.to) : null));
+});
+teamRoutes.delete("/team/:userId", requirePerm("team.approve"), async (c) => c.json(await team.remove(userId(c))));
 
 // With the badges and frames to pick from (made in admin panel > Items).
 teamRoutes.get("/team/looks", requirePerm("team.approve"), async (c) =>

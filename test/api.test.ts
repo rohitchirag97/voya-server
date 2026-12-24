@@ -4510,6 +4510,25 @@ describe("business team", () => {
     expect((await api("GET", "/agencies/me", pick.token)).body.owned).toBeNull();
     expect((await api("POST", "/team/offer/accept", pick.token)).body).toMatchObject({ name: "Pick Co", kind: "LIVE", status: "ACTIVE" });
     expect((await api("GET", "/agencies/me", pick.token)).body.owned).toMatchObject({ name: "Pick Co" });
+
+    // Staff move someone (with their branch) under another leader, or take them out: the people under them move up.
+    const [x, y, z] = [await signup("teamx"), await signup("teamy"), await signup("teamz")];
+    await add(owner, x, "ADMIN");
+    await add(x, y, "BD");
+    await add(y, z, "AGENCY", "Zed Co");
+    const all = (await api("GET", "/team/all", approver.token)).body.members;
+    expect(all.find((m: any) => m.userId === y.id)).toMatchObject({ role: "BD", under: { userId: x.id } });
+    expect((await api("GET", "/team/all", nobody.token)).status).toBe(403);
+    expect((await api("POST", `/team/${y.id}/move`, approver.token, { to: z.handle })).body.error.code).toBe("TEAM_CANNOT_ADD"); // an agency can't lead a BD
+    expect((await api("POST", `/team/${y.id}/move`, approver.token, { to: sa.handle })).body).toEqual({ userId: y.id, under: sa.id });
+    expect((await api("GET", "/team", sa.token)).body.members.map((m: any) => m.userId)).toContain(y.id);
+    expect((await api("GET", "/team", x.token)).body.members.map((m: any) => m.userId)).not.toContain(y.id);
+    expect((await api("DELETE", `/team/${y.id}`, nobody.token)).status).toBe(403);
+    expect((await api("DELETE", `/team/${y.id}`, approver.token)).body).toEqual({ userId: y.id, removed: true });
+    expect((await api("GET", "/me", y.token)).body.teamRole).toBeNull();
+    expect((await api("GET", "/team/all", approver.token)).body.members.find((m: any) => m.userId === z.id).under.userId).toBe(sa.id); // moved up
+    expect((await api("GET", "/agencies/me", z.token)).body.owned).toMatchObject({ name: "Zed Co" }); // the agency stays
+    expect((await api("POST", `/team/${x.id}/move`, approver.token, { to: null })).body).toEqual({ userId: x.id, under: null });
   });
 });
 
