@@ -445,8 +445,8 @@ describe("svip", () => {
     const seen = await signup("svseen");
     const ghost = await signup("svghost");
     await paid(ghost.id, 14_000, "this"); // SVIP4
-    await api("GET", `/users/${owner.id}`, seen.token);
-    await api("GET", `/users/${owner.id}`, ghost.token);
+    await api("GET", `/users/${owner.id}?visit=1`, seen.token);
+    await api("GET", `/users/${owner.id}?visit=1`, ghost.token);
     expect((await api("GET", `/users/${owner.id}`, owner.token)).body.visitors).toBe(1);
 
     const { host, roomId } = await liveRoom();
@@ -1726,21 +1726,22 @@ describe("followers, following and visitors", () => {
     expect((await api("POST", `/users/${owner.id}/follow`, a.token)).status).toBe(200);
 
     // Visits: a twice, b once; opening your own profile isn't a visit.
-    await api("GET", `/users/${owner.id}`, a.token);
-    await api("GET", `/users/${owner.id}`, b.token);
-    await api("GET", `/users/${owner.id}`, a.token);
-    const mine = (await api("GET", `/users/${owner.id}`, owner.token)).body;
+    await api("GET", `/users/${owner.id}?visit=1`, a.token);
+    await api("GET", `/users/${owner.id}?visit=1`, b.token);
+    await api("GET", `/users/${owner.id}?visit=1`, a.token);
+    const mine = (await api("GET", `/users/${owner.id}?visit=1`, owner.token)).body;
     expect(mine.visitors).toBe(2);
+    // Loading a profile without ?visit=1 (a DM, a room card) isn't a visit.
     expect((await api("GET", `/users/${owner.id}`, a.token)).body.visitors).toBeUndefined();
     const visitors = (await api("GET", "/me/visitors", owner.token)).body.people;
-    expect(visitors.map((p: any) => [p.userId, p.visits])).toEqual([[a.id, 3], [b.id, 1]]);
+    expect(visitors.map((p: any) => [p.userId, p.visits])).toEqual([[a.id, 2], [b.id, 1]]);
 
     // Batch cards (room prefetch): same profile shape, viewer-relative follow state, and not a visit.
     const cards = (await api("POST", "/users/cards", b.token, { ids: [owner.id, a.id, owner.id] })).body.profiles;
     expect(cards.length).toBe(2);
     const card = cards.find((p: any) => p.userId === owner.id);
     expect(card).toMatchObject({ followers: 2, isFollowing: true, followsMe: true, isMe: false });
-    expect((await api("GET", "/me/visitors", owner.token)).body.people.map((p: any) => [p.userId, p.visits])).toEqual([[a.id, 3], [b.id, 1]]);
+    expect((await api("GET", "/me/visitors", owner.token)).body.people.map((p: any) => [p.userId, p.visits])).toEqual([[a.id, 2], [b.id, 1]]);
   });
 });
 
@@ -5076,6 +5077,26 @@ describe("inbox lives on phones", () => {
     expect((await api("POST", "/dm/ack", b.token, { ids: [sent.id] })).body.deleted).toBe(1);
     expect((await api("GET", "/dm/pending", b.token)).body.messages).toEqual([]);
     expect((await db.execute(sql`select count(*)::int as n from direct_messages where id = ${sent.id}`)).rows[0]).toEqual({ n: 0 });
+
+    // Seen ticks: the ack made it delivered for the sender; opening the chat with lastId makes it read, live too.
+    const receipt = (t: string) => api("GET", "/dm/receipts", t).then((r) => r.body.receipts.find((x: any) => x.peerId === b.id));
+    expect(await receipt(a.token)).toMatchObject({ deliveredId: sent.id, readId: 0 });
+    const sa = socketFor(a.token);
+    await new Promise<void>((r) => sa.once("connect", () => r()));
+    const seen = nextEvent(sa, "dm:receipt");
+    expect((await api("POST", `/dm/${a.id}/read`, b.token, { lastId: sent.id })).status).toBe(200);
+    expect(await seen).toMatchObject({ peerId: b.id, readId: sent.id, deliveredId: sent.id });
+    expect(await receipt(a.token)).toMatchObject({ deliveredId: sent.id, readId: sent.id });
+    sa.disconnect();
+
+    // Push tokens: saved for whoever is signed in on the phone, and dropped on sign-out.
+    const tok = `fcm-${"x".repeat(30)}`;
+    expect((await api("POST", "/me/push-token", b.token, { token: tok })).status).toBe(200);
+    expect((await db.execute(sql`select user_id from push_tokens where token = ${tok}`)).rows[0]).toEqual({ user_id: b.id });
+    expect((await api("POST", "/me/push-token", a.token, { token: tok })).status).toBe(200); // the phone changed hands
+    expect((await db.execute(sql`select user_id from push_tokens where token = ${tok}`)).rows[0]).toEqual({ user_id: a.id });
+    expect((await api("DELETE", "/me/push-token", a.token, { token: tok })).status).toBe(200);
+    expect((await db.execute(sql`select count(*)::int as n from push_tokens where token = ${tok}`)).rows[0]).toEqual({ n: 0 });
 
     // Reporting from the chat: the reported messages (from the phone) are the only copy kept.
     const r = await api("POST", "/reports", b.token, {

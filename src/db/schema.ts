@@ -1281,6 +1281,8 @@ export const dmReads = pgTable(
     userId: uuid("user_id").notNull().references(() => users.id),
     peerId: uuid("peer_id").notNull().references(() => users.id),
     lastReadId: bigint("last_read_id", { mode: "number" }).notNull().default(0),
+    // Seen ticks for the sender (peerId): the newest of their messages that reached userId's phone, and that userId read.
+    lastDeliveredId: bigint("last_delivered_id", { mode: "number" }).notNull().default(0),
   },
   (t) => [primaryKey({ columns: [t.userId, t.peerId] })],
 );
@@ -1785,6 +1787,13 @@ export const joinBonuses = pgTable("join_bonuses", {
   coins: integer("coins").notNull(),
   createdAt: createdAt(),
 });
+
+// Each phone's Firebase push token and who's signed in on it (services/push.ts).
+export const pushTokens = pgTable("push_tokens", {
+  token: text("token").primaryKey(),
+  userId: uuid("user_id").notNull().references(() => users.id),
+  updatedAt: ts("updated_at").notNull().defaultNow(),
+}, (t) => [index("push_tokens_user").on(t.userId)]);
 
 // Settings the owner changes in the admin panel, one JSON value per key (e.g. "referral").
 export const appSettings = pgTable("app_settings", {

@@ -23,6 +23,8 @@ export const config = {
   // Google Play in-app purchases: the service account JSON key (Play Console > API access), base64. Unset = off.
   googlePlayServiceAccount: process.env.GOOGLE_PLAY_SERVICE_ACCOUNT_B64 ?? "",
   googlePlayPackage: process.env.GOOGLE_PLAY_PACKAGE ?? "com.voyalive",
+  // Phone notifications (Firebase Cloud Messaging): the Firebase service account JSON key, base64. Unset = off.
+  fcmServiceAccount: process.env.FCM_SERVICE_ACCOUNT_B64 ?? "",
   uploadsDir:process.env.UPLOADS_DIR ?? "uploads",
   // Cashfree payments (UPI and cards): app id and secret from the Cashfree dashboard; CASHFREE_ENV "production" or
   // "sandbox". Unset = UPI and Card are hidden in the app.

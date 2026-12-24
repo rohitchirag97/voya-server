@@ -1,7 +1,9 @@
 import { and, eq, inArray, lt } from "drizzle-orm";
 import { db } from "../db";
-import { directMessages, dmUnsends, SYSTEM_PHONE, users, type CoinNotice } from "../db/schema";
+import { directMessages, dmReads, dmUnsends, SYSTEM_PHONE, users, type CoinNotice } from "../db/schema";
+import { sql } from "drizzle-orm";
 import { io, userChannel } from "../io";
+import { sendPush } from "./push";
 
 // Inbox messages live on phones, not here: the server only holds each one until the recipient's phone has it
 // (it acks, and the row is deleted). These are the only places that hand a message to the phones.
@@ -15,16 +17,42 @@ export function pushDm(msg: Msg, sender: Sender, extra: Record<string, unknown> 
   io.to(userChannel(msg.recipientId))
     .to(userChannel(msg.senderId))
     .emit("dm:new", { ...msg, ...extra, senderName: sender.displayName, sender: { userId: sender.id, displayName: sender.displayName, avatarUrl: sender.avatarUrl } });
+  // And a phone notification, for when the app is closed (same tag as the app's own: they replace each other).
+  sendPush([msg.recipientId], {
+    kind: "dm",
+    tag: `dm:${msg.senderId}`,
+    title: sender.displayName ?? "New message",
+    body: msg.imageUrl ? "📷 Photo" : msg.audioUrl ? "🎤 Voice message" : msg.body,
+  });
 }
 
-// The recipient's phone saved these: forget them (only ones addressed to that user).
+// The recipient's phone saved these: forget them (only ones addressed to that user), and tell each sender they were
+// delivered (the second tick), saved so a sender who's offline gets it later (GET /dm/receipts).
 export async function ackDms(userId: string, ids: number[]) {
   if (!ids.length) return 0;
   const gone = await db
     .delete(directMessages)
     .where(and(eq(directMessages.recipientId, userId), inArray(directMessages.id, ids)))
-    .returning({ id: directMessages.id });
+    .returning({ id: directMessages.id, senderId: directMessages.senderId });
+  const newest = new Map<string, number>();
+  for (const g of gone) newest.set(g.senderId, Math.max(newest.get(g.senderId) ?? 0, g.id));
+  for (const [senderId, id] of newest) await setReceipt(userId, senderId, { deliveredId: id });
   return gone.length;
+}
+
+// Seen ticks: `reader` has `sender`'s messages up to deliveredId on their phone, and has read up to readId. Only ever
+// moves forward; the sender hears it live.
+export async function setReceipt(reader: string, sender: string, r: { deliveredId?: number; readId?: number }) {
+  const d = Math.max(r.deliveredId ?? 0, r.readId ?? 0); // read implies delivered
+  const [row] = await db
+    .insert(dmReads)
+    .values({ userId: reader, peerId: sender, lastReadId: r.readId ?? 0, lastDeliveredId: d })
+    .onConflictDoUpdate({
+      target: [dmReads.userId, dmReads.peerId],
+      set: { lastReadId: sql`greatest(${dmReads.lastReadId}, excluded.last_read_id)`, lastDeliveredId: sql`greatest(${dmReads.lastDeliveredId}, excluded.last_delivered_id)` },
+    })
+    .returning();
+  io.to(userChannel(sender)).emit("dm:receipt", { peerId: reader, deliveredId: row!.lastDeliveredId, readId: row!.lastReadId });
 }
 
 export const DM_HOLD_DAYS = 30;

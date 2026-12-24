@@ -5,7 +5,7 @@ import { Hono, type Context, type Next } from "hono";
 import { z } from "zod";
 import { db, isUniqueViolation, pgCode } from "../db";
 import * as referrals from "../services/referrals";
-import { agencies, blocks, coinSellers, cosmetics, cpPairs, directMessages, dmReads, families, familyMembers, follows, payoutDetails, postComments, postLikes, posts, profileLikes, profileVisits, reports, roomAdmins, roomParticipants, rooms, SPECIAL_ID_STYLES, SYSTEM_PHONE, userSessions, users } from "../db/schema";
+import { agencies, blocks, pushTokens, coinSellers, cosmetics, cpPairs, directMessages, dmReads, families, familyMembers, follows, payoutDetails, postComments, postLikes, posts, profileLikes, profileVisits, reports, roomAdmins, roomParticipants, rooms, SPECIAL_ID_STYLES, SYSTEM_PHONE, userSessions, users } from "../db/schema";
 import { json, requireAuth, schemas, type Env } from "../http";
 import { io, isOnline, userChannel } from "../io";
 import { AppError } from "../lib/errors";
@@ -15,6 +15,7 @@ import { mediaExt, store } from "./posts";
 import { levelInfo } from "../lib/levels";
 import { rateLimit } from "../lib/rateLimit";
 import { changePhone, linkGoogle, linkPhone, logoutEverywhere, logoutKeepingQuickSignIn, quickSignIn, refresh, requestOtp, revokeSession, verifyCurrentPhone, verifyGoogle, verifyOtp } from "../services/auth";
+import { dropToken, saveToken, sendPush } from "../services/push";
 import { activeBadges, badgeCatalog } from "../services/badges";
 import { giftSenders, lightupsOf, weeklyGiftPeople, weeklyGiftStats } from "../services/gifts";
 import { onBlock, relationshipsOf } from "../services/cp";
@@ -165,6 +166,7 @@ account.delete("/me", async (c) => {
     await tx.delete(blocks).where(or(eq(blocks.blockerId, id), eq(blocks.blockedId, id)));
     await tx.delete(profileLikes).where(or(eq(profileLikes.likerId, id), eq(profileLikes.likedId, id)));
     await tx.delete(profileVisits).where(or(eq(profileVisits.visitorId, id), eq(profileVisits.visitedId, id)));
+    await tx.delete(pushTokens).where(eq(pushTokens.userId, id));
     await tx.delete(postLikes).where(eq(postLikes.userId, id));
     await tx.delete(postComments).where(eq(postComments.userId, id));
     await tx.delete(posts).where(eq(posts.userId, id)); // their likes and comments go with them (cascade)
@@ -448,8 +450,9 @@ account.get("/users/:userId", async (c) => {
   const [u] = await db.select().from(users).where(eq(users.id, id));
   if (!u) throw new AppError("USER_NOT_FOUND", 404);
   if (u.phone === SYSTEM_PHONE) throw new AppError("SYSTEM_ACCOUNT", 403, "This is an official VoyaLive account");
-  // Someone else opening this profile counts as a visit (one row per visitor, bumped each time); SVIP4+ visit invisibly.
-  if (id !== me && (await svipOf(me)) < SVIP_PERKS.invisibleVisits)
+  // Only the profile page asks with ?visit=1 (DMs, room cards and refreshes load profiles too and aren't visits).
+  // One row per visitor, bumped each time; SVIP4+ visit invisibly.
+  if (c.req.query("visit") === "1" && id !== me && (await svipOf(me)) < SVIP_PERKS.invisibleVisits)
     await db
       .insert(profileVisits)
       .values({ visitorId: me, visitedId: id })
@@ -661,6 +664,17 @@ account.get("/me/likes", async (c) => {
   return c.json(page(rows, q.limit));
 });
 
+// This phone's Firebase push token (services/push.ts); sent at every app start, removed on sign-out.
+const pushToken = z.object({ token: z.string().min(20).max(4096) });
+account.post("/me/push-token", async (c) => {
+  await saveToken(c.get("user").id, (await json(c, pushToken)).token);
+  return c.json({ ok: true });
+});
+account.delete("/me/push-token", async (c) => {
+  await dropToken((await json(c, pushToken)).token);
+  return c.json({ ok: true });
+});
+
 account.get("/me/visitors", async (c) => {
   const me = c.get("user").id;
   const q = pageQuery.parse(c.req.query());
@@ -696,6 +710,7 @@ account.post("/users/:userId/follow", async (c) => {
       user: { userId: user.id, displayName: user.displayName, avatarUrl: user.avatarUrl },
       youFollowThem: back!.n > 0,
     });
+    sendPush([followedId], { kind: "follow", tag: `follow:${user.id}`, title: "New follower", body: `${user.displayName ?? "Someone"} started following you${back!.n > 0 ? ". You're friends now" : ""}` });
   }
   return c.json({ following: true });
 });

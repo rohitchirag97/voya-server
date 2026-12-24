@@ -1,4 +1,5 @@
 import { and, asc, desc, eq, gte, ilike, ne, or, sql } from "drizzle-orm";
+import { sendPush } from "./push";
 import { db, isUniqueViolation, type Tx } from "../db";
 import { blocks, directMessages, families, familyJoinRequests, familyMembers, familyMessages, follows, giftTransactions, users, walletAccounts, walletLedger, type User } from "../db/schema";
 import { AppError } from "../lib/errors";
@@ -208,6 +209,10 @@ export async function postMessage(user: User, familyId: string, m: { body: strin
     db.select({ userId: familyMembers.userId }).from(familyMembers).where(eq(familyMembers.familyId, familyId)),
   ]);
   io.to(members.map((x) => userChannel(x.userId))).emit("family:msg", { familyId, familyName: f?.name, id: row!.id, senderId: user.id, senderName: user.displayName, body: row!.body });
+  sendPush(
+    members.map((x) => x.userId).filter((id) => id !== user.id),
+    { kind: "family", tag: `family:${familyId}`, title: f?.name ?? "Family chat", body: `${user.displayName ?? "Someone"}: ${m.imageUrl ? "📷 Photo" : m.audioUrl ? "🎤 Voice message" : row!.body}` },
+  );
   return { id: row!.id };
 }
 

@@ -11,7 +11,7 @@ import { assertCanParticipate } from "../services/auth";
 import { assertMayEmote, drawEmote, emoteSchema } from "../services/chat";
 import { awardDm, cardsFor, relationshipsOf } from "../services/cp";
 import { SVIP_PERKS, svipOf } from "../services/svip";
-import { ackDms, pushDm } from "../services/dmPush";
+import { ackDms, pushDm, setReceipt } from "../services/dmPush";
 import { store, storeAudio } from "./posts";
 import { userSummary } from "../services/rooms";
 import { assertClean } from "../services/wordFilter";
@@ -174,6 +174,12 @@ const other = (c: { req: { param: (k: "userId") => string } }, me: string) => {
   if (id === me) throw new AppError("CANNOT_TARGET_SELF", 400);
   return id;
 };
+// Seen ticks for my messages, per person: how far they got (delivered) and read.
+dm.get("/dm/receipts", async (c) => {
+  const me = c.get("user").id;
+  const rows = await db.select({ peerId: dmReads.userId, deliveredId: dmReads.lastDeliveredId, readId: dmReads.lastReadId }).from(dmReads).where(eq(dmReads.peerId, me));
+  return c.json({ receipts: rows });
+});
 
 dm.get("/dm/:userId", async (c) => {
   const me = c.get("user").id;
@@ -196,12 +202,17 @@ dm.get("/dm/:userId", async (c) => {
   });
 });
 
-// The chat is open and a new message arrived in it.
+// The chat is open (or a new message arrived in it). lastId: the newest of their messages this phone has, so the
+// sender's blue ticks reach it (messages leave the server once delivered, so it can't work that out itself).
 dm.post("/dm/:userId/read", async (c) => {
   const me = c.get("user").id;
-  await markRead(me, other(c, me));
+  const them = other(c, me);
+  const b = await json(c, z.object({ lastId: z.number().int().positive().optional() })).catch(() => ({ lastId: undefined }));
+  await markRead(me, them);
+  if (b.lastId) await setReceipt(me, them, { readId: b.lastId });
   return c.json({ ok: true });
 });
+
 
 // Anyone can text anyone, never across a block in either direction. Photos and voice messages need friends (mutual
 // follows), and so does anything to an SVIP4+ person who switched on friends-only messages (Settings > Privacy).
