@@ -12,6 +12,7 @@ import { pushDm } from "./dmPush";
 import { userSummary } from "./rooms";
 import { can } from "./roles";
 import { decideCoinSeller } from "./sellers";
+import { offer } from "./roleOffers";
 
 // The business team (schema teamMembers): who may add whom, the approval queue, and each role's badge and frame.
 // shortcut: no commission yet; the tree (parentId) is what it will be worked out from once the rates are decided.
@@ -58,27 +59,27 @@ export async function myTeam(user: User) {
   };
 }
 
-// Add someone under me. Only a coin seller waits for approval (unless I'm the owner); every other role starts at once.
-// agencyKind (AUDIO | LIVE): which salary sheet the new agency's hosts are paid on; asked when adding an Agency.
+// Add someone under me: they're sent an offer (services/roleOffers.ts) and nothing starts until they accept it, which
+// runs addNow. My own agency needs no offer. The checks below run at offer time too, so a mistake shows at once.
 export async function add(actor: User, target: User, role: TeamRole, agencyName?: string, agencyKind?: AgencyKind) {
   rateLimit(`teamAdd:${actor.id}`, 20, 60_000);
-  if (!(await addable(actor)).includes(role)) throw new AppError("TEAM_CANNOT_ADD", 403, `You can't add a ${ROLE_NAMES[role]}`);
-  if (target.id === actor.id && role !== "AGENCY") throw new AppError("CANNOT_TARGET_SELF", 400, "You can't add yourself");
-  if (target.status !== "ACTIVE") throw new AppError("USER_NOT_FOUND", 404);
-  if (role === "AGENCY" && !agencyName?.trim()) throw new AppError("AGENCY_NAME_REQUIRED", 400, "Give the agency a name");
-  if (role === "AGENCY" && !agencyKind) throw new AppError("AGENCY_KIND_REQUIRED", 400, "Choose the agency type: Audio or Live");
+  if (target.id === actor.id) return addNow(actor, target, role, agencyName, agencyKind);
+  await check(actor, target, role, agencyName, agencyKind);
+  const m = await memberOf(target.id);
+  if (m && !isOwner(actor) && m.parentId !== actor.id)
+    throw new AppError("ALREADY_IN_TEAM", 409, "They're already in someone else's team. Only the person above them or the owner can change their role.");
+  if (m?.role === role && m.status === "APPROVED") return { userId: target.id, role, status: "APPROVED" as const };
+  return offer(actor, target, { kind: "TEAM", role, agencyName: role === "AGENCY" ? agencyName!.trim() : null, agencyKind: role === "AGENCY" ? agencyKind! : null });
+}
+
+// Only a coin seller waits for approval (unless I'm the owner); every other role starts at once.
+// agencyKind (AUDIO | LIVE): which salary sheet the new agency's hosts are paid on; asked when adding an Agency.
+export async function addNow(actor: User, target: User, role: TeamRole, agencyName?: string, agencyKind?: AgencyKind) {
+  await check(actor, target, role, agencyName, agencyKind);
   // Their own agency: they're already an approved member (or the owner), so it opens now; their team role stays as is.
   if (target.id === actor.id) {
     await createAgency(actor, agencyName!.trim(), agencyKind!);
     return { userId: actor.id, role, status: "APPROVED" as const };
-  }
-  if (role === "AGENCY") {
-    const [host] = await db.select({ status: agencyHosts.status }).from(agencyHosts).where(eq(agencyHosts.userId, target.id));
-    if (host?.status === "ACTIVE" || host?.status === "LEAVING") throw new AppError("OWNER_IS_HOST", 409, "They're a host in an agency. They must leave it first.");
-    // One agency per person: a newcomer who already runs one is refused before joining, so nothing is left half done.
-    // (A team member moved to Agency keeps the agency they have: changeRole.)
-    const [owned] = await db.select({ id: agencies.id }).from(agencies).where(and(eq(agencies.ownerId, target.id), ne(agencies.status, "CLOSED")));
-    if (owned && !(await memberOf(target.id))) throw new AppError("ALREADY_OWNER", 409, "They already run an agency. One person can have only one agency.");
   }
   try {
     await db.insert(teamMembers).values({ userId: target.id, role, parentId: isOwner(actor) ? null : actor.id, agencyName: role === "AGENCY" ? agencyName!.trim() : null, addedBy: actor.id });
@@ -91,6 +92,23 @@ export async function add(actor: User, target: User, role: TeamRole, agencyName?
   }
   if (isOwner(actor) || role !== "COIN_SELLER") return settle(actor, target.id, agencyKind);
   return { userId: target.id, role, status: "PENDING" as const };
+}
+
+// Who may add whom and what an add needs; run when the offer is made and again when it's accepted.
+async function check(actor: User, target: User, role: TeamRole, agencyName?: string, agencyKind?: AgencyKind) {
+  if (!(await addable(actor)).includes(role)) throw new AppError("TEAM_CANNOT_ADD", 403, `You can't add a ${ROLE_NAMES[role]}`);
+  if (target.id === actor.id && role !== "AGENCY") throw new AppError("CANNOT_TARGET_SELF", 400, "You can't add yourself");
+  if (target.status !== "ACTIVE") throw new AppError("USER_NOT_FOUND", 404);
+  if (role === "AGENCY" && !agencyName?.trim()) throw new AppError("AGENCY_NAME_REQUIRED", 400, "Give the agency a name");
+  if (role === "AGENCY" && !agencyKind) throw new AppError("AGENCY_KIND_REQUIRED", 400, "Choose the agency type: Audio or Live");
+  if (role === "AGENCY" && target.id !== actor.id) {
+    const [host] = await db.select({ status: agencyHosts.status }).from(agencyHosts).where(eq(agencyHosts.userId, target.id));
+    if (host?.status === "ACTIVE" || host?.status === "LEAVING") throw new AppError("OWNER_IS_HOST", 409, "They're a host in an agency. They must leave it first.");
+    // One agency per person: a newcomer who already runs one is refused before joining, so nothing is left half done.
+    // (A team member moved to Agency keeps the agency they have: changeRole.)
+    const [owned] = await db.select({ id: agencies.id }).from(agencies).where(and(eq(agencies.ownerId, target.id), ne(agencies.status, "CLOSED")));
+    if (owned && !(await memberOf(target.id))) throw new AppError("ALREADY_OWNER", 409, "They already run an agency. One person can have only one agency.");
+  }
 }
 
 // The approval queue (staff with team.approve): every waiting add, oldest first, with who added them.

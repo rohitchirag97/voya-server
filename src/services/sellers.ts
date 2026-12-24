@@ -106,11 +106,17 @@ export const topUpSub = (parent: User, subId: string, amount: number, key: strin
   });
 
 // Only top sellers appoint sub sellers; the user must not already be an approved seller.
-export async function createSub(parent: User, sub: User) {
+export async function assertCanAppoint(parent: User, sub: User) {
   if (sub.id === parent.id) throw new AppError("INVALID_SUB_SELLER", 400, "You can't be your own sub seller");
   const [p] = await db.select().from(coinSellers).where(and(eq(coinSellers.userId, parent.id), eq(coinSellers.status, "APPROVED")));
   if (!p) throw notSeller();
   if (p.parentId) throw new AppError("SUB_CANNOT_APPOINT", 403, "Sub sellers can't appoint sellers");
+  const [s] = await db.select({ status: coinSellers.status }).from(coinSellers).where(eq(coinSellers.userId, sub.id));
+  if (s?.status === "APPROVED") throw new AppError("ALREADY_SELLER", 409, "That user is already a coin seller");
+}
+
+export async function createSub(parent: User, sub: User) {
+  await assertCanAppoint(parent, sub);
   const values = { status: "APPROVED" as const, message: "Appointed sub seller", parentId: parent.id, decidedAt: new Date() };
   const [row] = await db
     .insert(coinSellers)

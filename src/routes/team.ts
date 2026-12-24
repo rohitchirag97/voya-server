@@ -5,6 +5,7 @@ import { findUserByRef } from "../services/auth";
 import { listItems } from "../services/items";
 import { requirePerm } from "../services/roles";
 import { teamMonth } from "../services/salaries";
+import * as offers from "../services/roleOffers";
 import * as team from "../services/team";
 
 // The business team (services/team.ts), for the app's My team screen and the panel's Team page.
@@ -16,6 +17,10 @@ const role = z.enum(team.TEAM_ROLES);
 const userId = (c: { req: { param: (k: "userId") => string } }) => schemas.uuid.parse(c.req.param("userId"));
 
 teamRoutes.get("/team", async (c) => c.json(await team.myTeam(c.get("user"))));
+// A role offered to me (services/roleOffers.ts): see it, accept it, or reject it.
+teamRoutes.get("/team/offer", async (c) => c.json(await offers.mine(c.get("user"))));
+teamRoutes.post("/team/offer/accept", async (c) => c.json(await offers.accept(c.get("user"))));
+teamRoutes.post("/team/offer/reject", async (c) => c.json(await offers.reject(c.get("user"))));
 teamRoutes.get("/team/month", async (c) => c.json(await teamMonth(c.get("user"))));
 // user: their profile ID or special ID (the app checks the name first).
 teamRoutes.post("/team", async (c) => {

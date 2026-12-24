@@ -52,6 +52,11 @@ async function api(method: string, path: string, token?: string, body?: unknown,
   return { status: res.status, body: (await res.json()) as any };
 }
 
+// Giving a role only sends an offer (services/roleOffers.ts); this accepts it as the person it went to.
+async function accepted(res: any, who: { token: string }) {
+  return res.body?.status === "OFFERED" ? api("POST", "/team/offer/accept", who.token) : res;
+}
+
 // Every listed room (or live stream), across all pages, in list order.
 async function everyRoom(path: "/rooms" | "/lives", token: string) {
   const out: any[] = [];
@@ -1967,7 +1972,7 @@ describe("staff console and seller wallets", () => {
     expect((await api("PATCH", "/me/profile", named.token, { displayName: nick })).status).toBe(200);
     expect((await set(v.id, nick)).body.specialId).toBe(nick.toUpperCase());
     await decideCoinSeller(u.id, true);
-    expect((await api("POST", "/coin-sellers/sub-sellers", u.token, { user: nick })).body.userId).toBe(v.id);
+    expect((await api("POST", "/coin-sellers/sub-sellers", u.token, { user: nick })).body).toMatchObject({ userId: v.id, status: "OFFERED" });
   });
 
   test("mint, sell, sub sellers, top-ups and removal move coins exactly once", async () => {
@@ -2015,6 +2020,7 @@ describe("staff console and seller wallets", () => {
 
     // sub seller
     expect((await api("POST", "/coin-sellers/sub-sellers", seller.token, { user: sub.handle })).status).toBe(201);
+    expect((await api("POST", "/team/offer/accept", sub.token)).body).toMatchObject({ userId: sub.id, status: "APPROVED", parentId: seller.id });
     expect((await api("POST", "/coin-sellers/sub-sellers", seller.token, { user: sub.handle })).body.error.code).toBe("ALREADY_SELLER");
     expect(await badgeIds(sub.id, buyer.token)).toContain("sub_seller");
     expect((await api("POST", "/coin-sellers/sub-sellers", sub.token, { user: buyer.handle })).body.error.code).toBe("SUB_CANNOT_APPOINT");
@@ -3000,7 +3006,7 @@ describe("admin gift catalog", () => {
     expect((await send("POST", "/admin/gifts", adm.token, { name: "Moon", coinPrice: "500", icon: png, effect: new File([new Uint8Array([0x50, 0x4b, 3, 4])], "old.svga") })).body.error.code).toBe("BAD_MEDIA");
 
     const made = await send("POST", "/admin/gifts", adm.token, { name: "Moon Light", coinPrice: "500", maxQuantity: "10", icon: png, effect: svga });
-    expect(made.status).toBe(201);
+    expect(made.status).toBe(200); // accepted (the offer itself was 201)
     const id = made.body.id;
     expect(made.body).toMatchObject({ name: "Moon Light", coinPrice: 500, maxQuantity: 10, enabled: false });
     expect(made.body.assetUrl).toMatch(/^games\/gifts\/[0-9a-f-]+\.png$/);
@@ -4213,7 +4219,7 @@ describe("Families", () => {
     await fund(poor.id, 49_999);
     expect((await api("POST", "/families", poor.token, { name: "Broke" })).body.error.code).toBe("INSUFFICIENT_COINS");
     const made = await api("POST", "/families", owner.token, { name: "Night Owls" });
-    expect(made.status).toBe(201);
+    expect(made.status).toBe(200); // accepted (the offer itself was 201)
     expect(made.body.balance).toBe(5000);
     const fid = made.body.familyId;
     expect((await api("POST", "/families", owner.token, { name: "Second" })).body.error.code).toBe("INSUFFICIENT_COINS");
@@ -4391,7 +4397,7 @@ describe("business team", () => {
 
     // agencyKind: Audio unless given; null sends none.
     const add = (by: { token: string }, who: { handle: string }, role: string, agencyName?: string, agencyKind?: string | null) =>
-      api("POST", "/team", by.token, { user: who.handle, role, agencyName, agencyKind: agencyKind === null ? undefined : (agencyKind ?? (agencyName ? "AUDIO" : undefined)) });
+      api("POST", "/team", by.token, { user: who.handle, role, agencyName, agencyKind: agencyKind === null ? undefined : (agencyKind ?? (agencyName ? "AUDIO" : undefined)) }).then((r) => accepted(r, who as any));
     const approve = (who: { id: string }, by = approver) => api("POST", `/team/${who.id}/approve`, by.token);
 
     // The owner's own add needs no approval; nobody else may add at all.
@@ -4408,7 +4414,7 @@ describe("business team", () => {
     expect((await api("GET", "/agencies/me", ag.token)).body.owned).toMatchObject({ name: "BD Stars", kind: "LIVE" });
     // One agency per person: someone who already runs one can't be added as another agency.
     const solo = await signup("teamsolo");
-    await api("POST", "/admin/agencies", owner.token, { owner: solo.handle, name: "Solo Co", kind: "AUDIO" });
+    await (await accepted(await api("POST", "/admin/agencies", owner.token, { owner: solo.handle, name: "Solo Co", kind: "AUDIO" }), solo));
     expect((await add(bd, solo, "AGENCY", "Second Co")).body.error.code).toBe("ALREADY_OWNER");
     expect((await api("GET", "/team", bd.token)).body.members.map((m: any) => m.userId)).not.toContain(solo.id);
     expect((await add(bd, cs, "COIN_SELLER")).body.status).toBe("PENDING");
@@ -4450,6 +4456,26 @@ describe("business team", () => {
     const [{ f: after }] = (await db.execute(sql`select avatar_frame_id as f from users where id = ${bd.id}`)).rows as any;
     expect(after).toBeNull();
     expect((await api("GET", "/team", bd.token)).body.members.length).toBe(2); // the people under them stay
+
+    // Nothing starts without the person's yes: an offer waits, a rejection tells the sender, a panel agency waits too.
+    const pick = await signup("teampick");
+    const sent = await api("POST", "/team", sa.token, { user: pick.handle, role: "BD" });
+    expect(sent.body).toMatchObject({ userId: pick.id, status: "OFFERED" });
+    expect((await api("GET", "/me", pick.token)).body.teamRole).toBeNull();
+    expect((await api("GET", "/team/offer", pick.token)).body.offer).toMatchObject({ kind: "TEAM", role: "BD", roleName: "BD", from: { userId: sa.id } });
+    expect((await api("POST", "/team/offer/reject", pick.token)).body).toEqual({ rejected: true });
+    expect((await api("GET", "/team/offer", pick.token)).body.offer).toBeNull();
+    expect((await api("POST", "/team/offer/accept", pick.token)).body.error.code).toBe("NO_OFFER");
+    expect((await api("GET", "/me", pick.token)).body.teamRole).toBeNull();
+    const [{ n: told }] = (await db.execute(sql`select count(*)::int as n from direct_messages where sender_id = ${pick.id} and recipient_id = ${sa.id} and body like '%declined the BD role%'`)).rows as any;
+    expect(told).toBe(1);
+    const adm2 = await signup("teampanel");
+    await db.execute(sql`insert into staff_roles (id, name, permissions) values ('AGMGR', 'Agency manager', '["agencies.manage"]') on conflict (id) do nothing`);
+    await db.execute(sql`update users set staff_role = 'AGMGR' where id = ${adm2.id}`);
+    expect((await api("POST", "/admin/agencies", adm2.token, { owner: pick.handle, name: "Pick Co", kind: "LIVE" })).body.status).toBe("OFFERED");
+    expect((await api("GET", "/agencies/me", pick.token)).body.owned).toBeNull();
+    expect((await api("POST", "/team/offer/accept", pick.token)).body).toMatchObject({ name: "Pick Co", kind: "LIVE", status: "ACTIVE" });
+    expect((await api("GET", "/agencies/me", pick.token)).body.owned).toMatchObject({ name: "Pick Co" });
   });
 });
 
@@ -4460,8 +4486,8 @@ describe("Agencies", () => {
   test("the owner hands the agency over: the new owner runs it and gets the badge; a host taking over stops hosting", async () => {
     const [adm, owner, host, other] = [await signup("hoadm"), await signup("hoown"), await signup("hohost"), await signup("hooth")];
     await db.execute(sql`update users set staff_role = 'ADMIN' where id = ${adm.id}`);
-    const { agencyId } = (await api("POST", "/admin/agencies", adm.token, { owner: owner.handle, name: "Passed On", kind: "AUDIO" })).body;
-    await api("POST", "/admin/agencies", adm.token, { owner: other.handle, name: "Their Own", kind: "AUDIO" });
+    const { agencyId } = ((await accepted(await api("POST", "/admin/agencies", adm.token, { owner: owner.handle, name: "Passed On", kind: "AUDIO" }), owner))).body;
+    await (await accepted(await api("POST", "/admin/agencies", adm.token, { owner: other.handle, name: "Their Own", kind: "AUDIO" }), other));
     await api("POST", `/agencies/${agencyId}/apply`, host.token);
     await api("POST", `/agencies/owned/people/${host.id}/approve`, owner.token);
     const hand = (by: { token: string }, to: { id: string }) => api("POST", "/agencies/owned/handover", by.token, { userId: to.id });
@@ -4482,15 +4508,15 @@ describe("Agencies", () => {
     const [adm, owner, h1, h2, h3] = [await signup("agadm"), await signup("agown"), await signup("agh1"), await signup("agh2"), await signup("agh3")];
     await db.execute(sql`update users set staff_role = 'ADMIN' where id = ${adm.id}`);
 
-    expect((await api("POST", "/admin/agencies", owner.token, { owner: owner.handle, name: "Mine", kind: "AUDIO" })).status).toBe(403);
-    expect((await api("POST", "/admin/agencies", adm.token, { owner: owner.handle, name: "No Type" })).status).toBe(400); // the type is required
-    const made = await api("POST", "/admin/agencies", adm.token, { owner: owner.handle, name: "Star Hosts", kind: "AUDIO" });
-    expect(made.status).toBe(201);
+    expect(((await accepted(await api("POST", "/admin/agencies", owner.token, { owner: owner.handle, name: "Mine", kind: "AUDIO" }), owner))).status).toBe(403);
+    expect(((await accepted(await api("POST", "/admin/agencies", adm.token, { owner: owner.handle, name: "No Type" }), owner))).status).toBe(400); // the type is required
+    const made = await (await accepted(await api("POST", "/admin/agencies", adm.token, { owner: owner.handle, name: "Star Hosts", kind: "AUDIO" }), owner));
+    expect(made.status).toBe(200); // accepted (the offer itself was 201)
     expect(made.body).toMatchObject({ name: "Star Hosts", status: "ACTIVE" });
     expect(made.body.code).toBeGreaterThanOrEqual(100001);
     const { agencyId, code } = made.body;
     expect(await badgeIds(owner.id, h1.token)).toContain("agency_owner");
-    expect((await api("POST", "/admin/agencies", adm.token, { owner: owner.handle, name: "Again", kind: "AUDIO" })).body.error.code).toBe("ALREADY_OWNER");
+    expect(((await accepted(await api("POST", "/admin/agencies", adm.token, { owner: owner.handle, name: "Again", kind: "AUDIO" }), owner))).body.error.code).toBe("ALREADY_OWNER");
 
     // Apply with the agency ID; the owner approves.
     expect((await api("GET", `/agencies/code/${code}`, h1.token)).body).toMatchObject({ agencyId, name: "Star Hosts", owner: { userId: owner.id } });
@@ -4529,13 +4555,13 @@ describe("Agencies", () => {
     expect((await mine(h1)).membership).toBeNull();
     expect(await badgeIds(owner.id, h1.token)).not.toContain("agency_owner");
     expect((await api("PATCH", `/admin/agencies/${agencyId}`, adm.token, { status: "ACTIVE" })).body.error.code).toBe("AGENCY_CLOSED");
-    expect((await api("POST", "/admin/agencies", adm.token, { owner: owner.handle, name: "Second Act", kind: "AUDIO" })).status).toBe(201);
+    expect(((await accepted(await api("POST", "/admin/agencies", adm.token, { owner: owner.handle, name: "Second Act", kind: "AUDIO" }), owner))).status).toBe(200);
   });
 
   test("leaving: the owner approves, or it happens after 3 months with no app use, gifts or recharges", async () => {
     const [adm, owner, quiet, busy] = [await signup("aladm"), await signup("alown"), await signup("alq"), await signup("alb")];
     await db.execute(sql`update users set staff_role = 'ADMIN' where id = ${adm.id}`);
-    const { agencyId } = (await api("POST", "/admin/agencies", adm.token, { owner: owner.handle, name: "Leavers", kind: "AUDIO" })).body;
+    const { agencyId } = ((await accepted(await api("POST", "/admin/agencies", adm.token, { owner: owner.handle, name: "Leavers", kind: "AUDIO" }), owner))).body;
     for (const h of [quiet, busy]) {
       await api("POST", "/agencies/owned/invite", owner.token, { user: h.handle });
       await api("POST", "/agencies/me/accept", h.token);
@@ -4555,7 +4581,7 @@ describe("Agencies", () => {
     expect((await mine(busy)).membership.hostStatus).toBe("LEAVING");
 
     // The owner can let them go at once.
-    expect((await api("POST", `/agencies/owned/people/${busy.id}/approve`, owner.token)).body.people).toEqual([]);
+    expect((await api("POST", `/agencies/owned/people/${busy.id}/approve`, owner.token)).body.people.filter((p: any) => p.hostStatus !== "OWNER")).toEqual([]); // the owner's own row stays
     expect((await mine(busy)).membership).toBeNull();
   });
 });
@@ -4565,7 +4591,7 @@ describe("Host month: mic time, diamonds and level", () => {
     const { sampleMicTime } = await import("../src/services/hostMonth");
     const [adm, owner, h] = [await signup("hmadm"), await signup("hmown"), await signup("hmhost")];
     await db.execute(sql`update users set staff_role = 'ADMIN' where id = ${adm.id}`);
-    const { agencyId } = (await api("POST", "/admin/agencies", adm.token, { owner: owner.handle, name: "Month Co", kind: "AUDIO" })).body;
+    const { agencyId } = ((await accepted(await api("POST", "/admin/agencies", adm.token, { owner: owner.handle, name: "Month Co", kind: "AUDIO" }), owner))).body;
     await api("POST", "/agencies/owned/invite", owner.token, { user: h.handle });
     await api("POST", "/agencies/me/accept", h.token);
 
@@ -4618,7 +4644,7 @@ describe("Salaries and withdrawals", () => {
   async function agencyWithHost(tag: string) {
     const [adm, owner, h] = [await signup(`${tag}adm`), await signup(`${tag}own`), await signup(`${tag}h`)];
     await db.execute(sql`update users set staff_role = 'ADMIN' where id = ${adm.id}`);
-    const { agencyId } = (await api("POST", "/admin/agencies", adm.token, { owner: owner.handle, name: `${tag} Agency`, kind: "AUDIO" })).body;
+    const { agencyId } = ((await accepted(await api("POST", "/admin/agencies", adm.token, { owner: owner.handle, name: `${tag} Agency`, kind: "AUDIO" }), owner))).body;
     await api("POST", "/agencies/owned/invite", owner.token, { user: h.handle });
     await api("POST", "/agencies/me/accept", h.token);
     return { adm, owner, h, agencyId };
@@ -5351,7 +5377,7 @@ describe("events", () => {
     const body = { title: "Diwali Week", startsAt: new Date(now).toISOString(), endsAt: new Date(now + 3_600_000).toISOString(), published: false, bannerHome: true, bannerRoom: true, sortOrder: 0, giftCategoryId: cat.id, config };
     expect((await api("POST", "/admin/events", fan.token, body)).status).toBe(403);
     const made = await api("POST", "/admin/events", adm.token, body);
-    expect(made.status).toBe(201);
+    expect(made.status).toBe(200); // accepted (the offer itself was 201)
     const id = made.body.id;
     expect(made.body.config.boards[0].id).toBeTruthy();
     // Events saved before prize items (a flag for event gifts, coins + badge prizes) read as blocks and items.
@@ -5406,7 +5432,7 @@ describe("notices", () => {
     expect((await api("POST", "/admin/notices", fan.token, body)).status).toBe(403);
     expect((await api("POST", "/admin/notices", adm.token, { ...body, endsAt: body.startsAt })).status).toBe(400);
     const made = await api("POST", "/admin/notices", adm.token, body);
-    expect(made.status).toBe(201);
+    expect(made.status).toBe(200); // accepted (the offer itself was 201)
     const id = made.body.id;
     const live = async () => (await api("GET", "/notices", fan.token)).body.notices.some((n: any) => n.id === id);
     expect(await live()).toBe(false); // draft
@@ -5491,7 +5517,7 @@ describe("prize items", () => {
       tasks: [],
     };
     const made = await api("POST", "/admin/events", adm.token, { title: `Prize week ${now}`, startsAt: new Date(now).toISOString(), endsAt: new Date(now + 3_600_000).toISOString(), published: true, bannerHome: true, bannerRoom: true, sortOrder: 0, giftCategoryId: null, config });
-    expect(made.status).toBe(201);
+    expect(made.status).toBe(200); // accepted (the offer itself was 201)
     const id = made.body.id;
     expect((await api("POST", `/rooms/${roomId}/gifts`, fan.token, { recipientUserId: host.id, giftId: "chai", quantity: 2 }, { "Idempotency-Key": crypto.randomUUID() })).status).toBe(200);
     await addCoins(gamer.id, 900, "ROCKET_WIN", "ROCKET_ROUND", "1");
@@ -6635,7 +6661,7 @@ describe("referrals", () => {
     const now = Date.now();
     const config = { page: { headerUrl: null, color: "#08C9D9", description: "", rules: "" }, boards: [{ title: "Top inviters", metric: "REFERRALS", size: 10, rewards: [] }], tasks: [] };
     const made = await api("POST", "/admin/events", adm.token, { title: `Invite week ${now}`, startsAt: new Date(now - 3_600_000).toISOString(), endsAt: new Date(now + 3_600_000).toISOString(), published: true, bannerHome: false, bannerRoom: false, sortOrder: 0, giftCategoryId: null, config });
-    expect(made.status).toBe(201);
+    expect(made.status).toBe(200); // accepted (the offer itself was 201)
     const ev = (await api("GET", `/events/${made.body.id}`, inviter.token)).body;
     expect(ev.boards[0]).toMatchObject({ unit: "friends", mine: { rank: 1, value: 1 } });
     expect(ev.boards[0].rows[0]).toMatchObject({ userId: inviter.id, value: 1 });

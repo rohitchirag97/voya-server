@@ -1,5 +1,6 @@
 import { eq, ilike, or, sql } from "drizzle-orm";
 import { Hono, type Context } from "hono";
+import { offer } from "../services/roleOffers";
 import { z } from "zod";
 import { db } from "../db";
 import { coinSellers, songs, teamMembers, users, walletAccounts, withdrawals, SPECIAL_ID_STYLES } from "../db/schema";
@@ -210,7 +211,10 @@ admin.get("/admin/agencies", requirePerm("agencies.manage"), async (c) => c.json
 // Create an agency for a user (profile ID, special ID or name); they become its owner. kind: its salary sheet.
 admin.post("/admin/agencies", requirePerm("agencies.manage"), async (c) => {
   const b = await json(c, z.object({ owner: z.string().trim().min(1).max(40), name: z.string().trim().min(2).max(30), kind: z.enum(["AUDIO", "LIVE"], { message: "Choose the agency type: Audio or Live" }) }));
-  return c.json(await agencies.createAgency(await findUserByRef(b.owner), b.name, b.kind), 201);
+  const owner = await findUserByRef(b.owner);
+  if (owner.id === c.get("user").id) return c.json(await agencies.createAgency(owner, b.name, b.kind), 201);
+  await agencies.assertCanOwn(owner);
+  return c.json(await offer(c.get("user"), owner, { kind: "AGENCY", agencyName: b.name, agencyKind: b.kind }), 201); // starts when they accept
 });
 
 admin.patch("/admin/agencies/:agencyId", requirePerm("agencies.manage"), async (c) => {

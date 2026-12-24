@@ -399,7 +399,7 @@ export const directMessages = pgTable(
     notice: jsonb("notice").$type<CoinNotice>(), // a coin receipt from the Recharge Notification account: shows as a card
     // An animated emote (body is its text, for previews and older apps); `reply`: the message this one answers (a
     // snippet, since chats live on phones); `forwarded`: passed on from another chat.
-    payload: jsonb("payload").$type<{ emote?: string; result?: string; reply?: { id: number; senderId: string; body: string }; forwarded?: true }>(),
+    payload: jsonb("payload").$type<{ roleOffer?: true; emote?: string; result?: string; reply?: { id: number; senderId: string; body: string }; forwarded?: true }>(),
     createdAt: createdAt(),
   },
   (t) => [
@@ -1114,6 +1114,17 @@ export const teamMembers = pgTable(
   },
   (t) => [index("team_members_parent").on(t.parentId), index("team_members_status").on(t.status)],
 );
+// A role someone was offered (team role, an agency from the panel, sub seller): nothing starts until they accept it
+// in the app (services/roleOffers.ts). One open offer per person; a new one replaces it.
+export const roleOffers = pgTable("role_offers", {
+  userId: uuid("user_id").primaryKey().references(() => users.id),
+  kind: text("kind").$type<"TEAM" | "AGENCY" | "SUB_SELLER">().notNull(),
+  role: text("role"), // TEAM: the team role
+  agencyName: text("agency_name"),
+  agencyKind: text("agency_kind").$type<"AUDIO" | "LIVE">(),
+  offeredBy: uuid("offered_by").notNull().references(() => users.id),
+  createdAt: createdAt(),
+});
 // Each team role's badge and frame (admin panel > Team), given on approval like a staff role's look.
 export const teamLooks = pgTable("team_looks", {
   role: teamRole("role").primaryKey(),

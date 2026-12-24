@@ -6,7 +6,8 @@ import { coinSellers, SELLER_PAY_METHODS, users } from "../db/schema";
 import { json, requireAuth, schemas, type Env } from "../http";
 import { rateLimit } from "../lib/rateLimit";
 import { findUserByRef } from "../services/auth";
-import { createSub, removeSub, sell, sellerWallet, topUpSub } from "../services/sellers";
+import { offer } from "../services/roleOffers";
+import { assertCanAppoint, removeSub, sell, sellerWallet, topUpSub } from "../services/sellers";
 import { userSummary } from "../services/rooms";
 import { AppError } from "../lib/errors";
 
@@ -62,7 +63,9 @@ coinSellerRoutes.post("/coin-sellers/wallet/sell", async (c) => {
 
 coinSellerRoutes.post("/coin-sellers/sub-sellers", async (c) => {
   const b = await json(c, z.object({ user: z.string().trim().min(1).max(40) }));
-  return c.json(await createSub(c.get("user"), await findUserByRef(b.user)), 201);
+  const sub = await findUserByRef(b.user);
+  await assertCanAppoint(c.get("user"), sub);
+  return c.json(await offer(c.get("user"), sub, { kind: "SUB_SELLER" }), 201); // starts when they accept
 });
 
 coinSellerRoutes.post("/coin-sellers/sub-sellers/:userId/topup", async (c) => {

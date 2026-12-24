@@ -46,9 +46,17 @@ async function ownedActive(owner: User) {
 
 // ---------- staff ----------
 
-export async function createAgency(owner: User, name: string, kind: Agency["kind"]) {
+// Whether this person could be given an agency now (the panel checks before sending the offer).
+export async function assertCanOwn(owner: User) {
+  if (owner.status !== "ACTIVE") throw new AppError("USER_NOT_FOUND", 404);
   const [host] = await db.select({ status: agencyHosts.status }).from(agencyHosts).where(eq(agencyHosts.userId, owner.id));
   if (host?.status === "ACTIVE" || host?.status === "LEAVING") throw new AppError("OWNER_IS_HOST", 409, "They're a host in an agency. They must leave it first.");
+  if (await openAgencyOf(owner.id)) throw new AppError("ALREADY_OWNER", 409, "They already run an agency");
+  return host;
+}
+
+export async function createAgency(owner: User, name: string, kind: Agency["kind"]) {
+  const host = await assertCanOwn(owner);
   try {
     const a = await db.transaction(async (tx) => {
       if (host) await tx.delete(agencyHosts).where(eq(agencyHosts.userId, owner.id)); // a pending application or invite lapses
