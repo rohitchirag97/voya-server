@@ -1499,6 +1499,39 @@ describe("horn clash", () => {
 });
 
 describe("socket chat", () => {
+  test("flying messages: free ones a day by level or SVIP first, then the panel's price; a retry isn't paid twice", async () => {
+    const { roomId } = await liveRoom();
+    const a = await joined(roomId, "flyA");
+    const b = await joined(roomId, "flyB");
+    const adm = await signup("flyAdm");
+    await db.execute(sql`insert into staff_roles (id, name, permissions) values ('GIFTMGR', 'Gift manager', '["gifts.manage"]') on conflict (id) do nothing`);
+    await db.execute(sql`update users set staff_role = 'GIFTMGR' where id = ${adm.id}`);
+    expect((await api("PUT", "/admin/flying-message", adm.token, { price: 500, freeByLevel: [{ minLevel: 1, perDay: 1 }], freeBySvip: [{ minSvip: 1, perDay: 3 }] })).status).toBe(200);
+    await db.execute(sql`update users set xp = 1000000 where id = ${a.id}`); // past level 1 for the level rule
+    const [sa, sb] = [socketFor(a.token), socketFor(b.token)];
+    expect((await emit(sa, "room:join", { roomId })).ok).toBe(true);
+    expect((await emit(sb, "room:join", { roomId })).ok).toBe(true);
+    await setCoins(a.id, 700);
+    expect((await api("GET", "/flying-message", a.token)).body).toEqual({ price: 500, freePerDay: 1, freeLeft: 1 });
+
+    const got = nextEvent(sb, "room:chat:new");
+    const free = await emit(sa, "room:chat:send", { roomId, body: "up up and away", mentions: [], clientMessageId: "f1", flying: true });
+    expect(free.data.payload).toEqual({ flying: "free" });
+    expect((await got).payload).toEqual({ flying: "free" });
+    expect((await api("GET", "/flying-message", a.token)).body.freeLeft).toBe(0);
+    const paid = await emit(sa, "room:chat:send", { roomId, body: "second one", mentions: [], clientMessageId: "f2", flying: true });
+    expect(paid.data.payload).toEqual({ flying: "paid" });
+    expect((await emit(sa, "room:chat:send", { roomId, body: "second one", mentions: [], clientMessageId: "f2", flying: true })).data.messageId).toBe(paid.data.messageId);
+    expect((await api("GET", "/wallet", a.token)).body.balance).toBe(200); // charged once
+    expect((await emit(sa, "room:chat:send", { roomId, body: "third", mentions: [], clientMessageId: "f3", flying: true })).error.code).toBe("INSUFFICIENT_COINS");
+    expect((await emit(sa, "room:chat:send", { roomId, body: "x".repeat(101), mentions: [], clientMessageId: "f4", flying: true })).error.code).toBe("FLYING_TOO_LONG");
+    const [{ n }] = (await db.execute(sql`select count(*)::int as n from wallet_ledger where user_id = ${a.id} and entry_type = 'FLYING_MESSAGE' and amount = -500`)).rows as any;
+    expect(n).toBe(1);
+    // A plain message stays free and unmarked; b (level 0, no SVIP) has no free ones.
+    expect((await emit(sa, "room:chat:send", { roomId, body: "normal", mentions: [], clientMessageId: "n1" })).data.payload).toBeNull();
+    expect((await api("GET", "/flying-message", b.token)).body).toEqual({ price: 500, freePerDay: 0, freeLeft: 0 });
+  });
+
   test("verified mentions, blocks, history, seat events", async () => {
     const { host, roomId } = await liveRoom();
     const a = await joined(roomId, "chatA");

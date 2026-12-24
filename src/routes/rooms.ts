@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import * as flying from "../services/flying";
 import { z } from "zod";
 import { json, requireAuth, schemas, type Env } from "../http";
 import { config } from "../config";
@@ -369,6 +370,8 @@ roomRoutes.get("/pockets/:pocketId", async (c) => c.json(await pockets.pocketRes
 roomRoutes.get("/gifts", async (c) => c.json(await gifts.listGifts()));
 roomRoutes.get("/gifts/bag", async (c) => c.json({ gifts: await gifts.listBag(c.get("user").id) }));
 roomRoutes.get("/emotes/rules", async (c) => c.json(await chat.emoteRulesFor(c.get("user"))));
+// The flying message switch: what the next one costs me (free ones left today, else the price).
+roomRoutes.get("/flying-message", async (c) => c.json(await flying.status(c.get("user"))));
 roomRoutes.get("/gift-categories", async (c) => c.json(await gifts.listCategories()));
 roomRoutes.get("/wallet", async (c) => {
   const id = c.get("user").id;

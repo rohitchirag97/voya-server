@@ -41,6 +41,7 @@ export const schemas = {
     body: z.string().max(200),
     mentions: z.array(z.object({ userId: z.uuid(), handle: z.string().optional() })).max(10).default([]),
     clientMessageId: z.string().min(1).max(64),
+    flying: z.boolean().optional(), // a flying message (services/flying.ts)
   }),
   gift: z.object({ recipientUserId: z.uuid(), giftId: z.string().min(1).max(64), quantity: z.number().int().min(1).max(9999), fromBag: z.boolean().optional() }),
   pocket: z.object({ coins: z.number().int(), shares: z.number().int() }),

@@ -15,8 +15,10 @@ import { assertNoSpoiler } from "./draw";
 import { assertNotOutOfMafia } from "./mafia";
 import { cosmeticMinSvip, svipOf, svipSql, visibleAvatar, wearable } from "./svip";
 import { assertClean } from "./wordFilter";
+import { payFor } from "./flying";
 
-export type ChatInput = { body: string; mentions: { userId: string }[]; clientMessageId: string };
+export type ChatInput = { body: string; mentions: { userId: string }[]; clientMessageId: string; flying?: boolean };
+export const FLYING_MAX = 100; // a flying message has to fit across the screen
 
 type Sender = Pick<User, "id" | "displayName" | "avatarUrl" | "xp" | "chatBubbleId" | "avatarFrameId" | "staffRole" | "vTags"> & { svip: number | null };
 // Badges and bubbles travel as ids; the app caches their artwork from /badges and /cosmetics.
@@ -68,7 +70,18 @@ export async function sendChat(user: User, roomId: string, input: ChatInput) {
   const targets = ids.length ? await db.select({ id: users.id, displayName: users.displayName }).from(users).where(inArray(users.id, ids)) : [];
   const mentions = targets.filter((t) => body.includes(`@${t.displayName}`)).map((t) => t.id);
   assertNoSpoiler(roomId, body); // Draw & Guess: the secret word never shows in chat
-  return post(user, roomId, sender, { body, mentions, clientMessageId: input.clientMessageId });
+  if (!input.flying) return post(user, roomId, sender, { body, mentions, clientMessageId: input.clientMessageId });
+  if (body.length > FLYING_MAX) throw new AppError("FLYING_TOO_LONG", 400, `A flying message can be up to ${FLYING_MAX} characters`);
+  // A retry of one already sent isn't paid again: post finds it by its clientMessageId.
+  const [prior] = await db.select({ id: chatMessages.id }).from(chatMessages).where(and(eq(chatMessages.roomId, roomId), eq(chatMessages.senderUserId, user.id), eq(chatMessages.clientMessageId, input.clientMessageId)));
+  if (!prior) rateLimit(`flying:${user.id}`, 3, 10_000);
+  const paid = prior ? { flying: "paid" as const, undo: async () => {} } : await payFor(user, `${roomId}:${input.clientMessageId}`);
+  try {
+    return await post(user, roomId, sender, { body, mentions, clientMessageId: input.clientMessageId, payload: { flying: paid.flying } });
+  } catch (e) {
+    await paid.undo();
+    throw e;
+  }
 }
 
 // Photos in room chat, for users above Lv 10 (the app shows the button from then on). A chat message whose payload holds
