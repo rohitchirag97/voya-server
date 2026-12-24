@@ -4,6 +4,7 @@ import { db, isUniqueViolation, type Tx } from "../db";
 import { blocks, chatMessages, cosmetics, directMessages, follows, giftTransactions, levelThresholds, roomAdmins, roomChatMutes, roomKicks, roomParticipants, rooms, roomSeats, SYSTEM_PHONE, taskClaims, users, type User } from "../db/schema";
 import { emitToRoom, io, isOnline, roomChannel, userChannel } from "../io";
 import { AppError } from "../lib/errors";
+import { levelOf } from "../lib/levels";
 import { can } from "./roles";
 import { SEAT_LAYOUTS, seatPositions, type SeatCount } from "../lib/layout";
 import { rateLimit } from "../lib/rateLimit";
@@ -888,7 +889,8 @@ export async function announceEntry(roomId: string, user: User, svip?: number) {
   const tier = hidden ? 0 : (svip ?? (await svipOf(user.id)));
   const name = hidden ? MYSTERY_NAME : user.displayName;
   const grand = tier >= SVIP_PERKS.entrance;
-  await systemMessage(roomId, grand ? `SVIP${tier} ${name} entered the room` : `${name} joined`, { kind: "JOIN", userId: user.id, svip: tier });
+  // level: the app draws the level badge before the name (a hidden identity shows none).
+  await systemMessage(roomId, grand ? `${name} entered the room` : `${name} joined`, { kind: "JOIN", userId: user.id, svip: tier, level: hidden ? 0 : levelOf(user.xp) });
 }
 
 // Frees the user's seat inside an open transaction. Returns the freed seat index, if any.

@@ -460,7 +460,8 @@ describe("svip", () => {
     expect((await api("POST", `/rooms/${roomId}/join`, vip.token)).status).toBe(200);
     const plain = await joined(roomId, "svplain");
     const notices = (await api("GET", `/rooms/${roomId}/messages?limit=50`, host.token)).body.messages.filter((m: any) => m.payload?.kind === "JOIN");
-    expect(notices.map((m: any) => m.body).sort()).toEqual([`${plain.handle} joined`, `SVIP5 ${vip.handle} entered the room`].sort());
+    expect(notices.map((m: any) => m.body).sort()).toEqual([`${plain.handle} joined`, `${vip.handle} entered the room`].sort());
+    expect(notices.find((m: any) => m.payload.userId === vip.id).payload).toMatchObject({ svip: 5, level: expect.any(Number) }); // the app draws the level badge
 
     expect((await api("POST", `/rooms/${roomId}/participants/${vip.id}/mute`, host.token, { muted: true })).body.error.code).toBe("SVIP_PROTECTED");
     expect((await api("POST", `/rooms/${roomId}/participants/${vip.id}/remove`, host.token)).body.error.code).toBe("SVIP_PROTECTED");
