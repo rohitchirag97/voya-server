@@ -1815,3 +1815,20 @@ export const appSettings = pgTable("app_settings", {
   updatedBy: uuid("updated_by").references(() => users.id),
   updatedAt: ts("updated_at").notNull().defaultNow(),
 });
+
+// Every change staff and business-team members make through the API (services/audit.ts; admin panel > Audit log).
+export const auditLog = pgTable(
+  "audit_log",
+  {
+    id: bigserial("id", { mode: "number" }).primaryKey(),
+    actorId: uuid("actor_id").notNull().references(() => users.id),
+    role: text("role").notNull(), // their staff role's name, or team role, when they did it
+    method: text("method").notNull(),
+    path: text("path").notNull(),
+    body: jsonb("body"), // what they sent, secrets blanked, cut to a few KB; null for uploads
+    status: integer("status").notNull(),
+    ip: text("ip"),
+    createdAt: createdAt(),
+  },
+  (t) => [index("audit_log_time").on(t.createdAt), index("audit_log_actor").on(t.actorId, t.createdAt)],
+);

@@ -16,6 +16,7 @@ import * as agencies from "../services/agencies";
 import * as cash from "../services/cash";
 import { analytics } from "../services/analytics";
 import { gameProfit, profitQuery } from "../services/gameProfit";
+import * as audit from "../services/audit";
 import * as flying from "../services/flying";
 import * as referrals from "../services/referrals";
 import { purchases, purchasesCsv, purchasesQuery } from "../services/purchases";
@@ -243,6 +244,14 @@ admin.get("/admin/game-profit", requirePerm("games.profit"), async (c) => c.json
 // Feature switches: the coin games (all of them together) on or off for everyone.
 // Referrals: the rewards for each side, totals, and the latest invites (with why one didn't count).
 admin.get("/admin/referrals", requirePerm("events.manage"), async (c) => c.json(await referrals.adminList()));
+// Audit log: staff and business-team changes. actor: profile or special ID; from/to: ISO dates; before: paging.
+admin.get("/admin/audit", requirePerm("audit.view"), async (c) => {
+  const q = c.req.query();
+  const actor = q.actor?.trim() ? await findUserByRef(q.actor.trim()) : null;
+  const day = (s?: string) => (s && !Number.isNaN(Date.parse(s)) ? new Date(s) : undefined);
+  return c.json(await audit.list({ actorId: actor?.id, role: q.role || undefined, from: day(q.from), to: day(q.to), before: q.before ? Number(q.before) || undefined : undefined }));
+});
+
 // Flying messages: the price and the free ones a day by level and SVIP.
 admin.get("/admin/flying-message", requirePerm("gifts.manage"), async (c) => c.json(await flying.getSettings()));
 admin.put("/admin/flying-message", requirePerm("gifts.manage"), async (c) => c.json(await flying.saveSettings(c.get("user"), await json(c, flying.flyingSettings))));

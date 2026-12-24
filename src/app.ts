@@ -1,4 +1,5 @@
 import { Server as Engine } from "@socket.io/bun-engine";
+import { auditMiddleware } from "./services/audit";
 import { Hono } from "hono";
 import { serveStatic } from "hono/bun";
 import { requestId } from "hono/request-id";
@@ -50,6 +51,9 @@ app.use(async (c, next) => {
   // userId: who did it (staff actions included), so the log answers "who changed this".
   console.log(JSON.stringify({ level: "info", reqId: c.get("requestId"), userId: c.get("user")?.id, method: c.req.method, path: c.req.path, status: c.res.status, ms: Math.round(performance.now() - t) }));
 });
+
+// Audit log (services/audit.ts): staff and business-team changes, wherever they're made.
+app.use("/v1/*", auditMiddleware);
 
 // Hide my identity: every JSON answer of the app's API goes through maskIdentity (lib/mystery.ts), as the person
 // asking sees it. The admin website (/v1/admin) sees real names.

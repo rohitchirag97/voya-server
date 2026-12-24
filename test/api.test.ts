@@ -6781,3 +6781,24 @@ describe("analytics", () => {
     }
   });
 });
+
+describe("audit log", () => {
+  test("records staff and team changes, hides secrets, skips plain users", async () => {
+    const staff = await signup("audOne");
+    const plain = await signup("audTwo");
+    await db.execute(sql`insert into staff_roles (id, name, permissions) values ('AUDGIFT', 'Official', '["gifts.manage","audit.view"]') on conflict (id) do nothing`);
+    await db.execute(sql`update users set staff_role = 'AUDGIFT' where id = ${staff.id}`);
+    const put = await api("PUT", "/admin/flying-message", staff.token, { price: 700, freeByLevel: [], freeBySvip: [], password: "hunter2" });
+    expect(put.body).toEqual(expect.anything());
+    expect(put.status).toBe(200);
+    expect((await api("PATCH", "/me/profile", plain.token, { bio: "hello" })).status).toBe(200);
+    await new Promise((r) => setTimeout(r, 200)); // the log is written after the answer
+    const pid = async (u: { token: string }) => (await api("GET", "/me", u.token)).body.publicId;
+    const res = await api("GET", `/admin/audit?actor=${await pid(staff)}`, staff.token);
+    expect([res.status, res.body?.error]).toEqual([200, undefined]);
+    const mine = res.body.entries.find((e: any) => e.path === "/admin/flying-message");
+    expect(mine).toMatchObject({ role: "Official", method: "PUT", status: 200, body: { price: 700, password: "•••" } });
+    expect((await api("GET", `/admin/audit?actor=${await pid(plain)}`, staff.token)).body.entries).toEqual([]);
+    expect((await api("GET", "/admin/audit", plain.token)).status).toBe(403);
+  });
+});
