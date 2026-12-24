@@ -574,6 +574,30 @@ describe("room notices and layout", () => {
     expect(bodies.some((t: string) => /admin/.test(t))).toBe(false);
   });
 
+  test("co-owners: owner names them up to the level's limit; they make admins and outrank them, but not each other", async () => {
+    const { host, roomId } = await liveRoom();
+    const [co, co2, adm, fan] = [await joined(roomId, "rco1"), await joined(roomId, "rco2"), await joined(roomId, "rcoadm"), await joined(roomId, "rcofan")];
+    expect((await api("POST", `/rooms/${roomId}/co-owners/${co.id}`, adm.token)).body.error.code).toBe("NOT_HOST");
+    expect((await api("POST", `/rooms/${roomId}/co-owners/${co.id}`, host.token)).status).toBe(200);
+    // Level 1 allows one co-owner.
+    expect((await api("POST", `/rooms/${roomId}/co-owners/${co2.id}`, host.token)).body.error.code).toBe("CO_OWNER_LIMIT");
+    let snap = (await api("GET", `/rooms/${roomId}`, fan.token)).body;
+    expect(snap.coOwners).toEqual([co.id]);
+    expect(snap.admins).toEqual([co.id]); // older apps see them as an admin
+    expect(snap.level.coOwnerLimit).toBe(1);
+    // The co-owner makes an admin, can act on them, and changes owner-only settings; the admin can't touch the co-owner.
+    expect((await api("POST", `/rooms/${roomId}/admins/${adm.id}`, co.token)).status).toBe(200);
+    expect((await api("POST", `/rooms/${roomId}/participants/${co.id}/remove`, adm.token)).body.error.code).toBe("CANNOT_TARGET_CO_OWNER");
+    expect((await api("POST", `/rooms/${roomId}/admins/${co.id}`, co.token)).body.error.code).toBe("CANNOT_TARGET_SELF");
+    expect((await api("PATCH", `/rooms/${roomId}/settings`, co.token, { adminsLock: true })).status).toBe(200);
+    expect((await api("POST", `/rooms/${roomId}/co-owners/${fan.id}`, co.token)).body.error.code).toBe("NOT_HOST");
+    expect((await api("DELETE", `/rooms/${roomId}/admins/${adm.id}`, co.token)).status).toBe(200);
+    // Removing a co-owner takes the role away.
+    expect((await api("DELETE", `/rooms/${roomId}/co-owners/${co.id}`, host.token)).status).toBe(200);
+    snap = (await api("GET", `/rooms/${roomId}`, fan.token)).body;
+    expect([snap.coOwners, snap.admins]).toEqual([[], []]);
+  });
+
   test("owner changes seat count; people on removed seats move or step down", async () => {
     const { host, roomId } = await liveRoom(10);
     const users = await Promise.all(["lay1", "lay2", "lay3"].map((n) => joined(roomId, n)));
@@ -3607,6 +3631,22 @@ describe("live streams", () => {
     expect((await api("GET", "/me/live", host.token)).body.room).toBeNull();
   });
 
+  test("a streamer's live admins carry over to their next live, and so do removals", async () => {
+    const host = await signup("ladmhost");
+    const fan = await signup("ladmfan");
+    const fan2 = await signup("ladmfan2");
+    const first = (await api("POST", "/lives", host.token, { title: "One" })).body.room.roomId as string;
+    for (const f of [fan, fan2]) expect((await api("POST", `/rooms/${first}/join`, f.token)).status).toBe(200);
+    expect((await api("POST", `/rooms/${first}/admins/${fan.id}`, host.token)).status).toBe(200);
+    expect((await api("POST", `/rooms/${first}/admins/${fan2.id}`, host.token)).status).toBe(200);
+    await api("POST", `/lives/${first}/end`, host.token);
+    const second = (await api("POST", "/lives", host.token, { title: "Two" })).body.room;
+    expect(second.admins.sort()).toEqual([fan.id, fan2.id].sort());
+    expect((await api("DELETE", `/rooms/${second.roomId}/admins/${fan2.id}`, host.token)).status).toBe(200);
+    await api("POST", `/lives/${second.roomId}/end`, host.token);
+    expect((await api("POST", "/lives", host.token, { title: "Three" })).body.room.admins).toEqual([fan.id]);
+  });
+
   test("the next go-live starts with the last live's cover and title; the cover is reused without uploading", async () => {
     const { host } = await liveRoom();
     expect((await api("GET", "/lives/preview", host.token)).body.last).toBeNull();
@@ -4139,6 +4179,27 @@ describe("Families", () => {
   });
 
   const fund = (id: string, balance: number) => setCoins(id, balance);
+
+  test("family co-owners: owner names them up to the level's limit; they name admins and remove admins, not the owner", async () => {
+    const [owner, co, co2, adm, m] = [await signup("fco0"), await signup("fco1"), await signup("fco2"), await signup("fcoadm"), await signup("fcomem")];
+    await fund(owner.id, 55_000);
+    const fid = (await api("POST", "/families", owner.token, { name: "Co Crew" })).body.familyId;
+    for (const u of [co, co2, adm, m]) expect((await api("POST", `/families/${fid}/join`, u.token)).status).toBe(200);
+    const role = (who: { token: string }, target: { id: string }, r: string) => api("POST", `/families/${fid}/members/${target.id}/role`, who.token, { role: r });
+    expect((await role(owner, co, "CO_OWNER")).status).toBe(200);
+    expect((await role(owner, co2, "CO_OWNER")).body.error.code).toBe("CO_OWNERS_FULL"); // level 1: one co-owner
+    expect((await role(co, co2, "CO_OWNER")).body.error.code).toBe("NOT_FAMILY_OWNER");
+    expect((await role(co, adm, "ADMIN")).status).toBe(200);
+    expect((await role(adm, co, "MEMBER")).body.error.code).toBe("NOT_FAMILY_OWNER");
+    expect((await api("DELETE", `/families/${fid}/members/${co.id}`, adm.token)).body.error.code).toBe("CANNOT_REMOVE");
+    expect((await api("DELETE", `/families/${fid}/members/${owner.id}`, co.token)).body.error.code).toBe("CANNOT_REMOVE");
+    expect((await api("DELETE", `/families/${fid}/members/${adm.id}`, co.token)).status).toBe(200);
+    const d = (await api("GET", `/families/${fid}`, co.token)).body;
+    expect(d.myRole).toBe("CO_OWNER");
+    expect(d.standing.level.maxCoOwners).toBe(1);
+    expect((await api("PATCH", `/families/${fid}`, co.token, { name: "Co Crew 2" })).status).toBe(200);
+    expect((await role(owner, co, "MEMBER")).status).toBe(200);
+  });
 
   test("create costs 50,000, one family each; owner appoints admins, admins remove members only", async () => {
     const [owner, adm, m, poor] = [await signup("fown"), await signup("fadm"), await signup("fmem"), await signup("fpoor")];

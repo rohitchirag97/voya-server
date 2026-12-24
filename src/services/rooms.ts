@@ -81,7 +81,7 @@ export async function getSnapshot(roomId: string) {
       .from(roomParticipants)
       .innerJoin(users, eq(users.id, roomParticipants.userId))
       .where(and(eq(roomParticipants.roomId, roomId), isNull(roomParticipants.leftAt))),
-    db.select({ userId: roomAdmins.userId }).from(roomAdmins).where(eq(roomAdmins.roomId, roomId)),
+    db.select({ userId: roomAdmins.userId, coOwner: roomAdmins.coOwner }).from(roomAdmins).where(eq(roomAdmins.roomId, roomId)),
     db.select({ userId: roomChatMutes.userId }).from(roomChatMutes).where(eq(roomChatMutes.roomId, roomId)),
     // Whose room this is, even when they aren't in it (the side panel shows it).
     db.select({ ...userSummary, publicId: users.publicId, specialId: shownSpecialId }).from(users).where(eq(users.id, room.hostUserId)),
@@ -115,7 +115,8 @@ export async function getSnapshot(roomId: string) {
     roomVersion: room.version,
     seats,
     participants,
-    admins: admins.map((a) => a.userId),
+    admins: admins.map((a) => a.userId), // co-owners included, so older apps treat them as admins
+    coOwners: admins.filter((a) => a.coOwner).map((a) => a.userId),
     level, // room level: points, how many admins it allows, and what the next level needs
     charisma: await charismaState(room.id, room.charismaStartedAt),
     pk: pkLive ? await pkState(room.id, room.pk) : null,
@@ -191,8 +192,8 @@ export async function updateSettings(actor: User, roomId: string, settings: Room
   const passwordHash = password ? await Bun.password.hash(password) : undefined;
   const before = await db.transaction(async (tx) => {
     const room = await lockRoom(tx, roomId);
-    await assertAdmin(tx, room, actor.id);
-    if (room.hostUserId !== actor.id) {
+    const power = await assertAdmin(tx, room, actor.id);
+    if (power === "ADMIN") {
       if (patch.adminsEditProfile !== undefined || patch.adminsLock !== undefined) throw new AppError("OWNER_ONLY", 403, "Only the room owner can change this");
       if ((patch.privacy !== undefined || password) && !room.adminsLock) throw new AppError("OWNER_ONLY", 403, "Only the room owner can lock the room or make it private");
       if ((patch.title || patch.coverUrl) && !room.adminsEditProfile) throw new AppError("OWNER_ONLY", 403, "The owner has turned off admin changes to the room name and image");
@@ -660,15 +661,16 @@ export async function getMyRoom(user: User, kind: "AUDIO" | "LIVE" = "AUDIO") {
 
 // ---------- permissions ----------
 
-type Power = "OWNER" | "ADMIN";
+type Power = "OWNER" | "CO_OWNER" | "ADMIN";
+const RANK: Record<Power, number> = { OWNER: 3, CO_OWNER: 2, ADMIN: 1 };
 
 async function powerOf(q: Tx | typeof db, room: Room, userId: string): Promise<Power | null> {
   if (room.hostUserId === userId) return "OWNER";
   const [a] = await q
-    .select({ userId: roomAdmins.userId })
+    .select({ coOwner: roomAdmins.coOwner })
     .from(roomAdmins)
     .where(and(eq(roomAdmins.roomId, room.id), eq(roomAdmins.userId, userId)));
-  return a ? "ADMIN" : null;
+  return a ? (a.coOwner ? "CO_OWNER" : "ADMIN") : null;
 }
 
 async function assertAdmin(q: Tx | typeof db, room: Room, userId: string) {
@@ -682,16 +684,16 @@ export const assertRoomAdmin = async (roomId: string, userId: string) => assertA
 // Room name and image: the owner, or an admin while the owner allows it.
 export async function assertCanEditProfile(roomId: string, userId: string) {
   const room = await getRoom(roomId);
-  await assertAdmin(db, room, userId);
-  if (room.hostUserId !== userId && !room.adminsEditProfile) throw new AppError("OWNER_ONLY", 403, "The owner has turned off admin changes to the room name and image");
+  if ((await assertAdmin(db, room, userId)) === "ADMIN" && !room.adminsEditProfile) throw new AppError("OWNER_ONLY", 403, "The owner has turned off admin changes to the room name and image");
 }
 
-// The owner can act on anyone else; admins can't act on the owner or on other admins; nobody (but staff) can act on an SVIP5+ member.
+// Only on someone ranked below you (owner > co-owner > admin > everyone else); nobody (but staff) can act on an SVIP5+ member.
 export const assertCanModerateIn = async (roomId: string, actorId: string, targetId: string) => assertCanModerate(db, await getRoom(roomId), actorId, targetId);
 async function assertCanModerate(q: Tx | typeof db, room: Room, actorId: string, targetId: string) {
   const power = await assertAdmin(q, room, actorId);
   if (targetId === room.hostUserId) throw new AppError("CANNOT_TARGET_OWNER", 403);
-  if (power === "ADMIN" && (await powerOf(q, room, targetId))) throw new AppError("CANNOT_TARGET_ADMIN", 403);
+  const theirs = await powerOf(q, room, targetId);
+  if (theirs && RANK[theirs] >= RANK[power]) throw new AppError(theirs === "CO_OWNER" ? "CANNOT_TARGET_CO_OWNER" : "CANNOT_TARGET_ADMIN", 403);
   await assertNotSvipProtected(actorId, targetId);
 }
 
@@ -799,6 +801,14 @@ export async function createRoom(
         })),
       );
       await tx.insert(roomParticipants).values({ roomId: room!.id, userId: user.id, role: "HOST" });
+      // Every live is a new room, so the streamer's admins carry over from their previous live (removals carry too).
+      if (input.kind === "LIVE")
+        await tx.execute(sql`
+          insert into room_admins (room_id, user_id, granted_by)
+          select ${room!.id}, a.user_id, a.granted_by from room_admins a
+          where not a.co_owner and a.room_id = (select id from rooms where host_user_id = ${user.id} and kind = 'LIVE' and id <> ${room!.id}
+                             order by started_at desc nulls last limit 1)
+          on conflict do nothing`);
       await recountListeners(tx, room!.id);
       return room!.id;
     });
@@ -1272,14 +1282,20 @@ async function eject(roomId: string, targetUserId: string, before?: (tx: Tx, roo
   return result.name;
 }
 
+// The owner or a co-owner makes and removes admins (co-owners have their own call, owner only).
 export async function setAdmin(owner: User, roomId: string, targetUserId: string, admin: boolean) {
   const result = await db.transaction(async (tx) => {
     const room = await lockRoom(tx, roomId);
-    if (room.hostUserId !== owner.id) throw new AppError("NOT_HOST", 403);
+    const mine = await powerOf(tx, room, owner.id);
+    if (mine !== "OWNER" && mine !== "CO_OWNER") throw new AppError("NOT_HOST", 403);
     if (targetUserId === owner.id) throw new AppError("CANNOT_TARGET_SELF", 400);
+    if ((await powerOf(tx, room, targetUserId)) === "CO_OWNER") throw new AppError("CANNOT_TARGET_CO_OWNER", 403, "They're a co-owner");
     if (admin) {
       if (!(await getActiveParticipant(roomId, targetUserId, tx))) throw new AppError("NOT_IN_ROOM", 404);
-      const [{ n }] = (await tx.select({ n: sql<number>`count(*)::int` }).from(roomAdmins).where(eq(roomAdmins.roomId, roomId))) as [{ n: number }];
+      const [{ n }] = (await tx
+        .select({ n: sql<number>`count(*)::int` })
+        .from(roomAdmins)
+        .where(and(eq(roomAdmins.roomId, roomId), eq(roomAdmins.coOwner, false)))) as [{ n: number }];
       const { level, adminLimit } = await roomLevelOf(room, tx);
       // Rooms that had more admins before levels keep them; they just can't add more.
       if (n >= adminLimit) throw new AppError("ADMIN_LIMIT", 409, `A level ${level} room can have ${adminLimit} admins. Level up the room for more.`);
@@ -1300,6 +1316,41 @@ export async function setAdmin(owner: User, roomId: string, targetUserId: string
     io.to(userChannel(targetUserId)).emit("room:admin:changed", { roomId, admin, by: owner.displayName });
   }
   return { userId: targetUserId, admin };
+}
+
+// The owner names co-owners (not in live streams). Making an admin a co-owner moves them up (freeing an admin place);
+// removing a co-owner takes away their role entirely.
+export async function setCoOwner(owner: User, roomId: string, targetUserId: string, on: boolean) {
+  const result = await db.transaction(async (tx) => {
+    const room = await lockRoom(tx, roomId);
+    if (room.hostUserId !== owner.id) throw new AppError("NOT_HOST", 403, "Only the room owner can do that");
+    if (room.kind === "LIVE") throw new AppError("NOT_IN_LIVE", 409, "Live streams have admins, not co-owners");
+    if (targetUserId === owner.id) throw new AppError("CANNOT_TARGET_SELF", 400);
+    const was = await powerOf(tx, room, targetUserId);
+    if (on) {
+      if (was === "CO_OWNER") return null;
+      if (!(await getActiveParticipant(roomId, targetUserId, tx))) throw new AppError("NOT_IN_ROOM", 404);
+      const [{ n }] = (await tx
+        .select({ n: sql<number>`count(*)::int` })
+        .from(roomAdmins)
+        .where(and(eq(roomAdmins.roomId, roomId), eq(roomAdmins.coOwner, true)))) as [{ n: number }];
+      const { level, coOwnerLimit } = await roomLevelOf(room, tx);
+      if (n >= coOwnerLimit) throw new AppError("CO_OWNER_LIMIT", 409, `A level ${level} room can have ${coOwnerLimit} co-owner${coOwnerLimit === 1 ? "" : "s"}. Level up the room for more.`);
+      await tx
+        .insert(roomAdmins)
+        .values({ roomId, userId: targetUserId, grantedBy: owner.id, coOwner: true })
+        .onConflictDoUpdate({ target: [roomAdmins.roomId, roomAdmins.userId], set: { coOwner: true, grantedBy: owner.id } });
+    } else {
+      if (was !== "CO_OWNER") return null;
+      await tx.delete(roomAdmins).where(and(eq(roomAdmins.roomId, roomId), eq(roomAdmins.userId, targetUserId)));
+    }
+    return { roomVersion: await bumpVersion(tx, roomId) };
+  });
+  if (result) {
+    emitToRoom(roomId, "room:state", await getSnapshot(roomId));
+    io.to(userChannel(targetUserId)).emit("room:admin:changed", { roomId, admin: on, coOwner: on, by: owner.displayName });
+  }
+  return { userId: targetUserId, coOwner: on };
 }
 
 // Owner or admins. Growing adds empty seats; shrinking moves people on removed seats to free seats

@@ -95,11 +95,11 @@ export async function detail(viewerId: string, familyId: string) {
   return {
     family: { familyId: f.id, code: f.code, name: f.name, imageUrl: f.imageUrl, ownerId: f.ownerId, createdAt: f.createdAt, joinApproval: f.joinApproval, monthTotal: members.reduce((s, m) => s + m.contribution, 0) },
     // This month's level (points = monthTotal), the next step to reach (null at the top), and the rank among all families.
-    standing: { points, rank, level: { level: level.level, tier: level.tier, step: level.step, minPoints: level.minPoints, maxMembers: level.maxMembers, maxAdmins: level.maxAdmins, art: level.art }, next: next && { level: next.level, tier: next.tier, step: next.step, minPoints: next.minPoints } },
+    standing: { points, rank, level: { level: level.level, tier: level.tier, step: level.step, minPoints: level.minPoints, maxMembers: level.maxMembers, maxAdmins: level.maxAdmins, maxCoOwners: level.maxCoOwners, art: level.art }, next: next && { level: next.level, tier: next.tier, step: next.step, minPoints: next.minPoints } },
     members,
     myRole,
     // Managers see who is waiting; everyone else only whether they themselves asked.
-    requests: myRole === "OWNER" || myRole === "ADMIN" ? await waiting : [],
+    requests: myRole && myRole !== "MEMBER" ? await waiting : [],
     requested: !myRole && !!(await db.select({ u: familyJoinRequests.userId }).from(familyJoinRequests).where(and(eq(familyJoinRequests.familyId, familyId), eq(familyJoinRequests.userId, viewerId)))).length,
   };
 }
@@ -255,9 +255,12 @@ export async function handover(user: User, familyId: string, toUserId: string) {
   return { ownerId: toUserId };
 }
 
+// Owner > co-owner > admin > member. Managers are everyone above member.
+const RANK: Record<Role, number> = { OWNER: 3, CO_OWNER: 2, ADMIN: 1, MEMBER: 0 };
+
 export async function assertManager(user: User, familyId: string) {
   const mine = await roleIn(familyId, user.id);
-  if (mine !== "OWNER" && mine !== "ADMIN") throw new AppError("NOT_FAMILY_ADMIN", 403, "Only the owner and admins can do that");
+  if (!mine || mine === "MEMBER") throw new AppError("NOT_FAMILY_ADMIN", 403, "Only the owner and admins can do that");
 }
 
 // Owner or admin; the route has already stored the upload.
@@ -267,29 +270,36 @@ export async function setImage(user: User, familyId: string, imageUrl: string) {
   return { imageUrl };
 }
 
-// Owner only: make a member an admin, or back to member.
-export async function setRole(user: User, familyId: string, userId: string, role: "ADMIN" | "MEMBER") {
-  if ((await roleIn(familyId, user.id)) !== "OWNER") throw new AppError("NOT_FAMILY_OWNER", 403, "Only the owner can do that");
-  if (role === "ADMIN") {
-    const { maxAdmins } = (await familyStanding(familyId)).level;
-    const [c] = await db.select({ n: sql<number>`count(*)::int` }).from(familyMembers).where(and(eq(familyMembers.familyId, familyId), eq(familyMembers.role, "ADMIN"), ne(familyMembers.userId, userId)));
-    if ((c?.n ?? 0) >= maxAdmins) throw new AppError("ADMINS_FULL", 409, `This family can have ${maxAdmins} admins at its level`);
+// The owner names co-owners and admins; a co-owner names admins. Only on someone ranked below you. Each role has its
+// own limit from this month's level (people already in a role keep it when the level drops).
+export async function setRole(user: User, familyId: string, userId: string, role: "CO_OWNER" | "ADMIN" | "MEMBER") {
+  const mine = await roleIn(familyId, user.id);
+  if (mine !== "OWNER" && mine !== "CO_OWNER") throw new AppError("NOT_FAMILY_OWNER", 403, "Only the owner and co-owners can do that");
+  if (role === "CO_OWNER" && mine !== "OWNER") throw new AppError("NOT_FAMILY_OWNER", 403, "Only the owner can name co-owners");
+  const theirs = await roleIn(familyId, userId);
+  if (!theirs) throw new AppError("NOT_IN_FAMILY", 404, "They are not in this family");
+  if (RANK[theirs] >= RANK[mine]) throw new AppError("CANNOT_TARGET", 403, "You can't change this person's role");
+  if (role === "ADMIN" || role === "CO_OWNER") {
+    const { maxAdmins, maxCoOwners } = (await familyStanding(familyId)).level;
+    const max = role === "ADMIN" ? maxAdmins : maxCoOwners;
+    const [c] = await db.select({ n: sql<number>`count(*)::int` }).from(familyMembers).where(and(eq(familyMembers.familyId, familyId), eq(familyMembers.role, role), ne(familyMembers.userId, userId)));
+    if ((c?.n ?? 0) >= max) throw new AppError(role === "ADMIN" ? "ADMINS_FULL" : "CO_OWNERS_FULL", 409, `This family can have ${max} ${role === "ADMIN" ? "admins" : "co-owners"} at its level`);
   }
-  const [m] = await db
+  await db
     .update(familyMembers)
     .set({ role })
-    .where(and(eq(familyMembers.userId, userId), eq(familyMembers.familyId, familyId), ne(familyMembers.role, "OWNER")))
-    .returning();
-  if (!m) throw new AppError("NOT_IN_FAMILY", 404, "They are not in this family");
+    .where(and(eq(familyMembers.userId, userId), eq(familyMembers.familyId, familyId), ne(familyMembers.role, "OWNER")));
 }
 
-// Owner removes anyone else; admins remove plain members only.
+// Managers remove people ranked below them (owner: anyone else; co-owner: admins and members; admin: members).
 export async function kick(user: User, familyId: string, userId: string) {
   const mine = await roleIn(familyId, user.id);
-  if (mine !== "OWNER" && mine !== "ADMIN") throw new AppError("NOT_FAMILY_ADMIN", 403, "Only the owner and admins can do that");
+  if (!mine || mine === "MEMBER") throw new AppError("NOT_FAMILY_ADMIN", 403, "Only the owner and admins can do that");
+  const theirs = await roleIn(familyId, userId);
+  if (!theirs || RANK[theirs] >= RANK[mine]) throw new AppError("CANNOT_REMOVE", 403, "You can't remove this person");
   const [gone] = await db
     .delete(familyMembers)
-    .where(and(eq(familyMembers.userId, userId), eq(familyMembers.familyId, familyId), mine === "OWNER" ? ne(familyMembers.role, "OWNER") : eq(familyMembers.role, "MEMBER")))
+    .where(and(eq(familyMembers.userId, userId), eq(familyMembers.familyId, familyId), eq(familyMembers.role, theirs)))
     .returning();
   if (!gone) throw new AppError("CANNOT_REMOVE", 403, "You can't remove this person");
 }
@@ -299,7 +309,7 @@ export async function invite(user: User, familyId: string, toUserId: string) {
   assertCanParticipate(user);
   rateLimit(`familyInvite:${user.id}`, 30, 60_000);
   const mine = await roleIn(familyId, user.id);
-  if (mine !== "OWNER" && mine !== "ADMIN") throw new AppError("NOT_FAMILY_ADMIN", 403, "Only the owner and admins can invite");
+  if (!mine || mine === "MEMBER") throw new AppError("NOT_FAMILY_ADMIN", 403, "Only the owner and admins can invite");
   const [follow] = await db
     .select({ id: follows.followedId })
     .from(follows)

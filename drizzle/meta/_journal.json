@@ -1212,6 +1212,13 @@
       "when": 1798088569391,
       "tag": "0172_purple_magdalene",
       "breakpoints": true
+    },
+    {
+      "idx": 173,
+      "version": "7",
+      "when": 1798092923089,
+      "tag": "0173_nice_squadron_supreme",
+      "breakpoints": true
     }
   ]
 }

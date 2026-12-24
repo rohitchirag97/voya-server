@@ -324,6 +324,8 @@ const targetId = (c: { req: { param: (k: "userId") => string } }) => schemas.uui
 
 roomRoutes.post("/rooms/:roomId/admins/:userId", async (c) => c.json(await rooms.setAdmin(c.get("user"), roomId(c), targetId(c), true)));
 roomRoutes.delete("/rooms/:roomId/admins/:userId", async (c) => c.json(await rooms.setAdmin(c.get("user"), roomId(c), targetId(c), false)));
+roomRoutes.post("/rooms/:roomId/co-owners/:userId", async (c) => c.json(await rooms.setCoOwner(c.get("user"), roomId(c), targetId(c), true)));
+roomRoutes.delete("/rooms/:roomId/co-owners/:userId", async (c) => c.json(await rooms.setCoOwner(c.get("user"), roomId(c), targetId(c), false)));
 roomRoutes.get("/rooms/:roomId/kicked", async (c) => c.json(await rooms.listKicked(c.get("user"), roomId(c))));
 roomRoutes.delete("/rooms/:roomId/kicked/:userId", async (c) => c.json(await rooms.unkick(c.get("user"), roomId(c), targetId(c))));
 

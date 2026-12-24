@@ -321,6 +321,7 @@ export const roomAdmins = pgTable(
     roomId: uuid("room_id").notNull().references(() => rooms.id),
     userId: uuid("user_id").notNull().references(() => users.id),
     grantedBy: uuid("granted_by").notNull().references(() => users.id),
+    coOwner: boolean("co_owner").notNull().default(false), // a co-owner: the owner's powers except co-owners and earnings
     createdAt: createdAt(),
   },
   (t) => [primaryKey({ columns: [t.roomId, t.userId] })],
@@ -962,7 +963,7 @@ export const cpPointsDaily = pgTable(
 
 // ---------- Families ----------
 // Anyone can join a family (or, with joinApproval on, ask and wait for an owner/admin to approve); the owner (who paid to create it) appoints admins. A user is in at most one family.
-export const familyRole = pgEnum("family_role", ["OWNER", "ADMIN", "MEMBER"]);
+export const familyRole = pgEnum("family_role", ["OWNER", "CO_OWNER", "ADMIN", "MEMBER"]);
 
 export const families = pgTable("families", {
   id: uuid("id").primaryKey().defaultRandom(),
@@ -985,6 +986,7 @@ export const familyLevels = pgTable("family_levels", {
   minPoints: bigint("min_points", { mode: "number" }).notNull(),
   maxMembers: integer("max_members").notNull(),
   maxAdmins: integer("max_admins").notNull(),
+  maxCoOwners: integer("max_co_owners").notNull().default(1),
   art: text("art"), // games/items/<file>: the step's badge, an SVGA or a picture
   rewards: jsonb("rewards").$type<RewardItem[]>().notNull().default(sql`'[]'::jsonb`),
 });

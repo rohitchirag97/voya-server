@@ -98,7 +98,7 @@ familyRoutes.post("/families/:id/invite", async (c) => {
 });
 
 familyRoutes.post("/families/:id/members/:userId/role", async (c) => {
-  const b = await json(c, z.object({ role: z.enum(["ADMIN", "MEMBER"]) }));
+  const b = await json(c, z.object({ role: z.enum(["CO_OWNER", "ADMIN", "MEMBER"]) }));
   await families.setRole(c.get("user"), id(c), member(c), b.role);
   return c.json({ role: b.role });
 });
@@ -115,6 +115,7 @@ const levelFields = z.object({
   minPoints: z.coerce.number().int().min(0).max(1e13),
   maxMembers: z.coerce.number().int().min(1).max(families.FAMILY_MAX_MEMBERS),
   maxAdmins: z.coerce.number().int().min(0).max(100),
+  maxCoOwners: z.coerce.number().int().min(0).max(20).optional(), // optional: panels from before co-owners don't send it
   rewards: z.string().max(5000).transform((v, ctx) => {
     try {
       return z.array(rewardItem).max(10).parse(JSON.parse(v || "[]"));
@@ -129,7 +130,7 @@ familyRoutes.patch("/admin/family-levels/:level{[0-9]+}", async (c) => {
   const form = await c.req.formData().catch(() => null);
   if (!form) throw new AppError("VALIDATION_ERROR", 400, "Send the step as a form");
   const str = (k: string) => (typeof form.get(k) === "string" ? (form.get(k) as string) : undefined);
-  const parsed = levelFields.safeParse({ minPoints: str("minPoints"), maxMembers: str("maxMembers"), maxAdmins: str("maxAdmins"), rewards: str("rewards") ?? "[]" });
+  const parsed = levelFields.safeParse({ minPoints: str("minPoints"), maxMembers: str("maxMembers"), maxAdmins: str("maxAdmins"), maxCoOwners: str("maxCoOwners"), rewards: str("rewards") ?? "[]" });
   if (!parsed.success) throw new AppError("VALIDATION_ERROR", 400, parsed.error.issues[0]?.message ?? "Check the step");
   const b = parsed.data;
   if (b.rewards.some((r) => r.type === "COINS")) throw new AppError("VALIDATION_ERROR", 400, "Coins can't be a member reward");
