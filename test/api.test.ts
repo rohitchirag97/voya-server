@@ -31,8 +31,10 @@ const sockets: Socket[] = [];
 
 beforeAll(async () => {
   await migrateAndSeed();
+  await db.execute(sql`alter table audit_log disable trigger audit_log_no_truncate`); // test database only: the wipe below cascades into it
   await db.execute(sql`truncate users, user_badges, user_sessions, otp_codes, rooms, room_participants, room_seats, chat_messages,
     wallet_accounts, wallet_ledger, seller_ledger, gift_transactions, follows, blocks, reports, posts, post_likes, direct_messages, coin_sellers, profile_likes, profile_visits, post_comments, greedy_bets, greedy_rounds, rocket_bets, rocket_rounds cascade`);
+  await db.execute(sql`alter table audit_log enable trigger audit_log_no_truncate`);
   await db.execute(sql`insert into feature_flags (key, enabled) values ('games', true) on conflict (key) do update set enabled = true`); // the game tests play them
   server = serve(0);
   base = `http://localhost:${server.port}`;
@@ -6801,4 +6803,12 @@ describe("audit log", () => {
     expect((await api("GET", `/admin/audit?actor=${await pid(plain)}`, staff.token)).body.entries).toEqual([]);
     expect((await api("GET", "/admin/audit", plain.token)).status).toBe(403);
   });
+});
+
+test("audit log entries can't be edited, deleted or wiped", async () => {
+  const s = await signup("audLock");
+  await db.execute(sql`insert into audit_log (actor_id, role, method, path, status) values (${s.id}, 'Official', 'POST', '/x', 200)`);
+  for (const q of [sql`update audit_log set path = '/y' where actor_id = ${s.id}`, sql`delete from audit_log where actor_id = ${s.id}`, sql`truncate audit_log`])
+    await expect((async () => db.execute(q))()).rejects.toThrow();
+  expect((await db.execute(sql`select count(*)::int as n from audit_log where actor_id = ${s.id}`)).rows[0]).toEqual({ n: 1 });
 });

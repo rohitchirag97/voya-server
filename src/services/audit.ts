@@ -7,7 +7,7 @@ import { userSummary } from "./rooms";
 
 // Audit log: every change (POST/PUT/PATCH/DELETE that worked) made through the API by someone with a staff role or an
 // approved business-team role, from the panel or the app. Not recorded: private DMs (dm routes), sign-in, and reads.
-// Coin movements have their own log (coin audit). shortcut: kept forever; add a clean-up job if the table grows too big.
+// Coin movements have their own log (coin audit). Entries can never be edited or deleted (migration 0176).
 
 const SKIP = /^\/v1\/(dm\/|dm$|auth\/|me\/push|me\/presence)/;
 const SECRET = /pass|otp|token|secret|idempotency|refresh/i;
