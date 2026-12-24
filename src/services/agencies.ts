@@ -107,7 +107,7 @@ export async function myAgency(userId: string) {
       : null,
     // My diamonds, mic time and level this month: as a host, or as the owner (a host of their own agency too).
     month: owned ? await monthForHost(userId, owned.id) : m?.agency_hosts.joinedAt ? await monthForHost(userId, m.agencies.id) : null,
-    salaryInCoins: (await db.select({ v: users.salaryInCoins }).from(users).where(eq(users.id, userId)))[0]?.v ?? false,
+    ...(await db.select({ salaryInCoins: users.salaryInCoins, publicId: users.publicId }).from(users).where(eq(users.id, userId)))[0], // publicId: for the Data center card
     inactiveMonths: INACTIVE_MONTHS,
   };
 }

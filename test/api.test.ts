@@ -1970,6 +1970,13 @@ describe("staff console and seller wallets", () => {
     // ...and counts toward SVIP like an app recharge.
     const { rows: svipRows } = await db.execute<{ coins: number; paise: number }>(sql`select sum(coins)::int as coins, sum(price_paise)::int as paise from recharges where user_id = ${buyer.id}`);
     expect(svipRows[0]).toEqual({ coins: 300, paise: 300 }); // ₹3 at ₹1 = 100 coins
+    // Admin > Purchases names the seller who sold them.
+    const sellerPublicId = (await api("GET", "/me", seller.token)).body.publicId;
+    const owner = await signup("sellowner");
+    await db.execute(sql`update users set staff_role = null where staff_role = 'OWNER'`);
+    await db.execute(sql`update users set staff_role = 'OWNER' where id = ${owner.id}`);
+    const bought = (await api("GET", `/admin/purchases?source=seller&user=${buyer.handle}`, owner.token)).body;
+    expect(bought.rows[0]).toMatchObject({ userId: buyer.id, coins: 300, source: "SELLER", sellerPublicId });
     const mine = await coins(seller.token);
     expect((await api("POST", "/coin-sellers/wallet/sell", seller.token, { to: String(sid), amount: 100, idempotencyKey: key() })).body.balance).toBe(600);
     expect(await coins(seller.token)).toBe(mine + 100);

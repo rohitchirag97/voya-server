@@ -20,7 +20,8 @@ type Q = z.infer<typeof purchasesQuery>;
 const PAGE = 100;
 const CSV_MAX = 100_000;
 
-type Row = { at: string; userId: string; publicId: number; displayName: string | null; packageId: string; coins: number; rupees: number; source: string; orderId: string | null };
+// seller: who sold the coins (SELLER rows; null for others, and for sales whose ledger was cleared in the launch reset).
+type Row = { at: string; userId: string; publicId: number; displayName: string | null; packageId: string; coins: number; rupees: number; source: string; orderId: string | null; sellerPublicId: number | null; sellerName: string | null };
 
 async function where(q: Q) {
   const providers = SOURCES[q.source];
@@ -39,12 +40,16 @@ async function where(q: Q) {
 
 const rowsSql = (w: ReturnType<typeof sql.join>, before: string | undefined, limit: number) => sql`
   select r.created_at as at, r.user_id::text as "userId", u.public_id as "publicId", u.display_name as "displayName", r.package_id as "packageId",
-    r.coins, (r.price_paise / 100.0)::float8 as rupees, r.provider as source, r.order_id as "orderId"
+    r.coins, (r.price_paise / 100.0)::float8 as rupees, r.provider as source, r.order_id as "orderId",
+    su.public_id as "sellerPublicId", su.display_name as "sellerName"
   from recharges r join users u on u.id = r.user_id
+  -- a coin-seller sale's idempotency key is seller:<seller_ledger id> (services/sellers.ts)
+  left join seller_ledger sl on r.provider = 'SELLER' and r.idempotency_key = 'seller:' || sl.id
+  left join users su on su.id = sl.seller_id
   where ${w}${before ? sql` and r.created_at < ${before}::timestamptz` : sql``}
   order by r.created_at desc limit ${limit}`;
 
-const shape = (r: Row) => ({ ...r, at: new Date(r.at).toISOString(), publicId: Number(r.publicId), coins: Number(r.coins), rupees: Number(r.rupees) });
+const shape = (r: Row) => ({ ...r, at: new Date(r.at).toISOString(), publicId: Number(r.publicId), coins: Number(r.coins), rupees: Number(r.rupees), sellerPublicId: r.sellerPublicId === null ? null : Number(r.sellerPublicId) });
 
 export async function purchases(q: Q) {
   const w = await where(q);
@@ -68,6 +73,6 @@ const cell = (v: unknown) => {
 // shortcut: up to CSV_MAX rows in one file, newest first; narrow the dates for more.
 export async function purchasesCsv(q: Q) {
   const { rows } = await db.execute<Row>(rowsSql(await where(q), undefined, CSV_MAX));
-  const head = "time_utc,user_id,public_id,name,package,coins,rupees,source,order_id";
-  return [head, ...rows.map(shape).map((r) => [r.at, r.userId, r.publicId, r.displayName, r.packageId, r.coins, r.rupees, r.source, r.orderId].map(cell).join(","))].join("\n");
+  const head = "time_utc,user_id,public_id,name,package,coins,rupees,source,order_id,seller_public_id,seller_name";
+  return [head, ...rows.map(shape).map((r) => [r.at, r.userId, r.publicId, r.displayName, r.packageId, r.coins, r.rupees, r.source, r.orderId, r.sellerPublicId, r.sellerName].map(cell).join(","))].join("\n");
 }
