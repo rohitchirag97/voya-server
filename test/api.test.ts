@@ -594,6 +594,12 @@ describe("room notices and layout", () => {
     expect((await api("DELETE", `/rooms/${roomId}/admins/${adm.id}`, co.token)).status).toBe(200);
     // Removing a co-owner takes the role away.
     expect((await api("DELETE", `/rooms/${roomId}/co-owners/${co.id}`, host.token)).status).toBe(200);
+    // Someone who isn't in the room can be named too.
+    const away = await signup("rcoaway");
+    expect((await api("POST", `/rooms/${roomId}/co-owners/${away.id}`, host.token)).status).toBe(200);
+    expect((await api("DELETE", `/rooms/${roomId}/co-owners/${away.id}`, host.token)).status).toBe(200);
+    expect((await api("POST", `/rooms/${roomId}/admins/${away.id}`, host.token)).status).toBe(200);
+    expect((await api("DELETE", `/rooms/${roomId}/admins/${away.id}`, host.token)).status).toBe(200);
     snap = (await api("GET", `/rooms/${roomId}`, fan.token)).body;
     expect([snap.coOwners, snap.admins]).toEqual([[], []]);
   });

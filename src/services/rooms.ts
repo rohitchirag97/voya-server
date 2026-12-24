@@ -1282,6 +1282,12 @@ async function eject(roomId: string, targetUserId: string, before?: (tx: Tx, roo
   return result.name;
 }
 
+// Admins and co-owners can be anyone with an active account, in the room or not.
+async function assertCanBeNamed(tx: Tx, userId: string) {
+  const [u] = await tx.select({ status: users.status, phone: users.phone }).from(users).where(eq(users.id, userId));
+  if (u?.status !== "ACTIVE" || u.phone === SYSTEM_PHONE) throw new AppError("USER_NOT_FOUND", 404, "This account can't be made an admin");
+}
+
 // The owner or a co-owner makes and removes admins (co-owners have their own call, owner only).
 export async function setAdmin(owner: User, roomId: string, targetUserId: string, admin: boolean) {
   const result = await db.transaction(async (tx) => {
@@ -1291,7 +1297,7 @@ export async function setAdmin(owner: User, roomId: string, targetUserId: string
     if (targetUserId === owner.id) throw new AppError("CANNOT_TARGET_SELF", 400);
     if ((await powerOf(tx, room, targetUserId)) === "CO_OWNER") throw new AppError("CANNOT_TARGET_CO_OWNER", 403, "They're a co-owner");
     if (admin) {
-      if (!(await getActiveParticipant(roomId, targetUserId, tx))) throw new AppError("NOT_IN_ROOM", 404);
+      await assertCanBeNamed(tx, targetUserId); // they needn't be in the room
       const [{ n }] = (await tx
         .select({ n: sql<number>`count(*)::int` })
         .from(roomAdmins)
@@ -1329,7 +1335,7 @@ export async function setCoOwner(owner: User, roomId: string, targetUserId: stri
     const was = await powerOf(tx, room, targetUserId);
     if (on) {
       if (was === "CO_OWNER") return null;
-      if (!(await getActiveParticipant(roomId, targetUserId, tx))) throw new AppError("NOT_IN_ROOM", 404);
+      await assertCanBeNamed(tx, targetUserId); // they needn't be in the room
       const [{ n }] = (await tx
         .select({ n: sql<number>`count(*)::int` })
         .from(roomAdmins)
