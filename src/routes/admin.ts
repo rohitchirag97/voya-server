@@ -3,7 +3,7 @@ import { Hono, type Context } from "hono";
 import { offer } from "../services/roleOffers";
 import { z } from "zod";
 import { db } from "../db";
-import { coinSellers, songs, teamMembers, users, walletAccounts, withdrawals, SPECIAL_ID_STYLES } from "../db/schema";
+import { coinSellers, rooms, songs, teamMembers, users, walletAccounts, withdrawals, SPECIAL_ID_STYLES } from "../db/schema";
 import { PERMISSIONS, type Permission } from "../lib/permissions";
 import { decideSpecialId, deductFromUser, listItems, ownedByUsers, specialIdRequests, specialIdWaitingCount } from "../services/items";
 import { assignRole, createRole, deleteRole, listRoles, permissionsOf, requireAnyStaff, requirePerm, updateRole } from "../services/roles";
@@ -26,7 +26,9 @@ import * as giftAdmin from "../services/giftAdmin";
 import * as songAdmin from "../services/songs";
 import * as salaries from "../services/salaries";
 import { findUserByRef } from "../services/auth";
-import { userSummary } from "../services/rooms";
+import { roomLevelOf, userSummary } from "../services/rooms";
+import { levelOf, maxLevel, xpToReach } from "../lib/levels";
+import { ROOM_LEVELS } from "../lib/roomLevels";
 import { store } from "./posts";
 import { decideCoinSeller, listSellers, mint } from "../services/sellers";
 import { setOfficialId, setSpecialId } from "../services/specialIds";
@@ -84,6 +86,25 @@ admin.post("/admin/users/:userId/deduct", requirePerm("users.deduct"), async (c)
   }));
   rateLimit(`deduct:${c.get("user").id}`, 30, 60_000);
   return c.json(await deductFromUser(c.get("user"), schemas.uuid.parse(c.req.param("userId")), b));
+});
+
+// Set levels: a user's level sets their level points (xp) to the start of that level; later recharges add on from there.
+// A room's level moves its bonus points so earned + bonus = the start of that level (bonus can go below 0 to lower it).
+admin.post("/admin/levels/user", requirePerm("levels.set"), async (c) => {
+  const b = await json(c, z.object({ user: z.string().trim().min(1).max(40), level: z.number().int().min(0).max(maxLevel()) }));
+  const u = await findUserByRef(b.user);
+  if (!u) throw new AppError("NOT_FOUND", 404, "No user with that ID");
+  await db.update(users).set({ xp: xpToReach(b.level) }).where(eq(users.id, u.id));
+  return c.json({ displayName: u.displayName, publicId: u.publicId, was: levelOf(u.xp), level: b.level });
+});
+admin.post("/admin/levels/room", requirePerm("levels.set"), async (c) => {
+  const b = await json(c, z.object({ number: z.number().int().positive(), level: z.number().int().min(1).max(ROOM_LEVELS.length) }));
+  const [room] = await db.select().from(rooms).where(eq(rooms.number, b.number));
+  if (!room) throw new AppError("NOT_FOUND", 404, "No room with that number");
+  const was = await roomLevelOf(room);
+  const earned = was.points - room.bonusPoints;
+  await db.update(rooms).set({ bonusPoints: ROOM_LEVELS[b.level - 1]!.points - earned }).where(eq(rooms.id, room.id));
+  return c.json({ title: room.title, number: room.number, was: was.level, level: b.level });
 });
 
 // Give, change or remove (null) someone's staff role; the rules are in services/roles.ts assignRole. Role "OWNER" hands

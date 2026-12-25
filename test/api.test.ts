@@ -6816,3 +6816,22 @@ test("audit log entries can't be edited, deleted or wiped", async () => {
     await expect((async () => db.execute(q))()).rejects.toThrow();
   expect((await db.execute(sql`select count(*)::int as n from audit_log where actor_id = ${s.id}`)).rows[0]).toEqual({ n: 1 });
 });
+
+test("staff set a user's and a room's level", async () => {
+  const staff = await signup("lvlOne");
+  const plain = await signup("lvlTwo");
+  await db.execute(sql`insert into staff_roles (id, name, permissions) values ('LVLSET', 'Official', '["levels.set"]') on conflict (id) do nothing`);
+  await db.execute(sql`update users set staff_role = 'LVLSET' where id = ${staff.id}`);
+  const pid = (await api("GET", "/me", plain.token)).body.publicId;
+  const u = await api("POST", "/admin/levels/user", staff.token, { user: String(pid), level: 12 });
+  expect(u.body).toMatchObject({ was: 0, level: 12 });
+  expect((await api("GET", "/me", plain.token)).body.level.level).toBe(12);
+  expect((await api("POST", "/admin/levels/user", staff.token, { user: String(pid), level: 0 })).body.level).toBe(0);
+  const room = (await api("POST", "/rooms", plain.token, { title: "Lvl room", seatCount: 8 })).body;
+  const number = room.number ?? room.room?.number;
+  expect((await api("POST", "/admin/levels/room", staff.token, { number, level: 5 })).body).toMatchObject({ was: 1, level: 5 });
+  expect((await api("POST", "/admin/levels/room", staff.token, { number, level: 2 })).body).toMatchObject({ was: 5, level: 2 });
+  const [r] = (await db.execute<{ bonus: string }>(sql`select bonus_points as bonus from rooms where number = ${number}`)).rows;
+  expect(Number(r!.bonus)).toBeGreaterThanOrEqual(500_000);
+  expect((await api("POST", "/admin/levels/user", plain.token, { user: String(pid), level: 5 })).status).toBe(403);
+});
