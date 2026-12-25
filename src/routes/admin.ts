@@ -424,6 +424,12 @@ async function songForm(c: Context<Env>) {
 }
 
 admin.get("/admin/songs", requirePerm("songs.manage"), async (c) => c.json(await songAdmin.listAll()));
+admin.get("/admin/songs/:songId", requirePerm("songs.manage"), async (c) => {
+  if (!z.string().uuid().safeParse(c.req.param("songId")).success) throw new AppError("NOT_FOUND", 404, "That song is gone");
+  const [song] = (await songAdmin.listAll(c.req.param("songId"))).songs;
+  if (!song) throw new AppError("NOT_FOUND", 404, "That song is gone");
+  return c.json(song);
+});
 
 // Make someone a song uploader (or not): they can then add songs on the website's Add songs page, with no staff role.
 admin.post("/admin/users/:userId/song-uploader", requirePerm("songs.manage"), async (c) => {

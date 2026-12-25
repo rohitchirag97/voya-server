@@ -4498,6 +4498,8 @@ describe("business team", () => {
     const sent = await api("POST", "/team", sa.token, { user: pick.handle, role: "BD" });
     expect(sent.body).toMatchObject({ userId: pick.id, status: "OFFERED" });
     expect((await api("GET", "/me", pick.token)).body.teamRole).toBeNull();
+    const card = (await api("GET", "/dm/pending", pick.token)).body.messages.find((m: any) => m.body.includes("offered you"));
+    expect(card.payload).toEqual({ roleOffer: true }); // the app shows Accept/Reject from this
     expect((await api("GET", "/team/offer", pick.token)).body.offer).toMatchObject({ kind: "TEAM", role: "BD", roleName: "BD", from: { userId: sa.id } });
     expect((await api("POST", "/team/offer/reject", pick.token)).body).toEqual({ rejected: true });
     expect((await api("GET", "/team/offer", pick.token)).body.offer).toBeNull();
@@ -6365,6 +6367,8 @@ describe("song uploads (website Add songs page)", () => {
     expect(added.body.pending).toBe(true);
     const listed = (await api("GET", "/admin/songs", boss.token)).body.songs.find((s: any) => s.songId === added.body.songId);
     expect(listed).toMatchObject({ enabled: false, pending: true, uploadedBy: { displayName: expect.any(String), publicId: expect.any(Number) } });
+    expect(listed.lyrics).toBeUndefined(); // the list stays light; one song carries its lyrics
+    expect((await api("GET", `/admin/songs/${added.body.songId}`, boss.token)).body).toMatchObject({ songId: added.body.songId, lyrics: expect.any(String) });
     expect((await api("GET", "/songs?q=Fan%20Song", fan.token)).body.songs).toEqual([]);
     expect((await api("GET", "/admin/waiting", boss.token)).body.songs).toBeGreaterThanOrEqual(1);
     const decide = (songId: string, enabled: boolean) => {

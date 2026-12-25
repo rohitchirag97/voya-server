@@ -95,14 +95,16 @@ function checkLyrics(lyrics: string) {
 }
 
 const uploader = alias(users, "uploader");
-export async function listAll() {
+// The panel's list leaves the lyrics out (200+ songs of LRC made the page slow); one song (songId) carries them, for its edit page.
+export async function listAll(songId?: string) {
   const rows = await db
     .select({ s: songs, by: { displayName: uploader.displayName, publicId: uploader.publicId } })
     .from(songs)
     .leftJoin(uploader, eq(uploader.id, songs.uploadedBy))
+    .where(songId ? eq(songs.id, songId) : undefined)
     .orderBy(desc(songs.createdAt));
   return {
-    songs: rows.map(({ s, by }) => ({ ...card(s), enabled: s.enabled, pending: s.pending, plays: s.plays, givenDurationMs: s.durationMs, track: file(s.track), original: file(s.original), lyrics: s.lyrics, createdAt: s.createdAt, uploadedBy: by?.publicId ? by : null })),
+    songs: rows.map(({ s, by }) => ({ ...card(s), enabled: s.enabled, pending: s.pending, plays: s.plays, givenDurationMs: s.durationMs, track: file(s.track), original: file(s.original), ...(songId && { lyrics: s.lyrics }), createdAt: s.createdAt, uploadedBy: by?.publicId ? by : null })),
   };
 }
 
