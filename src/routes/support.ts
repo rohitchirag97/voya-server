@@ -1,8 +1,9 @@
-import { and, desc, eq, gt, inArray, lt, sql } from "drizzle-orm";
+import { and, desc, eq, gt, inArray, isNotNull, lt, ne, sql, type SQL } from "drizzle-orm";
 import { Hono, type Context } from "hono";
 import { z } from "zod";
 import { db, isUniqueViolation } from "../db";
-import { supportMessages, supportThreads, users, type User } from "../db/schema";
+import { directMessages, supportMessages, supportTags, supportThreads, users, type User } from "../db/schema";
+import { pushDm } from "../services/dmPush";
 import { json, requireAuth, schemas, type Env } from "../http";
 import { can, staffWith } from "../services/roles";
 import { io, userChannel } from "../io";
@@ -30,6 +31,8 @@ const deskParam = z.enum(["general", "svip"]).transform((d) => d.toUpperCase() a
 const PAGE = 50;
 
 const canAnswer = (user: User, desk: Desk) => can(user, DESK_PERM[desk]);
+const isTagged = async (userId: string, threadId: string) =>
+  !!(await db.$count(supportTags, and(eq(supportTags.threadId, threadId), eq(supportTags.userId, userId))));
 async function assertCanWrite(user: User, desk: Desk) {
   if (desk === "SVIP" && !((await svipOf(user.id)) > 0)) throw new AppError("SVIP_ONLY", 403, "SVIP Support is for SVIP members");
 }
@@ -49,10 +52,13 @@ async function messagesOf(threadId: string, cursor?: number) {
 
 // Live: to the user (all their phones) and to every staff member who answers that desk.
 async function announce(thread: typeof supportThreads.$inferSelect, message: typeof supportMessages.$inferSelect, sender: User) {
-  const staff = await staffWith(DESK_PERM[thread.desk]);
+  const [staff, tagged] = await Promise.all([
+    staffWith(DESK_PERM[thread.desk]),
+    db.select({ id: supportTags.userId }).from(supportTags).where(eq(supportTags.threadId, thread.id)),
+  ]);
   const event = { desk: thread.desk, deskName: DESK_NAME[thread.desk], threadId: thread.id, userId: thread.userId, message: { ...message, senderName: sender.displayName } };
   let to = io.to(userChannel(thread.userId));
-  for (const s of staff) to = to.to(userChannel(s.id));
+  for (const s of [...staff, ...tagged]) to = to.to(userChannel(s.id));
   to.emit("support:new", event);
 }
 
@@ -148,28 +154,47 @@ support.get("/support-desk", async (c) => {
   const user = c.get("user");
   const desks: Desk[] = [];
   for (const d of ["GENERAL", "SVIP"] as Desk[]) if (await canAnswer(user, d)) desks.push(d);
-  if (!desks.length) throw new AppError("FORBIDDEN", 403, "Not allowed");
-  const open = await db
+  const tagged = await db.$count(supportTags, eq(supportTags.userId, user.id));
+  if (!desks.length && !tagged) throw new AppError("FORBIDDEN", 403, "Not allowed");
+  const open = !desks.length ? [] : await db
     .select({ desk: supportThreads.desk, n: sql<number>`count(*)::int` })
     .from(supportThreads)
     .where(and(inArray(supportThreads.desk, desks), eq(supportThreads.open, true)))
     .groupBy(supportThreads.desk);
-  return c.json({ desks: desks.map((d) => ({ desk: d, name: DESK_NAME[d], open: open.find((o) => o.desk === d)?.n ?? 0 })) });
+  return c.json({ desks: desks.map((d) => ({ desk: d, name: DESK_NAME[d], open: open.find((o) => o.desk === d)?.n ?? 0 })), tagged });
 });
 
 // One desk's conversations: waiting ones first, then newest. Each with the user, the last message and who answered last.
+// Conversations I was tagged in, on any desk, the same way.
+support.get("/support-desk/tagged", async (c) => {
+  const mine = db.select({ id: supportTags.threadId }).from(supportTags).where(eq(supportTags.userId, c.get("user").id));
+  return c.json(await threadList(inArray(supportThreads.id, mine)));
+});
+
+// Officials I can tag into a conversation: everyone with a staff role but me.
+support.get("/support-desk/officials", async (c) => {
+  const user = c.get("user");
+  if (!user.staffRole) throw new AppError("FORBIDDEN", 403, "Not allowed");
+  const officials = await db.select(userSummary).from(users).where(and(isNotNull(users.staffRole), ne(users.id, user.id))).orderBy(users.displayName).limit(300);
+  return c.json({ officials });
+});
+
 support.get("/support-desk/:desk", async (c) => {
   const user = c.get("user");
   const desk = deskParam.parse(c.req.param("desk"));
   if (!(await canAnswer(user, desk))) throw new AppError("FORBIDDEN", 403, "Not allowed");
+  return c.json(await threadList(eq(supportThreads.desk, desk)));
+});
+
+async function threadList(where: SQL) {
   const threads = await db
     .select()
     .from(supportThreads)
-    .where(eq(supportThreads.desk, desk))
+    .where(where)
     .orderBy(desc(supportThreads.open), desc(supportThreads.lastMessageAt))
     .limit(200);
   const ids = threads.map((t) => t.id);
-  if (!ids.length) return c.json({ threads: [] });
+  if (!ids.length) return { threads: [] };
   const people = [...new Set(threads.flatMap((t) => [t.userId, ...(t.lastStaffId ? [t.lastStaffId] : [])]))];
   const [who, lasts] = await Promise.all([
     db.select(userSummary).from(users).where(inArray(users.id, people)),
@@ -179,32 +204,55 @@ support.get("/support-desk/:desk", async (c) => {
   ]);
   const byId = new Map(who.map((u) => [u.userId, u]));
   const last = new Map(lasts.rows.map((r) => [r.thread_id, r]));
-  return c.json({
+  return {
     threads: threads
       .filter((t) => last.has(t.id)) // opened but never written in
       .map((t) => ({
         threadId: t.id,
+        desk: t.desk,
         user: byId.get(t.userId)!,
         open: t.open,
         lastMessageAt: t.lastMessageAt,
         lastMessage: { body: last.get(t.id)!.body, fromStaff: last.get(t.id)!.from_staff },
         lastStaff: t.lastStaffId ? (byId.get(t.lastStaffId)?.displayName ?? null) : null,
       })),
-  });
-});
+  };
+}
 
 async function staffThread(c: Context<Env>) {
   const [t] = await db.select().from(supportThreads).where(eq(supportThreads.id, schemas.uuid.parse(c.req.param("threadId"))));
   if (!t) throw new AppError("NOT_FOUND", 404, "No such conversation");
-  if (!(await canAnswer(c.get("user"), t.desk))) throw new AppError("FORBIDDEN", 403, "Not allowed");
+  if (!(await canAnswer(c.get("user"), t.desk)) && !(await isTagged(c.get("user").id, t.id))) throw new AppError("FORBIDDEN", 403, "Not allowed");
   return t;
 }
 
 support.get("/support-desk/threads/:threadId", async (c) => {
   const t = await staffThread(c);
   const q = schemas.numericPage.parse(c.req.query());
-  const [user] = await db.select(userSummary).from(users).where(eq(users.id, t.userId));
-  return c.json({ ...(await messagesOf(t.id, q.cursor)), user, desk: t.desk, name: DESK_NAME[t.desk], open: t.open });
+  const [[user], tags] = await Promise.all([
+    db.select(userSummary).from(users).where(eq(users.id, t.userId)),
+    db.select(userSummary).from(supportTags).innerJoin(users, eq(users.id, supportTags.userId)).where(eq(supportTags.threadId, t.id)),
+  ]);
+  return c.json({ ...(await messagesOf(t.id, q.cursor)), user, desk: t.desk, name: DESK_NAME[t.desk], open: t.open, tags });
+});
+
+// Tag officials into this conversation (several at once): they can read and answer it, it shows under Tagged on their
+// Support desk, and each gets a message from me pointing to it. The user isn't told. Tagging someone again does nothing.
+support.post("/support-desk/threads/:threadId/tags", async (c) => {
+  const t = await staffThread(c);
+  const me = c.get("user");
+  const b = await json(c, z.object({ userIds: z.array(schemas.uuid).min(1).max(20) }));
+  rateLimit(`supportTag:${me.id}`, 30, 60_000);
+  const officials = await db.select({ id: users.id }).from(users).where(and(inArray(users.id, b.userIds), isNotNull(users.staffRole), ne(users.id, me.id)));
+  if (officials.length !== new Set(b.userIds.filter((id) => id !== me.id)).size || !officials.length) throw new AppError("NOT_OFFICIAL", 400, "You can only tag other officials");
+  const added = await db.insert(supportTags).values(officials.map((o) => ({ threadId: t.id, userId: o.id, taggedBy: me.id }))).onConflictDoNothing().returning({ userId: supportTags.userId });
+  if (added.length) {
+    const [who] = await db.select({ displayName: users.displayName, publicId: users.publicId }).from(users).where(eq(users.id, t.userId));
+    const body = `🏷 I tagged you in a ${DESK_NAME[t.desk]} chat with ${who?.displayName ?? "a user"} (ID ${who?.publicId}). Open Messages → Support desk → Tagged.`;
+    const msgs = await db.insert(directMessages).values(added.map((a) => ({ senderId: me.id, recipientId: a.userId, body }))).returning();
+    for (const m of msgs) pushDm(m, me);
+  }
+  return c.json({ tagged: added.map((a) => a.userId) });
 });
 
 support.post("/support-desk/threads/:threadId/messages", async (c) => {

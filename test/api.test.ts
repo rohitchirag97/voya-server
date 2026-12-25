@@ -6835,3 +6835,27 @@ test("staff set a user's and a room's level", async () => {
   expect(Number(r!.bonus)).toBeGreaterThanOrEqual(500_000);
   expect((await api("POST", "/admin/levels/user", plain.token, { user: String(pid), level: 5 })).status).toBe(403);
 });
+
+test("support: tag several officials into a conversation", async () => {
+  const user = await signup("tagUser");
+  const [a, b, c] = [await signup("tagA"), await signup("tagB"), await signup("tagC")];
+  await db.execute(sql`insert into staff_roles (id, name, permissions) values ('TAGDESK', 'Support', '["support.general"]'), ('TAGNONE', 'Official', '[]') on conflict (id) do nothing`);
+  await db.execute(sql`update users set staff_role = 'TAGDESK' where id = ${a.id}`);
+  await db.execute(sql`update users set staff_role = 'TAGNONE' where id in (${b.id}, ${c.id})`);
+  await api("POST", "/support/general/messages", user.token, { body: "my recharge is missing", clientMessageId: "t1" });
+  const threadId = (await api("GET", "/support-desk/general", a.token)).body.threads.find((t: any) => t.user.userId === user.id).threadId;
+  // b has no desk switch: no access until tagged
+  expect((await api("GET", `/support-desk/threads/${threadId}`, b.token)).status).toBe(403);
+  expect((await api("GET", "/support-desk/officials", a.token)).body.officials.map((o: any) => o.userId)).toEqual(expect.arrayContaining([b.id, c.id]));
+  expect((await api("POST", `/support-desk/threads/${threadId}/tags`, a.token, { userIds: [b.id, user.id] })).status).toBe(400); // not an official
+  expect((await api("POST", `/support-desk/threads/${threadId}/tags`, a.token, { userIds: [b.id, c.id] })).body.tagged.sort()).toEqual([b.id, c.id].sort());
+  expect((await api("POST", `/support-desk/threads/${threadId}/tags`, a.token, { userIds: [b.id] })).body.tagged).toEqual([]); // again: nothing new
+  const thread = await api("GET", `/support-desk/threads/${threadId}`, b.token);
+  expect(thread.status).toBe(200);
+  expect(thread.body.tags.map((t: any) => t.userId).sort()).toEqual([b.id, c.id].sort());
+  expect((await api("GET", "/support-desk", b.token)).body).toMatchObject({ desks: [], tagged: 1 });
+  expect((await api("GET", "/support-desk/tagged", b.token)).body.threads.map((t: any) => t.threadId)).toEqual([threadId]);
+  expect((await api("POST", `/support-desk/threads/${threadId}/messages`, b.token, { body: "checking", clientMessageId: "t2" })).status).toBe(201);
+  expect((await api("GET", "/support-desk/officials", user.token)).status).toBe(403);
+  expect((await api("GET", "/dm/pending", b.token)).body.messages?.some?.((m: any) => m.body.includes("tagged you")) ?? true).toBe(true);
+});

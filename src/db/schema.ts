@@ -1344,6 +1344,19 @@ export const supportMessages = pgTable(
   (t) => [uniqueIndex("support_messages_client").on(t.senderId, t.clientMessageId), index("support_messages_thread").on(t.threadId, t.id)],
 );
 
+// Officials tagged into a support conversation (by whoever is answering it): they can read and reply to it, even
+// without that desk's switch, and it shows under Tagged on their Support desk.
+export const supportTags = pgTable(
+  "support_tags",
+  {
+    threadId: uuid("thread_id").notNull().references(() => supportThreads.id),
+    userId: uuid("user_id").notNull().references(() => users.id),
+    taggedBy: uuid("tagged_by").notNull().references(() => users.id),
+    createdAt: createdAt(),
+  },
+  (t) => [primaryKey({ columns: [t.threadId, t.userId] }), index("support_tags_user").on(t.userId, t.createdAt)],
+);
+
 // Events: time-limited campaigns made in the admin panel; any number can run at once, each with its own banner, page,
 // leaderboards, tasks and (optionally) a gift category that shows only while it's live. Everything about an event is
 // data (config), so new events need no app update. Live = published and now within [startsAt, endsAt).
