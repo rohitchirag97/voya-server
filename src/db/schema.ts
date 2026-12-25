@@ -797,6 +797,7 @@ export const postComments = pgTable(
     postId: uuid("post_id").notNull().references(() => posts.id, { onDelete: "cascade" }),
     userId: uuid("user_id").notNull().references(() => users.id),
     body: text("body").notNull(),
+    mentions: jsonb("mentions").$type<string[]>().notNull().default([]), // userIds tagged with @name in the body
     createdAt: createdAt(),
   },
   (t) => [index("post_comments_post").on(t.postId, t.id)],

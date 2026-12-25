@@ -1751,6 +1751,12 @@ describe("post comments", () => {
     expect(page2.comments.map((x: any) => x.body)).toEqual(["First!"]);
     expect((await api("GET", `/users/${owner.id}/posts`, a.token)).body.posts[0].comments).toBe(2);
 
+    // Mentions: kept only for people whose @name is in the text; the names come back so they stay tappable.
+    const m = (await api("POST", `/posts/${postId}/comments`, a.token, { body: `hey @${b.handle} look`, mentions: [{ userId: b.id }, { userId: owner.id }, { userId: a.id }] })).body;
+    expect(m).toMatchObject({ mentions: [b.id], mentionNames: { [b.id]: b.handle } });
+    expect((await api("GET", `/posts/${postId}/comments?limit=1`, a.token)).body.comments[0]).toMatchObject({ mentions: [b.id], mentionNames: { [b.id]: b.handle } });
+    await api("DELETE", `/posts/${postId}/comments/${m.id}`, a.token);
+
     // b can't delete a's comment; the post owner can; a can delete their own.
     expect((await api("DELETE", `/posts/${postId}/comments/${c1.id}`, b.token)).status).toBe(403);
     expect((await api("DELETE", `/posts/${postId}/comments/${c2.id}`, owner.token)).status).toBe(200);

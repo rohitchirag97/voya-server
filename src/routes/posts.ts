@@ -1,4 +1,5 @@
-import { and, desc, eq, lt, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, lt, sql } from "drizzle-orm";
+import { sendPush } from "../services/push";
 import { Hono } from "hono";
 import { randomUUID } from "node:crypto";
 import { mkdir, unlink } from "node:fs/promises";
@@ -271,7 +272,14 @@ postRoutes.get("/uploads/:name", async (c) => {
 
 // ---------- comments ----------
 
-const commentCols = { id: postComments.id, body: postComments.body, createdAt: postComments.createdAt, user: userSummary };
+const commentCols = { id: postComments.id, body: postComments.body, mentions: postComments.mentions, createdAt: postComments.createdAt, user: userSummary };
+// userId -> display name of everyone mentioned in these comments, so each @name stays tappable.
+async function withMentionNames<T extends { mentions: string[] }>(rows: T[]) {
+  const ids = [...new Set(rows.flatMap((r) => r.mentions))];
+  const names = ids.length ? await db.select({ id: users.id, name: users.displayName }).from(users).where(inArray(users.id, ids)) : [];
+  const byId = new Map(names.map((n) => [n.id, n.name ?? ""]));
+  return rows.map((r) => ({ ...r, mentionNames: Object.fromEntries(r.mentions.filter((id) => byId.has(id)).map((id) => [id, byId.get(id)!])) }));
+}
 const postExists = async (postId: string) => {
   const [p] = await db.select({ userId: posts.userId }).from(posts).where(eq(posts.id, postId));
   if (!p) throw new AppError("POST_NOT_FOUND", 404);
@@ -291,19 +299,24 @@ postRoutes.get("/posts/:postId/comments", async (c) => {
     .orderBy(desc(postComments.id))
     .limit(q.limit + 1);
   const page = rows.slice(0, q.limit);
-  return c.json({ comments: page, nextCursor: rows.length > q.limit ? String(page.at(-1)!.id) : null });
+  return c.json({ comments: await withMentionNames(page), nextCursor: rows.length > q.limit ? String(page.at(-1)!.id) : null });
 });
 
 postRoutes.post("/posts/:postId/comments", async (c) => {
   const user = c.get("user");
   assertCanParticipate(user);
   const postId = schemas.uuid.parse(c.req.param("postId"));
-  const b = await json(c, z.object({ body: z.string().trim().min(1, "Write a comment").max(500) }));
+  const b = await json(c, z.object({ body: z.string().trim().min(1, "Write a comment").max(500), mentions: z.array(z.object({ userId: schemas.uuid })).max(10).default([]) }));
   rateLimit(`comment:${user.id}`, 20, 60_000);
   await postExists(postId);
-  const [row] = await db.insert(postComments).values({ postId, userId: user.id, body: b.body }).returning();
+  // Keep only real people whose @name is still in the text (not me), each once.
+  const asked = [...new Set(b.mentions.map((m) => m.userId))].filter((id) => id !== user.id);
+  const found = asked.length ? await db.select({ id: users.id, name: users.displayName }).from(users).where(inArray(users.id, asked)) : [];
+  const mentions = found.filter((f) => f.name && b.body.includes(`@${f.name}`)).map((f) => f.id);
+  const [row] = await db.insert(postComments).values({ postId, userId: user.id, body: b.body, mentions }).returning();
   const [full] = await db.select(commentCols).from(postComments).innerJoin(users, eq(users.id, postComments.userId)).where(eq(postComments.id, row!.id));
-  return c.json(full, 201);
+  sendPush(mentions, { kind: "mention", tag: `mention:${postId}`, title: `${user.displayName ?? "Someone"} mentioned you`, body: b.body });
+  return c.json((await withMentionNames([full!]))[0], 201);
 });
 
 // The commenter can delete their comment; the post owner can delete any comment on their post.

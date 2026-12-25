@@ -1,0 +1,1 @@
+ALTER TABLE "post_comments" ADD COLUMN "mentions" jsonb DEFAULT '[]'::jsonb NOT NULL;
