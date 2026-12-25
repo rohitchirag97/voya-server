@@ -35,7 +35,7 @@ teamRoutes.post("/team/:userId/reject", requirePerm("team.approve"), async (c) =
 teamRoutes.get("/team/all", requirePerm("team.approve"), async (c) => c.json({ members: await team.everyone() }));
 teamRoutes.post("/team/:userId/move", requirePerm("team.approve"), async (c) => {
   const b = await json(c, z.object({ to: z.string().trim().max(40).nullable() })); // a profile or special ID; null: directly under VoyaLive
-  return c.json(await team.move(userId(c), b.to ? await findUserByRef(b.to) : null));
+  return c.json(await team.move(userId(c), b.to ? await findUserByRef(b.to) : null, c.get("user")));
 });
 teamRoutes.delete("/team/:userId", requirePerm("team.approve"), async (c) => c.json(await team.remove(userId(c))));
 

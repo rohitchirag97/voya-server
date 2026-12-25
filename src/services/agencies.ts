@@ -75,7 +75,14 @@ export async function listAgencies() {
   const hosts = sql<number>`((select count(*)::int from ${agencyHosts} h where h.agency_id = ${agencies.id} and h.status in ('ACTIVE', 'LEAVING'))
     + (case when ${agencies.status} <> 'CLOSED' then 1 else 0 end))`;
   return db
-    .select({ agencyId: agencies.id, code: agencies.code, name: agencies.name, imageUrl: agencies.imageUrl, status: agencies.status, kind: agencies.kind, createdAt: agencies.createdAt, hosts, owner: { ...userSummary, publicId: users.publicId } })
+    .select({
+      agencyId: agencies.id, code: agencies.code, name: agencies.name, imageUrl: agencies.imageUrl, status: agencies.status, kind: agencies.kind, createdAt: agencies.createdAt, hosts,
+      owner: { ...userSummary, publicId: users.publicId },
+      // Who it's under in the business team: null = not in the team; leader null = directly under VoyaLive.
+      team: sql<{ leader: { displayName: string | null; publicId: number; role: string } | null } | null>`(select json_build_object('leader',
+        (select json_build_object('displayName', l.display_name, 'publicId', l.public_id, 'role', lm.role) from ${users} l join team_members lm on lm.user_id = l.id where l.id = m.parent_id))
+        from team_members m where m.user_id = ${agencies.ownerId})`,
+    })
     .from(agencies)
     .innerJoin(users, eq(users.id, agencies.ownerId))
     .orderBy(asc(agencies.status), asc(agencies.code));

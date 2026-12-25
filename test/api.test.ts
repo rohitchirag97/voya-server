@@ -4539,6 +4539,15 @@ describe("business team", () => {
     expect((await api("GET", "/team/all", approver.token)).body.members.find((m: any) => m.userId === z.id).under.userId).toBe(sa.id); // moved up
     expect((await api("GET", "/agencies/me", z.token)).body.owned).toMatchObject({ name: "Zed Co" }); // the agency stays
     expect((await api("POST", `/team/${x.id}/move`, approver.token, { to: null })).body).toEqual({ userId: x.id, under: null });
+
+    // An agency made on the panel's Agencies page isn't in the team; moving it puts it in, as that agency, under the leader.
+    await db.execute(sql`delete from team_members where user_id = ${pick.id}`);
+    const pickCo = () => api("GET", "/admin/agencies", adm2.token).then((r) => r.body.agencies.find((a: any) => a.owner.userId === pick.id));
+    expect((await pickCo()).team).toBeNull();
+    expect((await api("POST", `/team/${pick.id}/move`, approver.token, { to: sa.handle })).body).toEqual({ userId: pick.id, under: sa.id });
+    expect((await api("GET", "/team/all", approver.token)).body.members.find((m: any) => m.userId === pick.id)).toMatchObject({ role: "AGENCY", under: { userId: sa.id } });
+    expect((await pickCo()).team).toMatchObject({ leader: { publicId: expect.any(Number), role: "SUPER_ADMIN" } });
+    expect((await api("POST", `/team/${nobody.id}/move`, approver.token, { to: sa.handle })).body.error.code).toBe("NOT_IN_TEAM"); // no agency, not in the team
   });
 });
 

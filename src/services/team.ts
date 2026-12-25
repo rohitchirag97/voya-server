@@ -185,9 +185,15 @@ export async function everyone() {
 
 // Move a member (and everyone under them) under someone else: an approved member whose role may add theirs, or
 // nobody (null: directly under VoyaLive). Not under themselves or anyone in their own branch.
-export async function move(memberId: string, to: User | null) {
-  const m = await memberOf(memberId);
-  if (!m) throw new AppError("NOT_IN_TEAM", 404, "They're not in the team");
+// An agency owner who isn't in the team (agency made on the panel's Agencies page) joins it as that agency here, so the
+// agency can be put under a BD, Admin or Super Admin and they earn its commission.
+export async function move(memberId: string, to: User | null, actor?: User) {
+  let m = await memberOf(memberId);
+  if (!m) {
+    const [own] = await db.select({ name: agencies.name }).from(agencies).where(and(eq(agencies.ownerId, memberId), ne(agencies.status, "CLOSED")));
+    if (!own || !actor) throw new AppError("NOT_IN_TEAM", 404, "They're not in the team");
+    m = { userId: memberId, role: "AGENCY", status: "APPROVED", parentId: null, agencyName: own.name } as NonNullable<typeof m>;
+  }
   if (to) {
     const p = await memberOf(to.id);
     if (!p || p.status !== "APPROVED") throw new AppError("NOT_IN_TEAM", 409, "The new leader must be an approved team member");
@@ -197,7 +203,10 @@ export async function move(memberId: string, to: User | null) {
       up = (await memberOf(up))?.parentId ?? null;
     }
   }
-  await db.update(teamMembers).set({ parentId: to?.id ?? null }).where(eq(teamMembers.userId, memberId));
+  await db
+    .insert(teamMembers)
+    .values({ userId: memberId, role: "AGENCY", status: "APPROVED", parentId: to?.id ?? null, agencyName: m.agencyName, addedBy: actor?.id ?? memberId })
+    .onConflictDoUpdate({ target: teamMembers.userId, set: { parentId: to?.id ?? null } });
   return { userId: memberId, under: to?.id ?? null };
 }
 
