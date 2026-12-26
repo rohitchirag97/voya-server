@@ -51,6 +51,11 @@
   @keyframes beat { 50% { transform: scale(1.08); } }
   .rebet { flex: none; width: 86px; height: 50px; border-radius: 10px; font-size: 17px; color: #e8e8e8; background: linear-gradient(180deg, #8a8a8a, #555); box-shadow: inset 0 1px 0 rgba(255,255,255,.35), 0 3px 6px rgba(0,0,0,.5); }
   .lions .rebet { width: 70px; height: 44px; font-size: 15px; }
+  /* Custom amount: a chip you type into. */
+  .chip.custom { background: radial-gradient(circle, #5b5b5b 0 52%, #fff 53% 57%, #5b5b5b 58% 100%); }
+  .chip.custom input { position: relative; width: 78%; border: 0; outline: 0; background: none; color: #fff; font: inherit; font-size: 11px; text-align: center; padding: 0; user-select: text; -moz-appearance: textfield; }
+  .chip.custom input::placeholder { color: #fff; font-size: 15px; }
+  .chip.custom input::-webkit-outer-spin-button, .chip.custom input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
   .rebet:disabled { color: #bbb; opacity: .7; }
 
   /* ---------- Lion · Leopard · Tiger ---------- */
@@ -89,7 +94,7 @@
   .me .coins { display: flex; align-items: center; gap: 4px; height: 20px; padding: 0 3px 0 6px; border-radius: 10px; background: rgba(0,0,0,.5); font-size: 11px; }
   .me .coins .plus { width: 16px; height: 16px; border-radius: 4px; background: #ff8a1c; color: #fff; display: grid; place-items: center; font-size: 13px; line-height: 1; }
   .lions .chips { flex: 1; display: flex; justify-content: space-around; align-items: center; }
-  .lions .chips .chip { width: 48px; height: 48px; font-size: 12px; transition: transform .15s, filter .15s; }
+  .lions .chips .chip { width: 44px; height: 44px; font-size: 11px; transition: transform .15s, filter .15s; }
   .lions .chips .chip[aria-pressed="true"] { transform: scale(1.12); filter: drop-shadow(0 0 8px #9cff6a) drop-shadow(0 0 4px #fff); }
 
   /* ---------- Teen Patti ---------- */
@@ -124,14 +129,14 @@
   .slot .letter { position: absolute; bottom: 4px; left: 50%; transform: translateX(-50%); font-size: 40px; font-weight: 900; color: rgba(0,0,0,.18); pointer-events: none; }
   .slot .pile { flex: 1; width: 100%; }
   .slot .rankTag { top: 130px; }
-  .tp-dock { display: flex; align-items: center; gap: 8px; padding: 10px 2px 0; }
-  .bal { display: flex; align-items: center; gap: 6px; height: 34px; padding: 0 12px 0 4px; border-radius: 17px; background: rgba(80,30,10,.75); font-size: 13px; min-width: 88px; }
-  .bal .coin { width: 26px; height: 26px; border-radius: 50%; background: radial-gradient(circle at 40% 35%, #fff3b0, #f2a93b 60%, #b46c12); box-shadow: inset 0 0 0 2px #ffd66b; flex: none; }
+  .tp-dock { display: flex; align-items: center; gap: 4px; padding: 10px 2px 0; }
+  .bal { display: flex; align-items: center; gap: 6px; height: 34px; padding: 0 8px 0 4px; border-radius: 17px; background: rgba(80,30,10,.75); font-size: 12px; flex: none; }
+  .bal .coin { width: 22px; height: 22px; border-radius: 50%; background: radial-gradient(circle at 40% 35%, #fff3b0, #f2a93b 60%, #b46c12); box-shadow: inset 0 0 0 2px #ffd66b; flex: none; }
   .tp-dock .chips { flex: 1; position: relative; display: flex; justify-content: space-around; align-items: center; }
   .tp-dock .chips::before { content: ""; position: absolute; left: 4%; right: 4%; bottom: 4px; height: 8px; border-radius: 4px; background: rgba(60,20,6,.6); }
-  .tp-dock .chips .chip { width: 44px; height: 44px; font-size: 12px; transition: transform .15s, filter .15s; }
+  .tp-dock .chips .chip { width: 40px; height: 40px; font-size: 11px; transition: transform .15s, filter .15s; }
   .tp-dock .chips .chip[aria-pressed="true"] { transform: translateY(-8px) scale(1.25); filter: drop-shadow(0 0 8px #ffe04a); }
-  .tp-dock .rebet { width: 84px; height: 42px; border-radius: 21px; font-size: 16px; }
+  .tp-dock .rebet { width: 72px; height: 40px; border-radius: 20px; font-size: 14px; }
 
   /* ---------- sheets ---------- */
   .sheet { position: fixed; inset: 0; z-index: 5; display: flex; align-items: flex-end; background: rgba(0,0,0,.55); opacity: 0; pointer-events: none; transition: opacity .2s; }
@@ -190,7 +195,7 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 const fmt = (n) => n >= 1e6 ? +(n / 1e6).toFixed(1) + 'M' : n >= 1000 ? +(n / 1000).toFixed(1) + 'K' : String(Math.floor(n));
 const num = (n) => Math.floor(n).toLocaleString();
 
-let items = [], CHIPS = [], chip = 0, round = null, offset = 0, myBets = {}, myChips = [[], [], []], lastBets = null, pots = [0, 0, 0], phase = 'idle', me = null, leaders = [], pendingWin = null;
+let items = [], CHIPS = [], chip = 0, round = null, offset = 0, myBets = {}, myChips = [[], [], []], lastBets = null, pots = [0, 0, 0], phase = 'idle', me = null, leaders = [], pendingWin = null, maxBet = 0;
 
 // ---------- markup, per game ----------
 const backCard = '<span class="card"><span class="in"><span class="back"></span></span></span>';
@@ -206,7 +211,8 @@ function cols() {
          <span class="rankTag"></span><span class="pile"></span><span class="mine"></span></button>`).join('');
 }
 function build() {
-  const chipsHtml = CHIPS.map((v, i) => `<button class="chip" style="--c:${CHIP_COLOURS[i % 4]}" aria-pressed="${i === chip}" aria-label="${num(v)} coins"><span>${fmt(v)}</span></button>`).join('');
+  const chipsHtml = CHIPS.map((v, i) => `<button class="chip" style="--c:${CHIP_COLOURS[i % 4]}" aria-pressed="${i === chip}" aria-label="${num(v)} coins"><span>${fmt(v)}</span></button>`).join('')
+    + `<label class="chip custom" aria-pressed="false"><input id="customAmount" type="number" inputmode="numeric" min="1" max="${maxBet}" step="1" placeholder="✎" aria-label="Custom amount, 1 to ${num(maxBet)}"></label>`;
   $('app').innerHTML = TP ? `
     <div class="tp-head"><button class="back" id="exit" aria-label="Leave game">${ic('i-back')}</button><h1>Teen Patti</h1></div>
     <div class="tp-row">
@@ -248,7 +254,9 @@ function build() {
   $('app').querySelectorAll('img[data-emo]').forEach((im) => im.onerror = () => { im.outerHTML = `<span class="emo">${im.dataset.emo}</span>`; });
   $('app').querySelectorAll('img[data-drawn]').forEach((im) => im.onerror = () => { im.outerHTML = '<span class="drawn"></span>'; });
   items.forEach((_, i) => { $('col' + i).onclick = () => bet(i); });
-  [...$('chips').children].forEach((b, i) => b.onclick = () => { chip = i; [...$('chips').children].forEach((x, k) => x.setAttribute('aria-pressed', k === i)); sound.tick(); });
+  const pick = (i) => { chip = i; [...$('chips').children].forEach((x, k) => x.setAttribute('aria-pressed', k === i)); sound.tick(); };
+  [...$('chips').children].forEach((b, i) => { if (i < CHIPS.length) b.onclick = () => pick(i); });
+  $('customAmount').addEventListener('focus', () => pick(CHIPS.length));
   $('repeat').onclick = async () => { for (const [i, a] of Object.entries(lastBets ?? {})) await bet(Number(i), a); };
   $('openPlayers').onclick = () => openBoard('day');
   if (!TP) { $('openHist').onclick = () => openBoard('hist'); $('plus').onclick = () => post('recharge'); }
@@ -282,8 +290,8 @@ function renderPile(i) {
   const others = TP ? Math.min(24, Math.ceil(Math.max(0, (pots[i] ?? 0) - (myBets[i] ?? 0)) / CHIPS[0])) : 0;
   const list = [...Array(others).fill(CHIPS[0]), ...myChips[i]].slice(-40);
   pile.innerHTML = list.map((v, k) => {
-    const ci = Math.max(0, CHIPS.indexOf(v));
-    return `<span class="chip" style="--c:${CHIP_COLOURS[ci % 4]};left:${Math.round(spot(i, k) * Math.max(0, w - 30))}px;top:${Math.round(spot(i + 5, k) * Math.max(0, h - 30))}px"><span>${fmt(v)}</span></span>`;
+    const ci = CHIPS.indexOf(v);
+    return `<span class="chip" style="--c:${ci < 0 ? '#5b5b5b' : CHIP_COLOURS[ci % 4]};left:${Math.round(spot(i, k) * Math.max(0, w - 30))}px;top:${Math.round(spot(i + 5, k) * Math.max(0, h - 30))}px"><span>${fmt(v)}</span></span>`;
   }).join('');
 }
 function renderBets() {
@@ -321,8 +329,17 @@ setInterval(() => {
   if (left === 0) { phase = 'deal'; $('phase').textContent = 'Dealing'; $('timer').textContent = '·'; $('clock').classList.remove('hurry'); renderBets(); }
 }, 200);
 
-async function bet(i, amount = CHIPS[chip]) {
+// The amount to bet, or null (with a toast) when the custom field is not a valid whole number.
+function betAmount() {
+  if (chip < CHIPS.length) return CHIPS[chip];
+  const v = Number($('customAmount').value);
+  if (!Number.isInteger(v) || v < 1 || v > maxBet) { toast(`Enter a whole number from 1 to ${num(maxBet)}`); return null; }
+  return v;
+}
+async function bet(i, fixed) {
   if (phase !== 'bet' || !round) return toast(phase === 'idle' ? 'Waiting for the next round' : 'Betting is closed');
+  const amount = fixed ?? betAmount();
+  if (amount === null) return;
   const r = await socket.timeout(8000).emitWithAck('greedy:bet', { roundId: round.roundId, item: i, amount }).catch(() => null);
   if (!r?.ok) return toast(r?.error?.code === 'INSUFFICIENT_COINS' ? 'Not enough coins' : r?.error?.message ?? 'Bet failed');
   myBets[i] = r.data.itemTotal; myChips[i].push(amount); $('balance').textContent = num(r.data.balance); renderBets(); sound.coin();
@@ -411,7 +428,7 @@ socket.on('connect', async () => {
   const r = await socket.timeout(8000).emitWithAck('greedy:join', { game: GAME }).catch(() => null);
   if (!r?.ok) return toast(r?.error?.message ?? 'Could not open the game', 3000);
   const s = r.data;
-  items = s.items; CHIPS = s.chips; me = s.me;
+  items = s.items; CHIPS = s.chips; me = s.me; maxBet = s.maxBet;
   build(); renderHelp(); renderTop(); loadTop();
   $('balance').textContent = num(s.balance);
   if (!TP && s.profile?.avatarUrl) $('myPic').src = s.profile.avatarUrl;
