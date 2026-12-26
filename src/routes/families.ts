@@ -57,10 +57,10 @@ familyRoutes.post("/families/:id/requests/:userId", async (c) => {
 familyRoutes.post("/families/:id/handover", async (c) => c.json(await families.handover(c.get("user"), id(c), (await json(c, z.object({ userId: schemas.uuid }))).userId)));
 familyRoutes.get("/families/:id/messages", async (c) => c.json({ messages: await families.messages(c.get("user").id, id(c), Number(c.req.query("after")) || undefined) }));
 familyRoutes.post("/families/:id/messages", async (c) => {
-  const { body } = await json(c, z.object({ body: z.string().trim().min(1).max(300) }));
+  const { body, mentions, all } = await json(c, z.object({ body: z.string().trim().min(1).max(300), mentions: z.array(schemas.uuid).max(20).default([]), all: z.boolean().default(false) }));
   await families.canPost(c.get("user"), id(c));
   await assertClean(c.get("user"), "FAMILY_CHAT", body);
-  return c.json(await families.postMessage(c.get("user"), id(c), { body }));
+  return c.json(await families.postMessage(c.get("user"), id(c), { body }, { mentions, all }));
 });
 // A photo or a voice message (M4A up to a minute, with its length), as in DMs.
 familyRoutes.post("/families/:id/messages/image", async (c) => {

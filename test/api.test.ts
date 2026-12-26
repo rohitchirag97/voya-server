@@ -4137,6 +4137,15 @@ describe("Families", () => {
     expect((await api("POST", `/families/${fid}/messages`, owner.token, { body: "  " })).status).toBe(400);
     expect((await api("GET", `/families/${fid}/messages`, out.token)).status).toBe(403);
     expect((await api("POST", `/families/${fid}/messages`, out.token, { body: "let me in" })).status).toBe(403);
+    // @mentions: only members whose @name is in the text count (not outsiders, not the sender); @All is for the owner, co-owners and admins.
+    const memName = all[1].sender.displayName, ownerName = all[0].sender.displayName;
+    await api("POST", `/families/${fid}/messages`, owner.token, { body: `hey @${memName}`, mentions: [mem.id, out.id, owner.id] });
+    await api("POST", `/families/${fid}/messages`, owner.token, { body: "no name here", mentions: [mem.id] });
+    expect((await api("POST", `/families/${fid}/messages`, owner.token, { body: "@All meeting tonight", all: true })).status).toBe(200);
+    expect((await api("POST", `/families/${fid}/messages`, mem.token, { body: "@All look", all: true })).status).toBe(403);
+    await api("POST", `/families/${fid}/messages`, mem.token, { body: `ok @${ownerName}`, mentions: [owner.id] });
+    const tagged = (await api("GET", `/families/${fid}/messages`, mem.token)).body.messages.slice(-4);
+    expect(tagged.map((m: any) => [m.mentions, m.mentionAll])).toEqual([[[mem.id], false], [[], false], [[], true], [[owner.id], false]]);
     // A photo, as in DMs.
     const form = new FormData();
     form.append("file", new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, ...new Array(64).fill(0)])], "p.png", { type: "image/png" }));

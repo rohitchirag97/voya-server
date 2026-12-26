@@ -185,7 +185,7 @@ export async function answerRequest(user: User, familyId: string, userId: string
 export async function messages(viewerId: string, familyId: string, after?: number) {
   if (!(await roleIn(familyId, viewerId))) throw new AppError("NOT_IN_FAMILY", 403, "Only family members can see the chat");
   const rows = await db
-    .select({ id: familyMessages.id, body: familyMessages.body, imageUrl: familyMessages.imageUrl, audioUrl: familyMessages.audioUrl, audioMs: familyMessages.audioMs, createdAt: familyMessages.createdAt, sender: userSummary })
+    .select({ id: familyMessages.id, body: familyMessages.body, imageUrl: familyMessages.imageUrl, audioUrl: familyMessages.audioUrl, audioMs: familyMessages.audioMs, mentions: familyMessages.mentions, mentionAll: familyMessages.mentionAll, createdAt: familyMessages.createdAt, sender: userSummary })
     .from(familyMessages)
     .innerJoin(users, eq(users.id, familyMessages.userId))
     .where(and(eq(familyMessages.familyId, familyId), after ? sql`${familyMessages.id} > ${after}` : undefined))
@@ -201,18 +201,29 @@ export async function canPost(user: User, familyId: string) {
 }
 
 // Saves a message (after canPost) and pushes it to every member's phone ("family:msg": the open chat shows it, a
-// backgrounded app notifies).
-export async function postMessage(user: User, familyId: string, m: { body: string; imageUrl?: string; audioUrl?: string; audioMs?: number }) {
-  const [row] = await db.insert(familyMessages).values({ familyId, userId: user.id, ...m }).returning();
+// backgrounded app notifies). Tagged members (@name, or everyone with @All) get a "mentioned you" notification instead.
+export async function postMessage(
+  user: User,
+  familyId: string,
+  m: { body: string; imageUrl?: string; audioUrl?: string; audioMs?: number },
+  tag: { mentions: string[]; all: boolean } = { mentions: [], all: false },
+) {
   const [[f], members] = await Promise.all([
     db.select({ name: families.name }).from(families).where(eq(families.id, familyId)),
-    db.select({ userId: familyMembers.userId }).from(familyMembers).where(eq(familyMembers.familyId, familyId)),
+    db.select({ userId: familyMembers.userId, role: familyMembers.role, name: users.displayName }).from(familyMembers).innerJoin(users, eq(users.id, familyMembers.userId)).where(eq(familyMembers.familyId, familyId)),
   ]);
+  const myRole = members.find((x) => x.userId === user.id)?.role;
+  if (tag.all && myRole === "MEMBER") throw new AppError("NOT_FAMILY_ADMIN", 403, "Only the owner, co-owners and admins can mention everyone");
+  const mentionAll = tag.all && m.body.includes("@All");
+  // Only real members whose @name is in the text count; never the sender.
+  const mentions = members.filter((x) => tag.mentions.includes(x.userId) && x.userId !== user.id && x.name && m.body.includes(`@${x.name}`)).map((x) => x.userId);
+  const [row] = await db.insert(familyMessages).values({ familyId, userId: user.id, ...m, mentions, mentionAll }).returning();
   io.to(members.map((x) => userChannel(x.userId))).emit("family:msg", { familyId, familyName: f?.name, id: row!.id, senderId: user.id, senderName: user.displayName, body: row!.body });
-  sendPush(
-    members.map((x) => x.userId).filter((id) => id !== user.id),
-    { kind: "family", tag: `family:${familyId}`, title: f?.name ?? "Family chat", body: `${user.displayName ?? "Someone"}: ${m.imageUrl ? "📷 Photo" : m.audioUrl ? "🎤 Voice message" : row!.body}` },
-  );
+  const others = members.map((x) => x.userId).filter((id) => id !== user.id);
+  const tagged = new Set(mentionAll ? others : mentions);
+  const who = user.displayName ?? "Someone";
+  sendPush(others.filter((id) => !tagged.has(id)), { kind: "family", tag: `family:${familyId}`, title: f?.name ?? "Family chat", body: `${who}: ${m.imageUrl ? "📷 Photo" : m.audioUrl ? "🎤 Voice message" : row!.body}` });
+  if (tagged.size) sendPush([...tagged], { kind: "family", tag: `family-mention:${familyId}:${row!.id}`, title: `${who} mentioned you in ${f?.name ?? "your family"}`, body: row!.body });
   return { id: row!.id };
 }
 

@@ -1051,6 +1051,8 @@ export const familyMessages = pgTable(
     imageUrl: text("image_url"),
     audioUrl: text("audio_url"),
     audioMs: integer("audio_ms"),
+    mentions: jsonb("mentions").$type<string[]>().notNull().default([]), // members tagged with @name in the body
+    mentionAll: boolean("mention_all").notNull().default(false), // @All: owner, co-owners and admins only
     createdAt: ts("created_at").notNull().defaultNow(),
   },
   (t) => [index("family_messages_family").on(t.familyId, t.id)],
