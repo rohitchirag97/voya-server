@@ -38,7 +38,18 @@
   /* Tablets: keep the game a phone-width column. */
   body > header, body > .recent, body > .stage, body > .dock { width: 100%; max-width: 640px; margin-inline: auto; position: relative; z-index: 1; }
 
-  .jungle .bg-galaxy, .galaxy .bg-jungle { display: none; }
+  .jungle .bg-galaxy, .galaxy .bg-jungle, .food .bg-jungle { display: none; }
+  /* Food: the jungle board on a warm kitchen-at-night backdrop. */
+  .food { --bg-grad: radial-gradient(90% 55% at 50% 40%, #6b2d14 0%, #3a1609 55%, #1a0904 100%);
+    --disc: radial-gradient(circle at 50% 32%, rgba(150,70,32,.95), rgba(40,14,6,.96) 72%); --hub: radial-gradient(circle at 50% 35%, rgba(92,38,16,.95), rgba(26,9,4,.97));
+    --small: rgba(120,220,110,.55); --big: rgba(255,170,70,.6); --pill: #2a0f06; --card: linear-gradient(180deg, #3a170a, #200b05); --panel-bg: linear-gradient(180deg, #3a1609, #160703 40%); --toast: #3a170a; --scrim: rgba(14,5,2,.6); }
+  .food .bg-food { position: fixed; inset: 0; z-index: 0; pointer-events: none; background: url(food/bg.webp) center / cover no-repeat; opacity: .85; }
+  .art.emoji { display: grid; place-items: center; font-size: 2.1em; line-height: 1; }
+  /* Food: today's profit and the connection, beside the coins. */
+  .profit { height: 34px; padding: 0 10px; border-radius: 17px; display: flex; align-items: center; gap: 4px; background: var(--glass); border: 1px solid var(--hair); font-weight: 700; font-size: 12.5px; }
+  .profit .micro { letter-spacing: .04em; text-transform: none; font-size: 10.5px; }
+  .profit.up b { color: #7be38a; } .profit.down b { color: #ff8a7a; }
+  .ping { font-size: 11px; font-weight: 700; color: #7be38a; } .ping.slow { color: #ffc95e; } .ping.bad { color: #ff7a6a; }
   /* Galaxy backdrop: nebula glow, a starfield (filled in by script), a big planet rising from one corner. */
   .nebula { position: fixed; inset: 0; pointer-events: none; z-index: 0;
             background: radial-gradient(45% 30% at 20% 22%, rgba(122,92,255,.22), transparent 70%), radial-gradient(40% 28% at 85% 70%, rgba(40,190,220,.14), transparent 70%), radial-gradient(60% 40% at 50% 42%, rgba(233,196,124,.06), transparent 70%); }
@@ -312,6 +323,70 @@
 
   .toast { position: fixed; z-index: 6; left: 50%; bottom: 54px; transform: translate(-50%, 6px); background: var(--toast); border: 1px solid var(--hair-2); padding: 9px 14px; border-radius: 12px; opacity: 0; transition: opacity .2s, transform .2s; pointer-events: none; max-width: calc(100% - 32px); text-align: center; font-size: 13px; box-shadow: 0 10px 30px rgba(0,0,0,.45); }
   .toast.show { opacity: 1; transform: translate(-50%, 0); }
+
+  /* ---------- Food: Ferris-wheel board. Layout follows the user's reference; art and names are ours. ---------- */
+  .counter, .band, .bigwin, .roundLbl { display: none; }
+  .food > .stage { order: 1; } .food > .counter { order: 2; } .food > .band { order: 3; } .food > .recent { order: 4; } .food > .bigwin { order: 5; }
+  .food .roundLbl { display: block; font-size: 13px; font-weight: 800; color: #fff; text-shadow: 0 1px 2px #000; }
+  .food .ping { padding: 3px 8px; border-radius: 10px; background: rgba(0,0,0,.45); }
+  .food .stage { --side: 56px; }
+  .food .side { gap: 8px; justify-content: center; display: flex !important; flex-direction: column !important; }
+  /* Beats the portrait container query: buttons left, chips right, the wheel (plus legs) in between. */
+  .food .stage-in { display: flex !important; align-items: center; justify-content: center; position: relative; }
+  .food .side { position: absolute; top: 50%; transform: translateY(-50%); z-index: 30; }
+  .food #sideA { left: 0; } .food #sideB { right: 0; }
+  .food .arena { width: min(100cqh - 50px, 100cqw - 96px) !important; margin-bottom: 36px; }
+  .food #sideA .ghost { width: 42px; height: 42px; border-radius: 11px; display: grid; place-items: center; color: #5a2a00; background: linear-gradient(180deg, #ffd45e, #f29a1c); border: 2px solid rgba(255,255,255,.55); box-shadow: 0 3px 0 #b8650c, 0 4px 8px rgba(0,0,0,.3); }
+  .food #sideA .ghost[hidden] { display: none; }
+  .food #sideA .ghost svg.i { width: 20px; height: 20px; stroke-width: 2.2; }
+  .food .dock { display: flex; flex-direction: column; gap: 7px; padding: 0; background: none; border: 0; backdrop-filter: none; width: auto; }
+  .food .dock .seg { width: 46px; height: 50px; border-radius: 11px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; background: #fff; color: #5a2a00; font-weight: 800; font-size: 12px; box-shadow: 0 3px 0 #d9b98a, 0 4px 8px rgba(0,0,0,.25); }
+  .food .dock .seg::before { content: ""; width: 22px; height: 22px; border-radius: 50%; background: radial-gradient(circle at 40% 35%, #fff3b0, #f2a93b 60%, #b46c12); box-shadow: inset 0 0 0 2px #ffd66b; }
+  .food .dock .seg[aria-pressed="true"] { background: #e8342c; color: #fff; box-shadow: 0 3px 0 #9b1712, 0 0 14px rgba(255,80,60,.7); }
+  .food .dock .seg.custom { padding: 0 3px; }
+  .food .dock .seg.custom::before { content: "✎"; width: auto; height: auto; background: none; box-shadow: none; font-size: 15px; line-height: 1; }
+  .food .dock .seg.custom input { font-size: 11px; font-weight: 800; color: inherit; }
+  .food .dock .seg.custom input::placeholder { color: #a07a50; font-size: 10px; }
+  .food .dock .seg.custom[aria-pressed="true"] input::placeholder { color: #ffd9d0; }
+  .food .track { display: none; }
+  .food .arena { overflow: visible; }
+  .food .wheel { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
+  .food .wheel .rim { fill: none; stroke: #2f7de0; stroke-width: 2.4; }
+  .food .wheel .rim2 { fill: none; stroke: #9fd0ff; stroke-width: 1; stroke-dasharray: 1.5 2.2; }
+  .food .wheel line { stroke: #2f7de0; stroke-width: 1.6; }
+  .food .wheel .leg { fill: #2f6fd0; stroke: #1d4f9a; stroke-width: .8; }
+  .food .spot { width: 23%; }
+  .food .spot .disc { border-radius: 50%; border: 4px solid #2f7de0; background: linear-gradient(180deg, #fff 0 60%, #cfeaff 60%); box-shadow: 0 4px 8px rgba(0,0,0,.35); place-items: start center; overflow: hidden; }
+  .food .spot.big .disc { border-color: #2f7de0; }
+  .food .spot .art.pic { width: 62%; height: 62%; margin-top: 5%; }
+  .food .spot .art.emoji { font-size: 1.5em; margin-top: 10%; }
+  .food .spot .mine { top: auto; bottom: 6%; background: none; box-shadow: none; color: #1d4f9a; font-size: 10.5px; font-weight: 800; padding: 0; }
+  .food .spot .mine.won { background: none; color: #0f8a3a; }
+  .food .spot .mult { bottom: -9px; background: #e8342c; border: 1.5px solid #fff; color: #fff; font-weight: 800; }
+  .food .spot .mult.high { color: #ffe04a; border-color: #ffe04a; }
+  .food .spot.lit .disc { border-color: #ffd34a; box-shadow: 0 0 0 4px rgba(255,211,74,.45), 0 0 24px #ffd34a; }
+  .food .arena.closed .disc { opacity: .75; }
+  .food .hub { width: 30%; background: radial-gradient(circle at 50% 35%, #ff5a4a, #c4161c); border: 3px dotted #fff; box-shadow: 0 0 0 4px #c4161c, 0 6px 12px rgba(0,0,0,.4); }
+  .food .hub svg, .food .hub .mybet { display: none; }
+  .food .hub .big { font-weight: 900; color: #fff; }
+  .food .hub .small { color: #ffe3c0; letter-spacing: .02em; text-transform: none; }
+  .food .counter { display: grid; grid-template-columns: 1.1fr 1fr 1fr 1.1fr; gap: 6px; align-items: center; width: 100%; max-width: 640px; margin-inline: auto; padding: 8px; border-radius: 14px; position: relative; z-index: 1; background: linear-gradient(180deg, #4aa3ff, #2f6fd0); border: 2px solid #1d4f9a; }
+  .food .dome { display: flex; flex-direction: column; align-items: center; text-align: center; font-size: 10px; line-height: 1.15; color: #e8f4ff; }
+  .food .dome .art { width: 34px; height: 34px; } .food .dome b { font-size: 11px; color: #fff; }
+  .food .box { border-radius: 10px; background: #fff; color: #1d4f9a; text-align: center; padding: 6px 4px; }
+  .food .box span { display: block; font-size: 10.5px; color: #6b7d99; } .food .box b { font-size: 15px; }
+  .food .band { display: flex; align-items: center; gap: 6px; width: 100%; max-width: 640px; margin-inline: auto; padding: 6px 8px; border-radius: 14px; position: relative; z-index: 1; background: linear-gradient(180deg, #e8342c, #b81c18); }
+  .food .band .balance, .food .band .profit { background: rgba(0,0,0,.28); border-color: rgba(255,255,255,.2); }
+  .food .band .spacer { flex: 1; }
+  .food .band .repeat { height: 34px; padding: 0 16px; border: 0; border-radius: 17px; font-weight: 800; color: #eee; background: linear-gradient(180deg, #9a9a9a, #5e5e5e); }
+  .food .recent { background: linear-gradient(180deg, #e8342c, #b81c18); border: 0; }
+  .food .recent::before { content: "Result"; font-size: 11px; font-weight: 800; color: #ffe3c0; }
+  .food .strip span { background: #fff; border-radius: 50%; width: 34px; height: 34px; }
+  .food .strip span:first-child::after { content: "NEW"; width: auto; height: auto; margin: 0; left: 50%; bottom: -3px; transform: translateX(-50%); padding: 0 3px; border-radius: 4px; background: #ffd34a; color: #7a2a00; font-size: 8px; font-weight: 900; }
+  .food .bigwin { display: flex; align-items: center; gap: 8px; width: 100%; max-width: 640px; margin-inline: auto; padding: 6px 10px; border: 0; border-radius: 14px; position: relative; z-index: 1; background: #fff; color: #5a2a00; text-align: left; }
+  .food .bigwin .av { width: 30px; height: 30px; border-radius: 50%; background: #f0c7a0 center / cover; flex: none; }
+  .food .bigwin .nm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 700; }
+  .food .bigwin b { color: #e07a00; }
 </style>
 </head>
 <body>
@@ -321,6 +396,7 @@
     <svg class="stars" id="stars" preserveAspectRatio="none"></svg>
     <div class="giant"></div>
   </div>
+  <div class="bg-food" aria-hidden="true"></div>
   <div class="bg-jungle">
   <!-- Jungle backdrop: foliage pinned to each corner (so it frames phones and wide tablets alike), light in the middle. -->
   <svg width="0" height="0" style="position:absolute" aria-hidden="true">
@@ -609,7 +685,10 @@
   <!-- One row: balance, recent results, actions. -->
   <header>
     <div class="balance" aria-label="Your coins"><svg class="i"><use href="#i-coin"/></svg><span id="balance">–</span></div>
+    <div class="profit" id="profit" hidden aria-label="Today's profit"><span class="micro">Today</span><b id="profitNum">0</b></div>
+    <span class="roundLbl" id="roundLbl" aria-live="off"></span>
     <span class="spacer"></span>
+    <span class="ping" id="ping" hidden aria-label="Connection speed"></span>
     <button class="ghost" id="openHelp" aria-label="How to play"><svg class="i"><use href="#i-help"/></svg></button>
     <button class="ghost" id="soundBtn" aria-label="Sound" aria-pressed="true"><svg class="i"><use href="#i-sound" id="soundIcon"/></svg></button>
     <button class="ghost" id="openTrophies" aria-label="Winners: today and this month"><svg class="i"><use href="#i-trophy"/></svg></button>
@@ -633,6 +712,9 @@
     </div>
   </div>
   <div class="dock" id="dock" role="group" aria-label="Bet amount"></div>
+  <div class="counter"><div class="dome" id="domeA"></div><div class="box"><span>Total</span><b id="potTotal">0</b></div><div class="box"><span>Mine</span><b id="mineTotal">0</b></div><div class="dome" id="domeB"></div></div>
+  <div class="band" id="band"><span class="spacer"></span><button class="repeat" id="repeatBtn">Repeat</button></div>
+  <button class="bigwin" id="bigWin" aria-label="Big winner. Open winners"><span aria-hidden="true">👑</span><span class="av" id="bwPic"></span><span class="nm" id="bwName">Big Winner</span><b id="bwAmt"></b><span aria-hidden="true">›</span></button>
 
   <div class="result" id="result" role="status" aria-live="polite">
     <div class="card">
@@ -709,10 +791,13 @@ const RING_ITEMS = [0, 1, 2, 3, 4, 5, 6, 7];
 const RESULT_MS = 6500; // how long the round result card stays up (the next round starts ~10s after the result)
 const $ = (id) => document.getElementById(id);
 // Which game this page is: the app opens /games/greedy/?game=galaxy (default jungle). Everything themed hangs off this.
-const GAME = new URLSearchParams(location.search).get('game') === 'galaxy' ? 'galaxy' : 'jungle';
-const NOUN = GAME === 'galaxy' ? 'planet' : 'animal';
-document.body.classList.add(GAME);
-document.title = GAME === 'galaxy' ? 'Greedy Galaxy' : 'Greedy Jungle';
+// Food plays on the jungle board (its own rounds, art and colours), so it carries both classes; LOOK = the board's look.
+const Q = new URLSearchParams(location.search).get('game');
+const GAME = Q === 'galaxy' ? 'galaxy' : Q === 'food' ? 'food' : 'jungle';
+const LOOK = GAME === 'food' ? 'jungle' : GAME;
+const NOUN = { galaxy: 'planet', food: 'dish', jungle: 'animal' }[GAME];
+document.body.classList.add(LOOK, GAME);
+document.title = { galaxy: 'Greedy Galaxy', food: 'Greedy Food', jungle: 'Greedy Jungle' }[GAME];
 
 let outcomes = [], items = [], CHIPS = [], chip = 0, round = null, offset = 0, myBets = {}, phase = 'idle', tiles = {}, me = null, maxBet = 0;
 let recent = [], pendingWin = null, nextAt = 0;
@@ -734,8 +819,13 @@ const num = (n) => n.toLocaleString();
 // Built-in SVG art for an outcome id (0–7 items, 8/9 the specials); same on every device, unlike emoji. a- = animals, p- = planets.
 // Jungle animals 0–7 are painted pictures (animals/*.webp); the specials and the galaxy planets stay SVG.
 const ANIMAL_ART = ['rabbit', 'monkey', 'parrot', 'turtle', 'zebra', 'elephant', 'rhino', 'lion'];
+// Food: painted plates from food/*.webp; until a picture exists (or if it fails) its emoji shows instead.
+const FOOD_ART = ['strawberry', 'mango', 'donut', 'cupcake', 'fries', 'burger', 'sushi', 'cake', 'icecream', 'pizza'];
+const FOOD_EMOJI = ['🍓', '🥭', '🍩', '🧁', '🍟', '🍔', '🍣', '🍰', '🍨', '🍕'];
 const art = (id) =>
-  GAME !== 'galaxy' && ANIMAL_ART[id]
+  GAME === 'food'
+    ? `<img class="art pic" src="food/${FOOD_ART[id]}.webp" alt="" draggable="false" onerror="this.outerHTML='<span class=&quot;art emoji&quot;>${FOOD_EMOJI[id]}</span>'">`
+    : GAME !== 'galaxy' && ANIMAL_ART[id]
     ? `<img class="art pic" src="animals/${ANIMAL_ART[id]}.webp" alt="" draggable="false">`
     : `<svg class="art" viewBox="0 0 64 64" aria-hidden="true"><use href="#${GAME === 'galaxy' ? 'p' : 'a'}-${id}"/></svg>`;
 const outcomeTitle = (o) => o.special ? o.name : `${o.name} ×${items[o.id].mult}`;
@@ -747,6 +837,7 @@ const RING_LEN = 2 * Math.PI * 47;
 function buildBoard() {
   if (GAME === 'galaxy') return buildOrbit();
   const arena = $('board'); arena.innerHTML = '<div class="track"></div>';
+  if (GAME === 'food') arena.insertAdjacentHTML('afterbegin', wheelSvg());
   RING_ITEMS.forEach((id, i) => {
     const it = items[id];
     const a = (-90 + i * 45) * Math.PI / 180;
@@ -754,7 +845,7 @@ function buildBoard() {
     b.className = 'spot ' + (it.id < 4 ? 'small' : 'big');
     b.style.left = `${50 + 38 * Math.cos(a)}%`; b.style.top = `${50 + 38 * Math.sin(a)}%`;
     b.setAttribute('aria-label', `${it.name}, pays ${it.mult} times`);
-    b.innerHTML = `<span class="disc">${art(it.id)}</span><span class="mult${it.mult >= 25 ? ' high' : ''}">×${it.mult}</span><span class="mine"></span>`;
+    b.innerHTML = `<span class="disc">${art(it.id)}</span><span class="mult${it.mult >= 25 ? ' high' : ''}">${GAME === 'food' ? `${it.mult}X` : `×${it.mult}`}</span><span class="mine"></span>`;
     b.onclick = () => bet(it.id);
     tiles[it.id] = b;
     arena.append(b);
@@ -763,6 +854,8 @@ function buildBoard() {
   hub.innerHTML = `<svg viewBox="0 0 100 100" aria-hidden="true"><circle class="track-c" cx="50" cy="50" r="47"/><circle class="prog" id="prog" cx="50" cy="50" r="47" stroke-dasharray="${RING_LEN}" stroke-dashoffset="0"/></svg><div><div class="big" id="cBig">–</div><div class="micro small" id="cSmall"></div><div class="mybet" id="myTotal"></div></div>`;
   arena.append(hub);
 }
+// Food: the Ferris wheel behind the cars: legs, rims and one spoke per car (cars sit at radius 38, like the ring).
+const wheelSvg = () => `<svg class="wheel" viewBox="0 0 100 100" aria-hidden="true"><path class="leg" d="M46 52 L24 110 L32 110 L50 60 L68 110 L76 110 L54 52 Z"/><circle class="rim" cx="50" cy="50" r="38"/><circle class="rim2" cx="50" cy="50" r="30"/>${RING_ITEMS.map((_, i) => { const a = (-90 + i * 45) * Math.PI / 180; return `<line x1="50" y1="50" x2="${(50 + 38 * Math.cos(a)).toFixed(1)}" y2="${(50 + 38 * Math.sin(a)).toFixed(1)}"/>`; }).join('')}</svg>`;
 // Galaxy: planets on a tilted ellipse, clockwise from the top in RING_ITEMS order (so the comet walks the orbit).
 // Depth: back of the orbit (top) is small and behind, front (bottom) is big and in front.
 function buildOrbit() {
@@ -802,6 +895,7 @@ function renderBets() {
   }
   const total = Object.values(myBets).reduce((s, v) => s + v, 0);
   $('myTotal').textContent = total ? `Bet ${num(total)}` : '';
+  $('mineTotal').textContent = fmt(total);
 }
 
 // ---------- Amount: 4 presets + a custom field, as one segmented control ----------
@@ -843,6 +937,7 @@ function renderRecent() {
 
 // ---------- Rounds ----------
 function startRound(r, serverNow) {
+  $('roundLbl').textContent = GAME === 'food' ? `Round: ${r.number}` : ''; $('potTotal').textContent = '0';
   round = r; offset = new Date(serverNow) - Date.now(); myBets = {}; phase = 'betting';
   $('board').classList.remove('closed');
   for (const t of Object.values(tiles)) t.classList.remove('lit', 'win', 'special');
@@ -967,13 +1062,13 @@ setInterval(() => {
   const msLeft = new Date(round.betEndsAt) - (Date.now() + offset);
   if (phase === 'betting' && msLeft <= 0) { phase = 'closed'; $('board').classList.add('closed'); }
   $('center').classList.toggle('hurry', phase === 'betting' && msLeft <= 5000);
-  if (phase === 'betting') setCenter(String(Math.ceil(msLeft / 1000)), 'Place bets', Math.min(1, msLeft / 30000));
+  if (phase === 'betting') setCenter(String(Math.ceil(msLeft / 1000)), GAME === 'food' ? 'Select Time' : 'Place bets', Math.min(1, msLeft / 30000));
   else setCenter('·', 'Drawing', 0);
 }, 200);
 
-async function bet(item) {
+async function bet(item, fixed) {
   if (phase !== 'betting') return toast('Bets are closed. Next round starts shortly');
-  const amount = betAmount();
+  const amount = fixed ?? betAmount();
   if (amount === null) return;
   try {
     // Never retried automatically: a timed-out bet may still have gone through.
@@ -1245,7 +1340,7 @@ if (window.ReactNativeWebView) {
 
 // ---------- Legends beside / under the circle ----------
 function renderLegends() {
-  for (const [el, o] of [[$('sideA'), outcomes[8]], [$('sideB'), outcomes[9]]]) {
+  for (const [el, o] of GAME === 'food' ? [[$('domeA'), outcomes[8]], [$('domeB'), outcomes[9]]] : [[$('sideA'), outcomes[8]], [$('sideB'), outcomes[9]]]) {
     const words = o.blurb.toLowerCase().split(' '); // "all small animals win" → "all small" / "animals win" on two lines when beside the circle
     el.innerHTML = `${art(o.id)}<b>${o.name}</b><span>${words.slice(0, 2).join(' ')} <br>${words.slice(2).join(' ')}</span>`;
   }
@@ -1254,7 +1349,7 @@ function renderLegends() {
 // ---------- Help page (text follows the game: animals or planets) ----------
 function renderHelp() {
   const small = items.filter((i) => i.mult === 5), big = items.filter((i) => i.mult > 5), top = items[items.length - 1];
-  const step = (n, img, title, text) => `<li class="step"><div class="step-head"><span class="num">${n}</span><h3>${title}</h3></div><p>${text}</p><img src="help/${GAME}/${img}.webp" alt="" loading="lazy" /></li>`;
+  const step = (n, img, title, text) => `<li class="step"><div class="step-head"><span class="num">${n}</span><h3>${title}</h3></div><p>${text}</p><img src="help/${LOOK}/${img}.webp" alt="" loading="lazy" /></li>`;
   $('helpBody').innerHTML = `
     <p class="lead">Every round you have 30 seconds to bet on ${NOUN}s. Then the light spins around the circle and stops on the winner. If you bet on it, you win your bet × its number.</p>
     <ol class="steps">
@@ -1313,8 +1408,10 @@ socket.on('connect', async () => {
   const s = r.data;
   items = s.items; outcomes = s.outcomes; CHIPS = s.chips; me = s.me; maxBet = s.maxBet; recent = s.history;
   buildBoard(); buildDock(); renderRecent(); renderLegends(); renderHelp(); $('balance').textContent = num(s.balance);
+  today = s.today ?? { bet: 0, won: 0 }; renderProfit();
   if (s.round) {
     startRound(s.round, s.serverNow);
+    if (s.pots) $('potTotal').textContent = fmt(s.pots.reduce((a, b) => a + b, 0));
     for (const b of s.myBets) myBets[b.item] = b.amount;
     renderBets();
   } else setCenter('·', 'Next round', 0);
@@ -1322,9 +1419,37 @@ socket.on('connect', async () => {
 socket.on('connect_error', () => { if (items.length) setCenter('·', 'Reconnecting', 0); else toast('Can\'t reach the game. Retrying…'); });
 
 socket.on('greedy:round', (r) => { if (items.length) startRound(r, r.serverNow); });
+
+// Food only: today's profit (what came back minus what you bet, India day) and the ping in ms.
+let today = { bet: 0, won: 0 };
+function renderProfit() {
+  if (GAME !== 'food') return;
+  const p = today.won - today.bet, el = $('profit');
+  el.hidden = false; el.className = 'profit ' + (p > 0 ? 'up' : p < 0 ? 'down' : '');
+  $('profitNum').textContent = (p > 0 ? '+' : p < 0 ? '−' : '') + fmt(Math.abs(p));
+}
+if (GAME === 'food') setInterval(async () => {
+  if (!socket.connected) return;
+  const t = performance.now();
+  const ok = await socket.timeout(3000).emitWithAck('game:ping').catch(() => null);
+  const ms = Math.round(performance.now() - t), el = $('ping');
+  el.hidden = false; el.textContent = ok ? `${ms}ms` : 'offline';
+  el.className = 'ping' + (!ok || ms > 400 ? ' bad' : ms > 150 ? ' slow' : '');
+}, 4000);
 socket.on('greedy:win', (w) => { pendingWin = w; });
+socket.on('greedy:pots', (p) => { if (round && p.roundId === round.roundId) $('potTotal').textContent = fmt(p.pots.reduce((a, b) => a + b, 0)); });
+// Food: the moved controls, Repeat and the Big Winner strip.
+if (GAME === 'food') {
+  for (const id of ['minimizeGame', 'closeGame', 'soundBtn', 'openHelp', 'openHistory', 'openTrophies']) $('sideA').append($(id));
+  $('sideB').append($('dock'));
+  $('band').prepend($('profit')); $('band').prepend(document.querySelector('.balance'));
+  $('repeatBtn').onclick = async () => { for (const [id, a] of Object.entries(lastBets)) await bet(Number(id), a); };
+  $('bigWin').onclick = () => $('openTrophies').click();
+}
 socket.on('greedy:result', async (r) => {
   if (!items.length) return;
+  const w = r.winners?.[0];
+  if (GAME === 'food' && w) { $('bwName').textContent = w.displayName ?? 'Player'; $('bwAmt').textContent = `+${fmt(w.payout)}`; $('bwPic').style.backgroundImage = w.avatarUrl ? `url('${String(w.avatarUrl).replace(/'/g, '%27')}')` : ''; }
   const o = outcomes[r.item];
   await spin(o);
   for (const id of o.wins) tiles[id].classList.add('win', ...(o.special ? ['special'] : []));
@@ -1337,6 +1462,7 @@ socket.on('greedy:result', async (r) => {
   if (mine) $('balance').textContent = num(mine.balance);
   pendingWin = null;
   const myStake = Object.values(myBets).reduce((s, v) => s + v, 0);
+  today.bet += myStake; today.won += mine?.payout ?? 0; renderProfit();
   if (myStake) lastBets = { ...myBets }; // what AUTO repeats when turned on between rounds
   if (panelOpen()) {
     if (mine) toast(`${o.name}! You won +${num(mine.payout)}`);

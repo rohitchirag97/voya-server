@@ -162,6 +162,11 @@ io.on("connection", (socket: Socket) => {
 
   // Greedy mini-game: one global round shared by every room.
   // A socket follows one game at a time; the round id in a bet already says which game it is for.
+  // Round-trip check for the games' ping display: no database, no user load. The ack is the last argument, payload or not.
+  socket.on("game:ping", (...args: unknown[]) => {
+    const ack = args.at(-1);
+    if (typeof ack === "function") ack(1);
+  });
   // The coin games sit behind one admin-panel switch (Feature switches > Games): while it's off nobody can open them or bet. Cash-outs of bets already
   // placed still go through, so turning a game off mid-round never costs anyone their coins.
   handle("greedy:join", async (user, p) => {

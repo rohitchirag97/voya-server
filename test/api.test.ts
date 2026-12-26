@@ -2481,6 +2481,37 @@ describe("greedy game", () => {
     expect(today.data.rows[0]).toMatchObject({ userId: p.id, won: 345 });
   });
 
+  test("Teen Patti: one card per hand shown, shared pot minus 5%, live pots; Lion Leopard Tiger pays ×3", async () => {
+    const { openRound, settleRound, rtp } = await import("../src/services/greedy");
+    for (const r of rtp("lions")) expect(r).toBeCloseTo(1, 6);
+    const [a, b] = [await signup("tpa"), await signup("tpb")];
+    await db.execute(sql`update users set xp = 100000000 where id in (${a.id}, ${b.id})`);
+    const [sa, sb] = [socketFor(a.token), socketFor(b.token)];
+    const round = await openRound("teenpatti");
+    const join = await emit(sa, "greedy:join", { game: "teenpatti" });
+    await emit(sb, "greedy:join", { game: "teenpatti" });
+    expect(join.data).toMatchObject({ cards: "shown", pool: true, pots: [0, 0, 0], today: { bet: 0, won: 0 } });
+    expect(join.data.round.shown).toHaveLength(3);
+    const pots = new Promise<any>((r) => sb.once("greedy:pots", r));
+    await emit(sa, "greedy:bet", { roundId: round.id, item: 0, amount: 100 });
+    expect((await pots).pots).toEqual([100, 0, 0]);
+    await emit(sb, "greedy:bet", { roundId: round.id, item: 1, amount: 200 });
+    expect((await emit(sa, "greedy:bet", { roundId: round.id, item: 3, amount: 10 })).error.code).toBe("VALIDATION_ERROR");
+    const result = await settleRound(round.id, 0);
+    expect(result!.hands!.map((h) => h[0])).toEqual(join.data.round.shown); // the shown cards stayed in their hands
+    expect(result).toMatchObject({ item: 0, winners: [{ userId: a.id, payout: 100 + 190, balance: 1000 + 190 }] });
+    const after = await emit(sa, "greedy:join", { game: "teenpatti" });
+    expect(after.data.today).toEqual({ bet: 100, won: 290 });
+    expect((await emit(sa, "greedy:today", { game: "teenpatti", period: "day" })).data.rows[0]).toMatchObject({ userId: a.id, won: 290 });
+
+    const lr = await openRound("lions");
+    expect((await emit(sa, "greedy:join", { game: "lions" })).data.round.shown).toBeUndefined();
+    await emit(sa, "greedy:bet", { roundId: lr.id, item: 2, amount: 50 });
+    const lres = await settleRound(lr.id, 2);
+    expect(lres).toMatchObject({ game: "lions", item: 2, winners: [{ userId: a.id, payout: 150 }] });
+    expect(new Set(lres!.hands!.flat()).size).toBe(9);
+  });
+
   test("bets debit the wallet, winners are paid once, closed rounds refuse bets", async () => {
     const { openRound, settleRound } = await import("../src/services/greedy");
     const a = await signup("greedya");

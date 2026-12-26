@@ -810,10 +810,11 @@ export const greedyRounds = pgTable(
   "greedy_rounds",
   {
     id: bigserial("id", { mode: "number" }).primaryKey(),
-    game: text("game").notNull().default("jungle"), // which game's loop owns the round: "jungle" | "galaxy" | "fortune" | "derby"; each has its own rounds, history and leaderboard
+    game: text("game").notNull().default("jungle"), // which game's loop owns the round: "jungle" | "galaxy" | "fortune" | "derby" | "food" | "teenpatti" | "lions"; each has its own rounds, history and leaderboard
     number: integer("number").notNull(), // the round number players see: per game, from 1 each India day (id is shared across games and unique)
     betEndsAt: ts("bet_ends_at").notNull(),
     resultItem: integer("result_item"),
+    cards: jsonb("cards").$type<number[][]>(), // card games: the three hands (Teen Patti stores the shown card of each from the start)
     settledAt: ts("settled_at"),
     createdAt: createdAt(),
   },
@@ -832,6 +833,7 @@ export const greedyBets = pgTable(
     userId: uuid("user_id").notNull().references(() => users.id),
     item: integer("item").notNull(),
     amount: integer("amount").notNull(),
+    payout: integer("payout"), // shared-pot games: what this bet paid back (others pay amount × mult)
   },
   (t) => [primaryKey({ columns: [t.roundId, t.userId, t.item] }), check("greedy_bet_positive", sql`${t.amount} > 0`)],
 );

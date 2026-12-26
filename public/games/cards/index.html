@@ -1,0 +1,454 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
+<title>Teen Patti</title>
+<style>
+  /* Two card games, two tables: ?game=lions (green felt, three tall columns, ×3) and ?game=teenpatti (wooden tray,
+     three thrones, one card shown, shared pot). Same rounds engine; the markup is built per game below. */
+  :root { --gold: #ffd36b; --text: #fff; --muted: rgba(255,255,255,.7); --cyan: #2ee6f0; }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; user-select: none; }
+  html, body { margin: 0; height: 100%; overflow: hidden; color: var(--text); font: 700 14px/1.2 Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; font-variant-numeric: tabular-nums; }
+  button { font: inherit; color: inherit; cursor: pointer; border: 0; background: none; padding: 0; }
+  button:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+  [hidden] { display: none !important; }
+  .i { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+  main { position: relative; height: 100%; max-width: 560px; margin: 0 auto; display: flex; flex-direction: column; }
+
+  /* ---------- shared bits ---------- */
+  .card { position: relative; width: 40px; height: 56px; border-radius: 5px; perspective: 400px; flex: none; }
+  .card .in { position: absolute; inset: 0; transition: transform .45s; transform-style: preserve-3d; }
+  .card.up .in { transform: rotateY(180deg); }
+  .card .face, .card .back { position: absolute; inset: 0; border-radius: 5px; backface-visibility: hidden; box-shadow: 0 2px 5px rgba(0,0,0,.45); }
+  .card .back { background: url(art/card-back.webp) center / cover, #7a1b2c; border: 1.5px solid #f4e3c0; }
+  .card .face { transform: rotateY(180deg); background: #fffdf7; color: #1b1b1b; padding: 3px 4px; display: flex; flex-direction: column; font-weight: 900; font-size: 15px; line-height: 1; }
+  .card .face.red { color: #d0263a; }
+  .card .face .s { font-size: 14px; }
+  .card .face .big { margin-top: auto; align-self: flex-end; font-size: 22px; }
+  .chip { position: relative; border-radius: 50%; display: grid; place-items: center; color: #fff; font-weight: 900; text-shadow: 0 1px 2px rgba(0,0,0,.7);
+    background: radial-gradient(circle, var(--c) 0 52%, #fff 53% 57%, var(--c) 58% 100%); }
+  .chip::before { content: ""; position: absolute; inset: 0; border-radius: 50%; background: repeating-conic-gradient(rgba(255,255,255,.9) 0 10deg, transparent 10deg 45deg);
+    -webkit-mask: radial-gradient(circle, transparent 0 62%, #000 63% 100%); mask: radial-gradient(circle, transparent 0 62%, #000 63% 100%); }
+  .chip span { position: relative; }
+  .pile { position: relative; }
+  .pile .chip { position: absolute; width: 30px; height: 30px; font-size: 8.5px; transition: transform .35s ease-out, opacity .3s; box-shadow: 0 2px 3px rgba(0,0,0,.4); }
+  .pile .chip.fly { transform: translateY(120px) scale(.6); opacity: 0; }
+  .toast { position: fixed; left: 50%; top: 42%; transform: translateX(-50%); z-index: 9; padding: 10px 16px; border-radius: 14px; background: rgba(20,12,4,.92); border: 1px solid rgba(255,211,107,.4); opacity: 0; transition: opacity .2s; pointer-events: none; text-align: center; max-width: 86%; }
+  .toast.show { opacity: 1; }
+  .float { position: absolute; left: 50%; top: 30%; transform: translateX(-50%); color: var(--gold); font-weight: 900; font-size: 16px; pointer-events: none; animation: up .9s ease-out forwards; z-index: 3; text-shadow: 0 1px 3px #000; }
+  @keyframes up { to { transform: translate(-50%, -40px); opacity: 0; } }
+  .win { animation: glow 1s ease-in-out 3; }
+  @keyframes glow { 50% { box-shadow: 0 0 0 3px var(--gold), 0 0 30px var(--gold); } }
+  .lose { opacity: .5; }
+  .rankTag { position: absolute; left: 50%; transform: translateX(-50%); padding: 2px 8px; border-radius: 9px; background: rgba(0,0,0,.7); color: var(--gold); font-size: 11px; white-space: nowrap; z-index: 2; }
+  .rankTag:empty { display: none; }
+  .clock { position: relative; z-index: 2; width: 62px; height: 62px; display: grid; place-items: center; flex: none; }
+  .clock::before, .clock::after { content: ""; position: absolute; top: -2px; width: 20px; height: 14px; border-radius: 10px 10px 2px 2px; background: linear-gradient(#ffe27a, #e9a21c); }
+  .clock::before { left: 2px; transform: rotate(-30deg); } .clock::after { right: 2px; transform: rotate(30deg); }
+  .clock b { position: relative; width: 56px; height: 56px; border-radius: 50%; display: grid; place-items: center; font-size: 24px; color: #ffe27a; background: radial-gradient(circle, #3a2206 0 60%, #f6c445 62% 78%, #b8790f 80%); text-shadow: 0 1px 2px #000; }
+  .clock.hurry b { color: #ff6a5a; animation: beat .6s ease-in-out infinite; }
+  @keyframes beat { 50% { transform: scale(1.08); } }
+  .rebet { flex: none; width: 86px; height: 50px; border-radius: 10px; font-size: 17px; color: #e8e8e8; background: linear-gradient(180deg, #8a8a8a, #555); box-shadow: inset 0 1px 0 rgba(255,255,255,.35), 0 3px 6px rgba(0,0,0,.5); }
+  .lions .rebet { width: 70px; height: 44px; font-size: 15px; }
+  .rebet:disabled { color: #bbb; opacity: .7; }
+
+  /* ---------- Lion · Leopard · Tiger ---------- */
+  .lions { background: #2a1838 radial-gradient(circle at 20% 30%, rgba(255,255,255,.05) 0 2px, transparent 3px) 0 0 / 26px 26px; }
+  .lions .bar { display: flex; align-items: center; gap: 10px; padding: 12px 12px 8px; }
+  .sq { width: 46px; height: 46px; border-radius: 10px; display: grid; place-items: center; color: #d8d8d8; background: linear-gradient(180deg, #5b5b5b, #2b2b2b); box-shadow: inset 0 1px 0 rgba(255,255,255,.25), 0 3px 6px rgba(0,0,0,.5); }
+  .sq:active { transform: translateY(1px); }
+  .signal { display: flex; flex-direction: column; align-items: center; gap: 2px; color: #39d353; font-size: 12px; }
+  .signal .bars { display: flex; align-items: flex-end; gap: 2px; height: 18px; } .signal .bars i { width: 5px; background: currentColor; border-radius: 1px; }
+  .signal.slow { color: #ffc95e; } .signal.bad { color: #ff6a5a; }
+  .lions .spacer { flex: 1; }
+  .felt { position: relative; flex: 1; min-height: 0; margin-top: 4px; border-radius: 34px 34px 0 0; padding: 4px 10px 0; display: flex; flex-direction: column;
+    background: radial-gradient(120% 80% at 50% 20%, #17913f, #0b5a26 70%); box-shadow: inset 0 0 0 10px #2b1c3a, inset 0 0 0 12px #4a3560, inset 0 10px 30px rgba(0,0,0,.4); }
+  .felt::before { content: ""; position: absolute; inset: 12px; border-radius: 26px 26px 0 0; background: url(art/teenpatti-bg.webp) center / cover; opacity: .3; pointer-events: none; }
+  .felt > .clock { align-self: center; margin-bottom: -4px; }
+  .lions .cols { position: relative; z-index: 1; flex: 1; min-height: 0; display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+  .lions .col { position: relative; display: flex; flex-direction: column; align-items: center; border-radius: 14px; background: rgba(0,0,0,.16); padding-top: 4px; }
+  .lions .head { width: 92px; height: 92px; border-radius: 50%; background: rgba(0,0,0,.18); display: grid; place-items: center; }
+  .lions .head img { width: 84px; height: 84px; object-fit: contain; filter: drop-shadow(0 3px 6px rgba(0,0,0,.5)); }
+  .lions .head .emo { font-size: 58px; }
+  .lions .row { display: flex; margin-top: 4px; } .lions .row .card { width: 34px; height: 50px; margin: 0 -2px; }
+  .lions .nm { margin-top: 6px; font-size: 22px; font-weight: 900; letter-spacing: .02em; text-shadow: 0 2px 3px rgba(0,0,0,.45); }
+  .lions .odds { font-size: 34px; font-weight: 900; color: var(--cyan); line-height: 1; text-shadow: 0 2px 3px rgba(0,0,0,.4); }
+  .lions .rankTag { top: 82px; }
+  .lions .pile { flex: 1; width: 100%; min-height: 60px; }
+  .lions .mine { position: absolute; bottom: 6px; left: 50%; transform: translateX(-50%); font-size: 11px; color: var(--gold); background: rgba(0,0,0,.4); padding: 2px 8px; border-radius: 8px; white-space: nowrap; }
+  .lions .mine:empty { display: none; }
+  .podium { position: relative; z-index: 1; display: flex; align-items: center; justify-content: space-around; padding: 12px 6px 2px; }
+  .podium .fr { width: 58px; height: 58px; border-radius: 8px; border: 3px solid var(--f); background: #0b1a3a center / cover; box-shadow: 0 0 0 1px rgba(0,0,0,.4), 0 3px 8px rgba(0,0,0,.4); position: relative; }
+  .podium .fr::after { content: attr(data-n); position: absolute; top: -10px; left: 50%; transform: translateX(-50%); width: 18px; height: 18px; border-radius: 50%; background: var(--f); color: #2a1a00; font-size: 11px; display: grid; place-items: center; }
+  .podium .ppl { width: 58px; height: 58px; border-radius: 50%; display: grid; place-items: center; color: #ffd9a8; background: radial-gradient(circle at 50% 35%, #f04e9c, #b0206a); box-shadow: 0 3px 8px rgba(0,0,0,.4); }
+  .roundId { position: relative; z-index: 1; text-align: center; font-size: 12px; color: rgba(255,255,255,.55); padding: 4px 0 8px; } .roundId b { color: var(--cyan); }
+  .lions .dock { position: relative; z-index: 1; display: flex; align-items: center; gap: 6px; padding: 8px 14px max(10px, env(safe-area-inset-bottom)); background: linear-gradient(180deg, transparent, rgba(0,0,0,.35)); }
+  .me { display: flex; flex-direction: column; align-items: center; gap: 3px; }
+  .me img { width: 52px; height: 52px; border-radius: 8px; object-fit: cover; background: #333; border: 2px solid rgba(255,255,255,.3); }
+  .me .coins { display: flex; align-items: center; gap: 4px; height: 20px; padding: 0 3px 0 6px; border-radius: 10px; background: rgba(0,0,0,.5); font-size: 11px; }
+  .me .coins .plus { width: 16px; height: 16px; border-radius: 4px; background: #ff8a1c; color: #fff; display: grid; place-items: center; font-size: 13px; line-height: 1; }
+  .lions .chips { flex: 1; display: flex; justify-content: space-around; align-items: center; }
+  .lions .chips .chip { width: 48px; height: 48px; font-size: 12px; transition: transform .15s, filter .15s; }
+  .lions .chips .chip[aria-pressed="true"] { transform: scale(1.12); filter: drop-shadow(0 0 8px #9cff6a) drop-shadow(0 0 4px #fff); }
+
+  /* ---------- Teen Patti ---------- */
+  .teenpatti { background: linear-gradient(180deg, #c8662e 0%, #a9522a 30%, #8e4524 100%); }
+  .tp-head { position: relative; height: 70px; flex: none; display: flex; align-items: center; justify-content: center; background: linear-gradient(180deg, #e8893f, #c76a2c); border-bottom: 4px solid #8a4320; box-shadow: 0 4px 10px rgba(0,0,0,.25); }
+  .tp-head .back { position: absolute; left: 12px; width: 46px; height: 46px; border-radius: 50%; display: grid; place-items: center; color: #fff; background: radial-gradient(circle at 50% 35%, #ff6b5b, #c8261c); box-shadow: 0 3px 0 #8a170f, 0 5px 8px rgba(0,0,0,.35); }
+  .tp-head h1 { margin: 0; font-size: 38px; font-weight: 900; color: #ffe04a; -webkit-text-stroke: 2px #b4440d; text-shadow: 0 3px 0 #8a2e08, 0 6px 10px rgba(0,0,0,.35); font-style: italic; }
+  .tp-row { display: flex; align-items: center; gap: 8px; padding: 10px 10px 4px; }
+  .tp-row .ppl { flex: 1; min-width: 0; display: flex; justify-content: space-around; align-items: center; min-height: 62px; padding: 6px 4px; border-radius: 14px; background: rgba(90,38,14,.55); }
+  .tp-row .ppl .p { display: flex; flex-direction: column; align-items: center; gap: 2px; width: 52px; }
+  .tp-row .ppl .av { width: 38px; height: 38px; border-radius: 50%; background: #f0c7a0 center / cover; border: 2px solid #fff3; }
+  .tp-row .ppl small { max-width: 52px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 10px; padding: 1px 4px; border-radius: 6px; background: rgba(0,0,0,.4); }
+  .rb { width: 42px; height: 42px; border-radius: 50%; display: grid; place-items: center; color: #fff; background: radial-gradient(circle at 50% 35%, #ff9a5c, #e0502a); box-shadow: 0 3px 0 #9b3416, 0 4px 6px rgba(0,0,0,.3); flex: none; }
+  .tray { position: relative; flex: 1; min-height: 0; margin: 4px 10px 0; display: flex; flex-direction: column; padding-bottom: max(10px, env(safe-area-inset-bottom)); }
+  .thrones { display: grid; grid-template-columns: repeat(3, 1fr); height: 100px; position: relative; z-index: 1; margin-bottom: -18px; }
+  .throne { position: relative; justify-self: center; width: 92px; height: 108px; }
+  .throne img { width: 100%; height: 100%; object-fit: contain; filter: drop-shadow(0 4px 6px rgba(0,0,0,.35)); }
+  /* Drawn throne until art/throne-*.webp exists. */
+  .throne .drawn { position: absolute; inset: 0; }
+  .throne .drawn::before { content: ""; position: absolute; left: 14%; right: 14%; top: 4%; height: 62%; border-radius: 40px 40px 10px 10px; background: radial-gradient(circle at 50% 30%, color-mix(in srgb, var(--c) 70%, #fff), var(--c) 60%, color-mix(in srgb, var(--c) 60%, #000)); border: 4px solid #f2c26a; box-shadow: inset 0 -8px 12px rgba(0,0,0,.25); }
+  .throne .drawn::after { content: ""; position: absolute; left: 2%; right: 2%; top: 56%; height: 30%; border-radius: 16px; background: linear-gradient(180deg, color-mix(in srgb, var(--c) 80%, #fff), color-mix(in srgb, var(--c) 70%, #000)); border: 4px solid #f2c26a; }
+  .stage { position: absolute; left: 50%; top: 58px; transform: translateX(-50%); z-index: 3; display: flex; align-items: center; gap: 6px; padding: 4px 6px 4px 22px; border-radius: 12px; background: linear-gradient(90deg, transparent, rgba(40,16,4,.88) 16%, rgba(40,16,4,.88) 84%, transparent); white-space: nowrap; }
+  .stage span { color: #ffe04a; font-size: 17px; text-shadow: 0 1px 2px #000; }
+  .stage .clock { width: 46px; height: 46px; } .stage .clock b { width: 42px; height: 42px; font-size: 19px; }
+  .stage .clock::before, .stage .clock::after { width: 15px; height: 10px; }
+  .wood { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; border-radius: 22px; padding: 24px 10px 10px; background: linear-gradient(180deg, #e7954c, #cf7a36); box-shadow: inset 0 0 0 4px #f0ae6a, inset 0 0 0 6px #a85a24, 0 6px 14px rgba(0,0,0,.3); }
+  .slots { flex: 1; min-height: 0; display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; padding: 8px; border-radius: 14px; background: #b8642c; box-shadow: inset 0 3px 8px rgba(0,0,0,.35); }
+  .slot { position: relative; display: flex; flex-direction: column; align-items: center; gap: 8px; border-radius: 8px; background: linear-gradient(180deg, var(--c), color-mix(in srgb, var(--c) 70%, #000)); overflow: hidden; }
+  .slot .pot { padding: 6px 12px; border-radius: 0 0 14px 14px; background: linear-gradient(180deg, #ff4b5c, #c51f33); font-size: 13px; white-space: nowrap; box-shadow: 0 2px 4px rgba(0,0,0,.3); }
+  .slot .you { width: 86%; text-align: center; padding: 4px; border-radius: 12px; background: rgba(0,0,0,.28); color: #ffe04a; font-size: 12px; }
+  .slot .row { display: flex; } .slot .row .card { width: 44px; height: 64px; margin-left: -18px; } .slot .row .card:first-child { margin-left: 0; }
+  .slot .letter { position: absolute; bottom: 4px; left: 50%; transform: translateX(-50%); font-size: 40px; font-weight: 900; color: rgba(0,0,0,.18); pointer-events: none; }
+  .slot .pile { flex: 1; width: 100%; }
+  .slot .rankTag { top: 130px; }
+  .tp-dock { display: flex; align-items: center; gap: 8px; padding: 10px 2px 0; }
+  .bal { display: flex; align-items: center; gap: 6px; height: 34px; padding: 0 12px 0 4px; border-radius: 17px; background: rgba(80,30,10,.75); font-size: 13px; min-width: 88px; }
+  .bal .coin { width: 26px; height: 26px; border-radius: 50%; background: radial-gradient(circle at 40% 35%, #fff3b0, #f2a93b 60%, #b46c12); box-shadow: inset 0 0 0 2px #ffd66b; flex: none; }
+  .tp-dock .chips { flex: 1; position: relative; display: flex; justify-content: space-around; align-items: center; }
+  .tp-dock .chips::before { content: ""; position: absolute; left: 4%; right: 4%; bottom: 4px; height: 8px; border-radius: 4px; background: rgba(60,20,6,.6); }
+  .tp-dock .chips .chip { width: 44px; height: 44px; font-size: 12px; transition: transform .15s, filter .15s; }
+  .tp-dock .chips .chip[aria-pressed="true"] { transform: translateY(-8px) scale(1.25); filter: drop-shadow(0 0 8px #ffe04a); }
+  .tp-dock .rebet { width: 84px; height: 42px; border-radius: 21px; font-size: 16px; }
+
+  /* ---------- sheets ---------- */
+  .sheet { position: fixed; inset: 0; z-index: 5; display: flex; align-items: flex-end; background: rgba(0,0,0,.55); opacity: 0; pointer-events: none; transition: opacity .2s; }
+  .sheet.show { opacity: 1; pointer-events: auto; }
+  .sheet > div { width: 100%; max-width: 560px; margin: 0 auto; max-height: 78%; overflow: auto; padding: 14px 16px 24px; border-radius: 20px 20px 0 0; background: #1d1410; border-top: 1px solid rgba(255,211,107,.3); font-weight: 600; }
+  .sheet h2 { margin: 0 0 10px; font-size: 17px; display: flex; align-items: center; gap: 8px; }
+  .sheet h2 button { margin-left: auto; width: 34px; height: 34px; border-radius: 17px; display: grid; place-items: center; background: rgba(255,255,255,.08); }
+  .tabs { display: flex; gap: 6px; margin-bottom: 10px; } .tabs button { padding: 6px 12px; border-radius: 14px; background: rgba(255,255,255,.08); } .tabs button[aria-pressed="true"] { background: var(--gold); color: #2a1a00; }
+  .rowl { display: flex; align-items: center; gap: 10px; padding: 8px 0; border-bottom: 1px solid rgba(255,255,255,.06); }
+  .rowl .av { flex: none; width: 32px; height: 32px; border-radius: 50%; background: #333 center / cover; }
+  .rowl .n { width: 22px; text-align: center; color: var(--muted); } .rowl .nm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .rowl .amt { color: var(--gold); }
+  .rowl.me { background: rgba(255,211,107,.08); }
+  .dot { flex: none; width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; font-size: 11px; font-weight: 900; color: #fff; }
+  .help p { color: var(--muted); line-height: 1.5; } .help b { color: var(--text); }
+  @media (prefers-reduced-motion: reduce) { .card .in, .clock.hurry b, .float, .win, .pile .chip { transition: none; animation: none; } }
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+  <symbol id="i-exit" viewBox="0 0 24 24"><path d="M14 4h5v16h-5M10 8l-4 4 4 4M6 12h10"/></symbol>
+  <symbol id="i-back" viewBox="0 0 24 24"><path d="M9 7L4 12l5 5M4 12h11a5 5 0 0 1 0 10h-2"/></symbol>
+  <symbol id="i-help" viewBox="0 0 24 24"><path d="M9 9a3 3 0 1 1 4.2 2.8c-.8.4-1.2 1-1.2 1.8V15M12 19h.01"/></symbol>
+  <symbol id="i-trophy" viewBox="0 0 24 24"><path d="M8 4h8v5a4 4 0 0 1-8 0V4zM8 6H5a3 3 0 0 0 3 4M16 6h3a3 3 0 0 1-3 4M12 13v4M8 20h8"/></symbol>
+  <symbol id="i-sound" viewBox="0 0 24 24"><path d="M4 10v4h4l5 4V6L8 10H4zM16 9a4 4 0 0 1 0 6"/></symbol>
+  <symbol id="i-mute" viewBox="0 0 24 24"><path d="M4 10v4h4l5 4V6L8 10H4zM17 10l4 4M21 10l-4 4"/></symbol>
+  <symbol id="i-list" viewBox="0 0 24 24"><rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 4V3h6v1M9 10h6M9 14h6"/></symbol>
+  <symbol id="i-people" viewBox="0 0 24 24"><circle cx="9" cy="9" r="3"/><circle cx="16" cy="10" r="2.5"/><path d="M3 19c0-3 3-5 6-5s6 2 6 5M14 15c3 0 6 1.5 6 4"/></symbol>
+  <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+</defs></svg>
+<main id="app"></main>
+
+<div class="sheet" id="board" inert><div>
+  <h2><span id="boardTitle">Winners</span><button id="closeBoard" aria-label="Close"><svg class="i"><use href="#i-close"/></svg></button></h2>
+  <div class="tabs"><button id="tabDay" aria-pressed="true">Today</button><button id="tabMonth" aria-pressed="false">This month</button><button id="tabHist" aria-pressed="false">History</button></div>
+  <div id="boardList"></div>
+</div></div>
+<div class="sheet help" id="help" inert><div>
+  <h2>How to play<button id="closeHelp" aria-label="Close"><svg class="i"><use href="#i-close"/></svg></button></h2>
+  <div id="helpBody"></div>
+</div></div>
+<div class="toast" id="toast" role="status"></div>
+
+<script src="/games/socket.io.min.js"></script>
+<script>
+const $ = (id) => document.getElementById(id);
+const GAME = new URLSearchParams(location.search).get('game') === 'lions' ? 'lions' : 'teenpatti';
+const TP = GAME === 'teenpatti';
+document.body.classList.add(GAME);
+document.title = TP ? 'Teen Patti' : 'Lion Leopard Tiger';
+const SUITS = ['♣', '♦', '♥', '♠'], RANKS = ['2', '3', '4', '5', '6', '7', '8', '9', '10', 'J', 'Q', 'K', 'A'];
+const HEADS = [['lion', '🦁'], ['leopard', '🐆'], ['tiger', '🐯']];
+const COLS = ['#1e9a45', '#1f6fd6', '#d81f4c'];
+const CHIP_COLOURS = TP ? ['#16b6e0', '#1aa34a', '#2e5ee8', '#ff7a1a'] : ['#1f8a3c', '#9a2bd0', '#d8263a', '#c58a12'];
+const ic = (id) => `<svg class="i"><use href="#${id}"/></svg>`;
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+const fmt = (n) => n >= 1e6 ? +(n / 1e6).toFixed(1) + 'M' : n >= 1000 ? +(n / 1000).toFixed(1) + 'K' : String(Math.floor(n));
+const num = (n) => Math.floor(n).toLocaleString();
+
+let items = [], CHIPS = [], chip = 0, round = null, offset = 0, myBets = {}, myChips = [[], [], []], lastBets = null, pots = [0, 0, 0], phase = 'idle', me = null, leaders = [], pendingWin = null;
+
+// ---------- markup, per game ----------
+const backCard = '<span class="card"><span class="in"><span class="back"></span></span></span>';
+function cols() {
+  return items.map((it, i) => TP
+    ? `<button class="slot" id="col${i}" style="--c:${COLS[i]}" aria-label="Bet on ${esc(it.name)}">
+         <span class="pot">POT: <b class="potN">0</b></span><span class="you">You: <b class="youN">0</b></span>
+         <span class="row">${backCard.repeat(3)}</span><span class="rankTag"></span>
+         <span class="pile"></span><span class="letter">${'ABC'[i]}</span></button>`
+    : `<button class="col" id="col${i}" aria-label="Bet on ${esc(it.name)}, pays 1 to ${it.mult}">
+         <span class="head"><img src="art/${HEADS[i][0]}.webp" alt="" data-emo="${HEADS[i][1]}"></span>
+         <span class="row">${backCard.repeat(3)}</span><span class="nm">${esc(it.name.toUpperCase())}</span><span class="odds">1:${it.mult}</span>
+         <span class="rankTag"></span><span class="pile"></span><span class="mine"></span></button>`).join('');
+}
+function build() {
+  const chipsHtml = CHIPS.map((v, i) => `<button class="chip" style="--c:${CHIP_COLOURS[i % 4]}" aria-pressed="${i === chip}" aria-label="${num(v)} coins"><span>${fmt(v)}</span></button>`).join('');
+  $('app').innerHTML = TP ? `
+    <div class="tp-head"><button class="back" id="exit" aria-label="Leave game">${ic('i-back')}</button><h1>Teen Patti</h1></div>
+    <div class="tp-row">
+      <div class="ppl" id="ppl" aria-label="Top players today"></div>
+      <button class="rb" id="openPlayers" aria-label="Winners">${ic('i-people')}</button>
+      <button class="rb" id="soundBtn" aria-label="Sound">${ic('i-sound')}</button>
+      <button class="rb" id="openHelp" aria-label="How to play">${ic('i-help')}</button>
+    </div>
+    <div class="tray">
+      <div class="thrones">${['green', 'blue', 'red'].map((c, i) => `<span class="throne" style="--c:${COLS[i]}"><img src="art/throne-${c}.webp" alt="" data-drawn></span>`).join('')}</div>
+      <div class="stage"><span id="phase">Next round</span><span class="clock" id="clock"><b id="timer">·</b></span></div>
+      <div class="wood">
+        <div class="slots">${cols()}</div>
+        <div class="tp-dock"><div class="bal"><span class="coin"></span><span id="balance">–</span></div><div class="chips" id="chips">${chipsHtml}</div><button class="rebet" id="repeat" disabled>Repeat</button></div>
+      </div>
+    </div>`
+  : `
+    <div class="bar">
+      <button class="sq" id="exit" aria-label="Leave game">${ic('i-exit')}</button>
+      <span class="signal" id="signal" aria-label="Connection"><span class="bars"><i style="height:7px"></i><i style="height:12px"></i><i style="height:18px"></i></span><span id="ping">–</span></span>
+      <span class="spacer"></span>
+      <button class="sq" id="soundBtn" aria-label="Sound">${ic('i-sound')}</button>
+      <button class="sq" id="openPlayers" aria-label="Winners">${ic('i-trophy')}</button>
+      <button class="sq" id="openHelp" aria-label="How to play">${ic('i-help')}</button>
+      <button class="sq" id="openHist" aria-label="Past rounds">${ic('i-list')}</button>
+    </div>
+    <div class="felt">
+      <span class="clock" id="clock"><b id="timer">·</b></span>
+      <div class="cols">${cols()}</div>
+      <div class="podium" id="podium" aria-label="Last round's top winners"></div>
+      <div class="roundId">Round ID: <b id="roundNo">–</b><span id="phase" hidden></span></div>
+      <div class="dock">
+        <div class="me"><img id="myPic" alt=""><span class="coins"><span id="balance">–</span><button class="plus" id="plus" aria-label="Recharge">+</button></span></div>
+        <div class="chips" id="chips">${chipsHtml}</div>
+        <button class="rebet" id="repeat" disabled>ReBet</button>
+      </div>
+    </div>`;
+  // Missing art falls back to an emoji head or a drawn throne.
+  $('app').querySelectorAll('img[data-emo]').forEach((im) => im.onerror = () => { im.outerHTML = `<span class="emo">${im.dataset.emo}</span>`; });
+  $('app').querySelectorAll('img[data-drawn]').forEach((im) => im.onerror = () => { im.outerHTML = '<span class="drawn"></span>'; });
+  items.forEach((_, i) => { $('col' + i).onclick = () => bet(i); });
+  [...$('chips').children].forEach((b, i) => b.onclick = () => { chip = i; [...$('chips').children].forEach((x, k) => x.setAttribute('aria-pressed', k === i)); sound.tick(); });
+  $('repeat').onclick = async () => { for (const [i, a] of Object.entries(lastBets ?? {})) await bet(Number(i), a); };
+  $('openPlayers').onclick = () => openBoard('day');
+  if (!TP) { $('openHist').onclick = () => openBoard('hist'); $('plus').onclick = () => post('recharge'); }
+  $('openHelp').onclick = () => openSheet('help');
+  $('exit').onclick = () => post(window.ReactNativeWebView ? 'minimize' : 'close');
+  sound.bind();
+}
+
+// ---------- table state ----------
+function cardFace(c) {
+  const r = RANKS[Math.floor(c / 4)], s = SUITS[c % 4], red = c % 4 === 1 || c % 4 === 2;
+  return `<div class="face${red ? ' red' : ''}"><span>${r}</span><span class="s">${s}</span><span class="big">${s}</span></div>`;
+}
+function setCard(el, c) {
+  el.querySelector('.face')?.remove();
+  if (c == null) { el.classList.remove('up'); return; }
+  el.querySelector('.in').insertAdjacentHTML('beforeend', cardFace(c));
+  requestAnimationFrame(() => el.classList.add('up'));
+}
+function resetTable(shown) {
+  items.forEach((_, i) => {
+    const col = $('col' + i); col.classList.remove('win', 'lose'); col.querySelector('.rankTag').textContent = '';
+    col.querySelectorAll('.card').forEach((c, k) => setCard(c, k === 0 && shown ? shown[i] : null));
+  });
+  pots = [0, 0, 0]; myBets = {}; myChips = [[], [], []]; renderBets();
+}
+// Chips on the felt: mine as thrown, plus (Teen Patti) small chips for everyone else's share of the pot.
+const spot = (i, k) => { const r = Math.sin(i * 97 + k * 13.7) * 43758.5; return r - Math.floor(r); };
+function renderPile(i) {
+  const pile = $('col' + i).querySelector('.pile'), w = pile.clientWidth || 90, h = pile.clientHeight || 70;
+  const others = TP ? Math.min(24, Math.ceil(Math.max(0, (pots[i] ?? 0) - (myBets[i] ?? 0)) / CHIPS[0])) : 0;
+  const list = [...Array(others).fill(CHIPS[0]), ...myChips[i]].slice(-40);
+  pile.innerHTML = list.map((v, k) => {
+    const ci = Math.max(0, CHIPS.indexOf(v));
+    return `<span class="chip" style="--c:${CHIP_COLOURS[ci % 4]};left:${Math.round(spot(i, k) * Math.max(0, w - 30))}px;top:${Math.round(spot(i + 5, k) * Math.max(0, h - 30))}px"><span>${fmt(v)}</span></span>`;
+  }).join('');
+}
+function renderBets() {
+  items.forEach((_, i) => {
+    const col = $('col' + i);
+    if (TP) { col.querySelector('.potN').textContent = fmt(pots[i] ?? 0); col.querySelector('.youN').textContent = fmt(myBets[i] ?? 0); }
+    else col.querySelector('.mine').textContent = myBets[i] ? `You: ${fmt(myBets[i])}` : '';
+    renderPile(i);
+  });
+  $('repeat').disabled = phase !== 'bet' || !lastBets || Object.keys(myBets).length > 0;
+}
+function renderTop() {
+  if (TP) {
+    $('ppl').innerHTML = leaders.slice(0, 5).map((p) => `<span class="p"><span class="av" style="${p.avatarUrl ? `background-image:url('${esc(p.avatarUrl)}')` : ''}"></span><small>${esc(p.displayName ?? 'Player')}</small></span>`).join('')
+      || '<small style="opacity:.75">Today\'s top players show here</small>';
+  } else {
+    const f = ['#f2c14e', '#c9d1db', '#d0874a'];
+    $('podium').innerHTML = [0, 1, 2].map((k) => `<span class="fr" data-n="${k + 1}" style="--f:${f[k]};${leaders[k]?.avatarUrl ? `background-image:url('${esc(leaders[k].avatarUrl)}')` : ''}" title="${esc(leaders[k]?.displayName ?? '')}"></span>`).join('')
+      + `<button class="ppl" id="openPpl" aria-label="Winners">${ic('i-people')}</button>`;
+    $('openPpl').onclick = () => openBoard('day');
+  }
+}
+
+// ---------- rounds ----------
+function startRound(r, serverNow) {
+  offset = new Date(serverNow).getTime() - Date.now();
+  round = r; phase = 'bet'; resetTable(r.shown);
+  $('phase').textContent = TP ? 'Guessing Stage' : 'Place your bets';
+  if (!TP) $('roundNo').textContent = r.number;
+}
+setInterval(() => {
+  if (phase !== 'bet' || !round) return;
+  const left = Math.max(0, Math.ceil((new Date(round.betEndsAt).getTime() - Date.now() - offset) / 1000));
+  $('timer').textContent = left; $('clock').classList.toggle('hurry', left <= 3);
+  if (left === 0) { phase = 'deal'; $('phase').textContent = 'Dealing'; $('timer').textContent = '·'; $('clock').classList.remove('hurry'); renderBets(); }
+}, 200);
+
+async function bet(i, amount = CHIPS[chip]) {
+  if (phase !== 'bet' || !round) return toast(phase === 'idle' ? 'Waiting for the next round' : 'Betting is closed');
+  const r = await socket.timeout(8000).emitWithAck('greedy:bet', { roundId: round.roundId, item: i, amount }).catch(() => null);
+  if (!r?.ok) return toast(r?.error?.code === 'INSUFFICIENT_COINS' ? 'Not enough coins' : r?.error?.message ?? 'Bet failed');
+  myBets[i] = r.data.itemTotal; myChips[i].push(amount); $('balance').textContent = num(r.data.balance); renderBets(); sound.coin();
+  const f = document.createElement('span'); f.className = 'float'; f.textContent = `+${fmt(amount)}`; $('col' + i).append(f); setTimeout(() => f.remove(), 900);
+}
+
+async function reveal(r) {
+  phase = 'reveal'; $('phase').textContent = 'Showdown'; $('timer').textContent = '·'; $('clock').classList.remove('hurry');
+  for (let k = 0; k < 3; k++) {
+    for (let i = 0; i < 3; i++) { const c = $('col' + i).querySelectorAll('.card')[k]; if (!c.classList.contains('up')) setCard(c, r.hands[i][k]); }
+    sound.flip(); await new Promise((x) => setTimeout(x, 450));
+  }
+  items.forEach((_, i) => {
+    const col = $('col' + i); col.querySelector('.rankTag').textContent = r.handNames?.[i] ?? '';
+    col.classList.add(i === r.item ? 'win' : 'lose');
+    if (i !== r.item) col.querySelectorAll('.pile .chip').forEach((c) => c.classList.add('fly'));
+  });
+}
+
+// ---------- sheets ----------
+function openSheet(id) { $(id).inert = false; $(id).classList.add('show'); }
+function closeSheet(id) { $(id).classList.remove('show'); $(id).inert = true; }
+let boardTab = 'day';
+function openBoard(t) { openSheet('board'); loadBoard(t); }
+async function loadBoard(t = boardTab) {
+  boardTab = t;
+  [['tabDay', 'day'], ['tabMonth', 'month'], ['tabHist', 'hist']].forEach(([b, k]) => $(b).setAttribute('aria-pressed', k === t));
+  $('boardTitle').textContent = t === 'hist' ? 'Past rounds' : 'Winners';
+  const list = $('boardList'); list.textContent = 'Loading…';
+  if (t === 'hist') {
+    const r = await socket.timeout(8000).emitWithAck('greedy:history', { game: GAME }).catch(() => null);
+    list.innerHTML = (r?.data?.rounds ?? []).map((x) => `<div class="rowl"><span class="dot" style="background:${COLS[x.item]}">${esc(items[x.item]?.name?.[0])}</span><span class="nm">#${x.number} · ${esc(items[x.item]?.name)} won</span><span class="amt">${x.winners} won</span></div>`).join('') || 'No rounds yet';
+    return;
+  }
+  const r = await socket.timeout(8000).emitWithAck('greedy:today', { game: GAME, period: t }).catch(() => null);
+  const rows = r?.data?.rows ?? [];
+  list.innerHTML = rows.map((x) => `<div class="rowl${x.userId === me ? ' me' : ''}"><span class="n">${x.rank}</span><span class="av" style="${x.avatarUrl ? `background-image:url('${esc(x.avatarUrl)}')` : ''}"></span><span class="nm">${esc(x.displayName ?? 'Player')}</span><span class="amt">${num(x.won)}</span></div>`).join('') || (t === 'month' ? 'Nobody has played this month yet' : 'Nobody has played today yet');
+}
+async function loadTop() {
+  if (!TP) return;
+  const r = await socket.timeout(8000).emitWithAck('greedy:today', { game: GAME, period: 'day' }).catch(() => null);
+  leaders = r?.data?.rows ?? []; renderTop();
+}
+$('tabDay').onclick = () => loadBoard('day'); $('tabMonth').onclick = () => loadBoard('month'); $('tabHist').onclick = () => loadBoard('hist');
+$('closeBoard').onclick = () => closeSheet('board'); $('closeHelp').onclick = () => closeSheet('help');
+function renderHelp() {
+  const names = items.map((i) => `<b>${esc(i.name)}</b>`).join(', ');
+  const ranks = '<b>Trail</b> (three of a kind) › <b>Pure sequence</b> › <b>Sequence</b> › <b>Colour</b> › <b>Pair</b> › <b>High card</b>. A‑K‑Q is the top sequence, then A‑2‑3.';
+  $('helpBody').innerHTML = TP
+    ? `<p>Three hands are dealt: ${names}. One card of each shows while betting is open. Pick a chip and tap a hand to bet on it.</p>
+       <p>When time runs out every card turns over and the best Teen Patti hand wins.</p><p>${ranks}</p>
+       <p><b>Shared pot:</b> winners get their bet back plus a share of everything bet on the other hands (after a 5% fee), split by how much each winner bet. If nobody backed the winning hand, every bet comes back.</p>`
+    : `<p>${names} each get three hidden cards. Pick a chip and tap one to bet on it.</p>
+       <p>When time runs out every card turns over and the best Teen Patti hand wins. A winning bet pays <b>1:3</b> (three times the bet).</p><p>${ranks}</p>`;
+}
+function toast(msg, ms = 1800) { const t = $('toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove('show'), ms); }
+
+// ---------- sound (synth blips, no files) ----------
+const sound = (() => {
+  let ctx = null, on = localStorage.getItem('cardsSound') !== '0';
+  const blip = (f, d = 0.08, type = 'triangle', v = 0.08) => {
+    if (!on) return; ctx ??= new AudioContext(); const o = ctx.createOscillator(), g = ctx.createGain();
+    o.type = type; o.frequency.value = f; g.gain.setValueAtTime(v, ctx.currentTime); g.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + d);
+    o.connect(g).connect(ctx.destination); o.start(); o.stop(ctx.currentTime + d);
+  };
+  const show = () => { const b = $('soundBtn'); if (b) { b.setAttribute('aria-pressed', on); b.innerHTML = ic(on ? 'i-sound' : 'i-mute'); } };
+  return {
+    bind: () => { show(); $('soundBtn').onclick = () => { on = !on; localStorage.setItem('cardsSound', on ? '1' : '0'); show(); }; },
+    tick: () => blip(900, 0.04), coin: () => blip(1300, 0.09, 'sine'), flip: () => blip(320, 0.06, 'square', 0.04),
+    win: () => [660, 880, 1100].forEach((f, i) => setTimeout(() => blip(f, 0.14, 'sine'), i * 110)),
+  };
+})();
+
+// ---------- host app ----------
+const pendingToken = [];
+window.voyaToken = (t) => pendingToken.splice(0).forEach((r) => r(t));
+function getToken() {
+  if (!window.ReactNativeWebView) return Promise.resolve(new URLSearchParams(location.hash.slice(1)).get('token') || '');
+  return new Promise((r) => { pendingToken.push(r); window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'token' })); });
+}
+const post = (type) => window.ReactNativeWebView?.postMessage(JSON.stringify({ type }));
+
+// ---------- socket ----------
+const socket = io({ path: '/socket.io/', transports: ['websocket'], auth: (cb) => getToken().then((token) => cb({ token })) });
+socket.on('connect', async () => {
+  const r = await socket.timeout(8000).emitWithAck('greedy:join', { game: GAME }).catch(() => null);
+  if (!r?.ok) return toast(r?.error?.message ?? 'Could not open the game', 3000);
+  const s = r.data;
+  items = s.items; CHIPS = s.chips; me = s.me;
+  build(); renderHelp(); renderTop(); loadTop();
+  $('balance').textContent = num(s.balance);
+  if (!TP && s.profile?.avatarUrl) $('myPic').src = s.profile.avatarUrl;
+  if (s.round) {
+    startRound(s.round, s.serverNow);
+    pots = s.pots ?? [0, 0, 0];
+    for (const b of s.myBets) { myBets[b.item] = b.amount; myChips[b.item].push(b.amount); }
+    renderBets();
+  }
+});
+socket.on('connect_error', () => { if ($('phase')) $('phase').textContent = 'Reconnecting'; });
+socket.on('greedy:round', (r) => { if (items.length) startRound(r, r.serverNow); });
+socket.on('greedy:pots', (p) => { if (round && p.roundId === round.roundId) { pots = p.pots; renderBets(); } });
+socket.on('greedy:win', (w) => { pendingWin = w; });
+socket.on('greedy:result', async (r) => {
+  if (!items.length || r.game && r.game !== GAME) return;
+  await reveal(r);
+  const mine = pendingWin?.roundId === r.roundId ? pendingWin : null; pendingWin = null;
+  if (Object.keys(myBets).length) lastBets = { ...myBets };
+  if (TP) loadTop(); else { leaders = r.winners ?? []; renderTop(); }
+  if (mine) {
+    $('balance').textContent = num(mine.balance); sound.win();
+    const f = document.createElement('span'); f.className = 'float'; f.textContent = `+${fmt(mine.payout)}`; $('col' + r.item).append(f); setTimeout(() => f.remove(), 1400);
+    toast(`${items[r.item].name} wins! You got +${num(mine.payout)}`, 3000);
+  } else toast(`${items[r.item].name} wins with ${r.handNames?.[r.item] ?? 'the best hand'}`, 2500);
+  if ($('board').classList.contains('show')) loadBoard();
+});
+
+// Round-trip time, shown under the signal bars on the Lion Leopard Tiger table.
+setInterval(async () => {
+  if (TP || !socket.connected || !$('ping')) return;
+  const t = performance.now();
+  const ok = await socket.timeout(3000).emitWithAck('game:ping').catch(() => null);
+  const ms = Math.round(performance.now() - t);
+  $('ping').textContent = ok ? `${ms}ms` : 'offline';
+  $('signal').className = 'signal' + (!ok || ms > 400 ? ' bad' : ms > 150 ? ' slow' : '');
+}, 4000);
+</script>
+</body>
+</html>
