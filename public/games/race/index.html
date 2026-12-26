@@ -211,9 +211,10 @@ const lambert = (c) => new THREE.MeshLambertMaterial({ color: c });
   line.position.y = 0.04;
   const gate = new THREE.Group(); // its x axis runs across the road
   gate.add(line);
-  for (const side of [1, -1]) { const post = new THREE.Mesh(new THREE.BoxGeometry(0.8, 7, 0.8), lambert('#24324a')); post.position.set(side * (P.HALF + 2), 3.5, 0); gate.add(post); }
-  const beam = new THREE.Mesh(new THREE.BoxGeometry(P.HALF * 2 + 5, 1.6, 0.8), lambert('#ffd45a'));
-  beam.position.y = 7;
+  for (const side of [1, -1]) { const post = new THREE.Mesh(new THREE.BoxGeometry(0.8, 11, 0.8), lambert('#24324a')); post.position.set(side * (P.HALF + 2), 5.5, 0); gate.add(post); }
+  // High and slim, so the chase camera (5.5 m up) sees the road under it instead of a wall across the screen.
+  const beam = new THREE.Mesh(new THREE.BoxGeometry(P.HALF * 2 + 5, 0.9, 0.6), new THREE.MeshLambertMaterial({ color: '#ffd45a', emissive: '#6b5200' }));
+  beam.position.y = 11;
   gate.add(beam);
   gate.position.set(t0.x, 0, t0.z);
   gate.rotation.y = Math.atan2(t0.dx, t0.dz);
@@ -269,6 +270,7 @@ function buildCars() {
   mine = null;
   const k = myIndex();
   if (s && k >= 0 && s.cars[k]) mine = fromWire(s.cars[k]);
+  prev = null; vis.x = vis.z = vis.h = 0;
   // A racer always follows their own car; watchers keep who they picked while that car is in the race.
   if (k >= 0) follow = me.userId;
   else if (!follow || !s?.racers.some((r) => r.userId === follow)) follow = s?.racers[0]?.userId ?? null;
@@ -286,13 +288,16 @@ function onCars(cars, serverNow) {
     const st = myStats();
     for (let n = Math.round(ping / 2 / 50); n > 0; n--) P.step(srv, myInput, st);
     const d = Math.hypot(srv.x - mine.x, srv.z - mine.z);
-    if (d > 8) Object.assign(mine, srv);
-    else {
-      const f = 0.18;
-      mine.x += (srv.x - mine.x) * f; mine.z += (srv.z - mine.z) * f; mine.v += (srv.v - mine.v) * f;
-      let dh = srv.h - mine.h; dh = Math.atan2(Math.sin(dh), Math.cos(dh)); mine.h += dh * f;
-      mine.lap = srv.lap; mine.i = P.nearest(mine.x, mine.z, mine.i);
-    }
+    const old = { x: mine.x, z: mine.z, h: mine.h };
+    if (d > 8) { Object.assign(mine, srv); vis.x = vis.z = vis.h = 0; prev = null; return; }
+    const f = 0.18;
+    mine.x += (srv.x - mine.x) * f; mine.z += (srv.z - mine.z) * f; mine.v += (srv.v - mine.v) * f;
+    let dh = srv.h - mine.h; dh = Math.atan2(Math.sin(dh), Math.cos(dh)); mine.h += dh * f;
+    mine.lap = srv.lap; mine.i = P.nearest(mine.x, mine.z, mine.i);
+    // The correction goes into a visual offset that fades over a few frames, so the car never visibly hops.
+    const cx = mine.x - old.x, cz = mine.z - old.z, ch = mine.h - old.h;
+    vis.x -= cx; vis.z -= cz; vis.h -= ch;
+    if (prev) { prev.x += cx; prev.z += cz; prev.h += ch; }
   }
 }
 
@@ -309,6 +314,16 @@ function sampled(k) {
   return { x: A[0] + (B[0] - A[0]) * f, z: A[1] + (B[1] - A[1]) * f, h: A[2] + dh * f, v: B[3], lap: B[4], i: B[5] };
 }
 
+// My car on screen: between its last two physics steps (they run 20 times a second, the screen ~60), plus the fading
+// correction offset. Without this the car moves in visible 50 ms hops.
+let prev = null;
+const vis = { x: 0, z: 0, h: 0 };
+function drawn() {
+  const f = prev ? Math.min(1, acc / P.DT) : 1, p = prev ?? mine;
+  let dh = mine.h - p.h; dh = Math.atan2(Math.sin(dh), Math.cos(dh));
+  return { ...mine, x: p.x + (mine.x - p.x) * f + vis.x, z: p.z + (mine.z - p.z) * f + vis.z, h: p.h + dh * f + vis.h };
+}
+
 const camPos = new THREE.Vector3(0, 30, -40), camLook = new THREE.Vector3();
 function frame(t) {
   requestAnimationFrame(frame);
@@ -318,11 +333,13 @@ function frame(t) {
   if (mine && s?.phase === 'racing' && s.finish[k] === null && !s.out[k]) {
     acc += dt;
     const st = myStats();
-    while (acc >= P.DT) { P.step(mine, myInput, st); acc -= P.DT; }
+    while (acc >= P.DT) { prev = { x: mine.x, z: mine.z, h: mine.h }; P.step(mine, myInput, st); acc -= P.DT; }
   }
+  const fade = Math.exp(-dt * 8);
+  vis.x *= fade; vis.z *= fade; vis.h *= fade;
   const pos = [];
   meshes.forEach((m, i) => {
-    const c = i === k && mine && s.phase === 'racing' && s.finish[i] === null ? mine : sampled(i);
+    const c = i === k && mine && s.phase === 'racing' && s.finish[i] === null ? drawn() : sampled(i);
     pos[i] = c;
     if (!c) return void (m.visible = false); // the lobby: no cars on the road yet
     m.position.set(c.x, 0, c.z);
