@@ -5,14 +5,16 @@ import { CAR_KEYS, LAPS, N, stats, track } from "../public/games/race/physics.js
 const who = (id: string, car = "sprinter", levels = {}): Racer => ({ userId: id, displayName: id.toUpperCase(), avatarUrl: null, car, color: 0, levels });
 const T0 = 1_000_000;
 
-// A simple driver: steer at a point ahead, brake for hard bends at speed.
+// A simple driver: steer at a point ahead, brake when the bend ahead is too tight for the speed.
 function bot(c: RaceState["cars"][number]): Input {
-  const t = track[(c.i + 7) % N]!;
+  const t = track[(c.i + 10) % N]!;
   let d = Math.atan2(t.x! - c.x, t.z! - c.z) - c.h;
   d = Math.atan2(Math.sin(d), Math.cos(d));
-  const a = track[(c.i + 4) % N]!, b = track[(c.i + 16) % N]!;
+  // Brake when the bend ahead is tighter than this speed can take (sideways grip ~16 m/s²).
+  const a = track[(c.i + 6) % N]!, b = track[(c.i + 18) % N]!;
   const bend = Math.abs(Math.atan2(a.dx * b.dz - a.dz * b.dx, a.dx * b.dx + a.dz * b.dz));
-  return { steer: d > 0.04 ? 1 : d < -0.04 ? -1 : 0, brake: bend > 0.6 && c.v > 20 };
+  const safe = Math.sqrt((16 * 24) / Math.max(bend, 1e-3));
+  return { steer: d > 0.03 ? 1 : d < -0.03 ? -1 : 0, brake: c.v > safe };
 }
 // Runs a race with bots (or no input for racers in `idle`) until it finishes.
 function drive(s: RaceState, idle = new Set<string>()) {
@@ -83,7 +85,7 @@ describe("voya racers rules", () => {
       let s = lobby();
       s = join(s, who("a", car, levels));
       s = join(s, who("b", car, levels));
-      return drive(start(s, T0)).s.results![0]!.timeMs!;
+      return drive(start(s, T0), new Set(["b"])).s.results![0]!.timeMs!; // b stays parked: no bumps, just the car
     };
     const base = lapTime("sprinter", {});
     const max = { engine: 5, tyres: 5, brakes: 5, body: 5 };

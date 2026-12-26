@@ -952,11 +952,12 @@ describe("direct messages", () => {
 
 describe("seat layouts", () => {
   test("exact row layouts, row-major indexes", () => {
-    expect(SEAT_LAYOUTS).toEqual({ 4: [4], 8: [4, 4], 10: [5, 5], 12: [4, 4, 4], 16: [4, 4, 4, 4], 20: [5, 5, 5, 5] });
+    expect(SEAT_LAYOUTS).toEqual({ 4: [4], 8: [4, 4], 10: [2, 4, 4], 12: [4, 4, 4], 16: [4, 4, 4, 4], 20: [5, 5, 5, 5] });
     const p = seatPositions(10);
     expect(p).toHaveLength(10);
     expect(p[0]).toEqual({ seatIndex: 0, rowIndex: 0, columnIndex: 0 });
-    expect(p[5]).toEqual({ seatIndex: 5, rowIndex: 1, columnIndex: 0 });
+    expect(p[2]).toEqual({ seatIndex: 2, rowIndex: 1, columnIndex: 0 });
+    expect(p[9]).toEqual({ seatIndex: 9, rowIndex: 2, columnIndex: 3 });
     expect(seatPositions(20).at(-1)).toEqual({ seatIndex: 19, rowIndex: 3, columnIndex: 4 });
   });
 });

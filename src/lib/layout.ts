@@ -1,7 +1,7 @@
 export const SEAT_LAYOUTS = {
   4: [4], // live streams only: host + 3 co-hosts (audio rooms are created with 8-20)
   8: [4, 4],
-  10: [5, 5],
+  10: [2, 4, 4], // two centred on top (host + one), eight below
   12: [4, 4, 4],
   16: [4, 4, 4, 4],
   20: [5, 5, 5, 5],

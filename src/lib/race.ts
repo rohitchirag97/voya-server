@@ -5,11 +5,11 @@
 // A race: seated people join (up to 6) in the lobby, an admin or a racer starts it (2 or more), a 3 s countdown, then
 // 3 laps. Once the first car finishes the others get GRACE_MS; whoever hasn't finished by then is placed by how far
 // they got. A racer who leaves the room or goes quiet (no input for QUIET_MS) is out and placed last.
-import { bump, CAR_KEYS, COLORS, distance, gridCar, LAPS, stats, step } from "../../public/games/race/physics.js";
+import { bump, CAR_KEYS, COLORS, distance, DT, gridCar, LAPS, stats, step } from "../../public/games/race/physics.js";
 
 export type Levels = { engine?: number; tyres?: number; brakes?: number; body?: number };
 export type Racer = { userId: string; displayName: string | null; avatarUrl: string | null; car: string; color: number; levels: Levels };
-export type Car = { x: number; z: number; h: number; v: number; i: number; lap: number };
+export type Car = { x: number; z: number; h: number; v: number; vx: number; vz: number; w: number; s: number; i: number; lap: number };
 export type Input = { steer: number; brake: boolean };
 export type Result = { userId: string; displayName: string | null; place: number; timeMs: number | null; finished: boolean; out: boolean; points: number };
 export type RaceState = {
@@ -90,17 +90,20 @@ export function tick(s: RaceState, now: number, inputs: Map<string, Input>, quie
   const t = now - next.startAt!;
   const finish = [...next.finish];
   let endAt = next.endAt;
-  next.cars.forEach((car, k) => {
-    if (next.out[k]) return void (car.v = 0);
-    // Finished cars roll to a stop; racing cars use their buttons.
-    const input = finish[k] !== null ? { steer: 0, brake: true } : inputs.get(next.racers[k]!.userId) ?? { steer: 0, brake: false };
-    step(car, input, sts[k]);
-    if (finish[k] === null && car.lap >= LAPS) {
-      finish[k] = t;
-      endAt ??= now + GRACE_MS;
-    }
-  });
-  bump(next.cars.map((c, k) => (next.out[k] ? null : c)), sts);
+  // Two half-steps with bumps after each, so fast cars can't pass through each other between server steps.
+  for (let half = 0; half < 2; half++) {
+    next.cars.forEach((car, k) => {
+      if (next.out[k]) return void Object.assign(car, { v: 0, vx: 0, vz: 0, w: 0 });
+      // Finished cars roll to a stop; racing cars use their buttons.
+      const input = finish[k] !== null ? { steer: 0, brake: true, park: true } : inputs.get(next.racers[k]!.userId) ?? { steer: 0, brake: false };
+      step(car, input, sts[k], DT / 2);
+      if (finish[k] === null && car.lap >= LAPS) {
+        finish[k] = t;
+        endAt ??= now + GRACE_MS;
+      }
+    });
+    bump(next.cars.map((c, k) => (next.out[k] ? null : c)), sts);
+  }
   const done = next.racers.every((_, k) => finish[k] !== null || next.out[k]);
   const cur = { ...next, finish, endAt };
   return done || (endAt !== null && now >= endAt) || t >= MAX_RACE_MS ? settle(cur) : cur;
@@ -126,7 +129,7 @@ export function wire(s: RaceState) {
     v: s.v,
     phase: s.phase,
     racers: s.racers.map(({ levels: _, ...r }) => r),
-    cars: s.cars.map((c) => [+c.x.toFixed(2), +c.z.toFixed(2), +c.h.toFixed(3), +c.v.toFixed(2), c.lap, c.i]),
+    cars: s.cars.map((c) => [+c.x.toFixed(2), +c.z.toFixed(2), +c.h.toFixed(3), +c.v.toFixed(2), c.lap, c.i, +c.vx.toFixed(2), +c.vz.toFixed(2), +c.w.toFixed(3), +c.s.toFixed(3)]),
     finish: s.finish,
     out: s.out,
     startAt: s.startAt,

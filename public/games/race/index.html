@@ -104,7 +104,7 @@
 
 <div class="pad" id="pad" hidden>
   <button id="left" aria-label="Steer left">◀</button>
-  <div class="mid"><small>Gas is automatic</small><button id="brake" class="brake" aria-label="Brake">BRAKE</button></div>
+  <div class="mid"><small>Gas is automatic · hold to reverse</small><button id="brake" class="brake" aria-label="Brake. Hold when stopped to reverse">BRAKE</button></div>
   <button id="right" aria-label="Steer right">▶</button>
 </div>
 
@@ -275,7 +275,7 @@ function buildCars() {
   if (k >= 0) follow = me.userId;
   else if (!follow || !s?.racers.some((r) => r.userId === follow)) follow = s?.racers[0]?.userId ?? null;
 }
-const fromWire = (c) => ({ x: c[0], z: c[1], h: c[2], v: c[3], lap: c[4], i: c[5] });
+const fromWire = (c) => ({ x: c[0], z: c[1], h: c[2], v: c[3], lap: c[4], i: c[5], vx: c[6] ?? 0, vz: c[7] ?? 0, w: c[8] ?? 0, s: c[9] ?? 0 });
 const myStats = () => { const k = myIndex(); return P.stats(s.racers[k].car, g?.cars?.[s.racers[k].car] ?? {}); };
 
 function onCars(cars, serverNow) {
@@ -291,7 +291,7 @@ function onCars(cars, serverNow) {
     const old = { x: mine.x, z: mine.z, h: mine.h };
     if (d > 8) { Object.assign(mine, srv); vis.x = vis.z = vis.h = 0; prev = null; return; }
     const f = 0.18;
-    mine.x += (srv.x - mine.x) * f; mine.z += (srv.z - mine.z) * f; mine.v += (srv.v - mine.v) * f;
+    mine.x += (srv.x - mine.x) * f; mine.z += (srv.z - mine.z) * f; mine.v += (srv.v - mine.v) * f; mine.vx = srv.vx; mine.vz = srv.vz; mine.w = srv.w; mine.s = srv.s; // motion straight from the server, so bumps land at once
     let dh = srv.h - mine.h; dh = Math.atan2(Math.sin(dh), Math.cos(dh)); mine.h += dh * f;
     mine.lap = srv.lap; mine.i = P.nearest(mine.x, mine.z, mine.i);
     // The correction goes into a visual offset that fades over a few frames, so the car never visibly hops.
