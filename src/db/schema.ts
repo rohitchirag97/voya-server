@@ -231,6 +231,8 @@ export const rooms = pgTable(
     chess: jsonb("chess").$type<ChessState>(),
     // Horn Clash mode: seats in one row, the field below. Matches live in memory (services/hornClash.ts).
     horn: boolean("horn").notNull().default(false),
+    // Voya Racers mode: seats in one row, the race below. Races live in memory (services/race.ts).
+    race: boolean("race").notNull().default(false),
     // Wheel mode (null = off): the elimination wheel round people pay into, see lib/wheel.ts and services/wheel.ts.
     wheel: jsonb("wheel").$type<WheelState>(),
     // Carrom mode (null = off): the lobby or running game, see lib/carrom.ts. Seats in one row, the board below.
@@ -1086,6 +1088,21 @@ export const hornStats = pgTable("horn_stats", {
   userId: uuid("user_id").primaryKey().references(() => users.id, { onDelete: "cascade" }),
   wins: integer("wins").notNull().default(0),
   games: integer("games").notNull().default(0),
+  updatedAt: ts("updated_at").notNull().defaultNow(),
+});
+
+// Voya Racers garage, one row per person: race points (earned only by racing, never coins), the cars they own with
+// each car's part levels, the car and colour they race in, and wins.
+export const raceGarages = pgTable("race_garages", {
+  userId: uuid("user_id").primaryKey().references(() => users.id, { onDelete: "cascade" }),
+  points: integer("points").notNull().default(0),
+  dayPoints: integer("day_points").notNull().default(0), // earned on `day` (India), for the daily cap
+  day: text("day").notNull().default(""),
+  cars: jsonb("cars").$type<Record<string, { engine: number; tyres: number; brakes: number; body: number }>>().notNull().default({ sprinter: { engine: 0, tyres: 0, brakes: 0, body: 0 } }),
+  car: text("car").notNull().default("sprinter"),
+  color: integer("color").notNull().default(0),
+  races: integer("races").notNull().default(0),
+  wins: integer("wins").notNull().default(0),
   updatedAt: ts("updated_at").notNull().defaultNow(),
 });
 

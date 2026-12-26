@@ -1,0 +1,535 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
+<title>Voya Racers</title>
+<style>
+  /* Voya Racers: a free 3D car race in a room (rules: server/src/lib/race.ts, driving: physics.js here, shared with the
+     server). The server drives every car 20 times a second from the racers' buttons; this page draws it in 3D and
+     predicts your own car so it reacts at once. ?room=<id>. */
+  :root { --bg: #10202c; --panel: rgba(14, 22, 34, .92); --hair: rgba(255,255,255,.14); --text: #f4f8ff; --muted: #a9b8cc; --gold: #ffd45a; --go: #2fbf5a; --red: #e5484d; }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; user-select: none; }
+  html, body { margin: 0; height: 100%; color: var(--text); font: 600 13px/1.3 Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; font-variant-numeric: tabular-nums; }
+  body { background: var(--bg); overflow: hidden; position: relative; border-radius: 16px; }
+  button { font: inherit; color: inherit; cursor: pointer; border: 0; }
+  [hidden] { display: none !important; }
+  canvas#gl { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+
+  /* HUD */
+  .hud { position: absolute; left: 8px; right: 8px; top: 8px; display: flex; gap: 6px; align-items: flex-start; pointer-events: none; }
+  .chip { background: rgba(0,0,0,.5); border-radius: 12px; padding: 4px 9px; font-weight: 900; }
+  .chip small { display: block; font-size: 9px; color: var(--muted); font-weight: 700; letter-spacing: .04em; }
+  .chip b { font-size: 17px; }
+  .grow { flex: 1; }
+  .order { display: flex; flex-direction: column; gap: 3px; pointer-events: auto; }
+  .order button { display: flex; align-items: center; gap: 5px; background: rgba(0,0,0,.45); border-radius: 10px; padding: 2px 7px 2px 3px; font-size: 11px; max-width: 128px; text-align: left; }
+  .order button.on { box-shadow: inset 0 0 0 2px var(--gold); }
+  .order i { width: 16px; height: 16px; border-radius: 50%; flex: none; font-style: normal; font-size: 10px; display: grid; place-items: center; color: #111; font-weight: 900; }
+  .order span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #map { position: absolute; left: 8px; bottom: 74px; width: 92px; height: 92px; background: rgba(0,0,0,.35); border-radius: 12px; pointer-events: none; }
+  .big { position: absolute; left: 50%; top: 38%; transform: translate(-50%, -50%); font-size: 64px; font-weight: 900; color: var(--gold); text-shadow: 0 4px 0 rgba(0,0,0,.5); pointer-events: none; }
+
+  /* controls */
+  .pad { position: absolute; left: 0; right: 0; bottom: 8px; display: flex; justify-content: space-between; align-items: flex-end; padding: 0 10px; }
+  .pad button { width: 76px; height: 62px; border-radius: 18px; background: rgba(255,255,255,.16); box-shadow: inset 0 0 0 2px rgba(255,255,255,.25); font-size: 28px; font-weight: 900; display: grid; place-items: center; touch-action: none; }
+  .pad button.down { background: rgba(255,255,255,.38); }
+  .pad .brake { width: 92px; height: 48px; font-size: 14px; background: rgba(229,72,77,.35); box-shadow: inset 0 0 0 2px rgba(229,72,77,.7); }
+  .pad .brake.down { background: rgba(229,72,77,.7); }
+  .pad .mid { display: flex; flex-direction: column; align-items: center; gap: 4px; }
+  .pad .mid small { color: var(--muted); font-size: 10px; }
+
+  /* panels (lobby, results, garage) */
+  .sheet { position: absolute; inset: 8px; background: var(--panel); border-radius: 16px; padding: 12px; display: flex; flex-direction: column; gap: 10px; overflow: auto; }
+  #lobby { background: linear-gradient(180deg, rgba(14,22,34,.55) 0%, rgba(14,22,34,.86) 45%, rgba(14,22,34,.94) 100%), url(lobby.webp) center top / cover; }
+  .trophy { display: block; width: 110px; height: 110px; object-fit: contain; margin: 0 auto -4px; filter: drop-shadow(0 6px 14px rgba(0,0,0,.45)); }
+  .sheet h1 { margin: 0; font-size: 20px; }
+  .sheet h2 { margin: 4px 0 0; font-size: 14px; color: var(--muted); }
+  .sub { color: var(--muted); font-size: 12px; }
+  .row { display: flex; align-items: center; gap: 8px; }
+  .racers { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  .racer { display: flex; align-items: center; gap: 7px; background: rgba(255,255,255,.07); border-radius: 12px; padding: 6px; min-width: 0; }
+  .racer img { width: 30px; height: 30px; border-radius: 50%; object-fit: cover; flex: none; background: #555; }
+  .racer .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .racer .car { font-size: 11px; color: var(--muted); display: flex; align-items: center; gap: 4px; }
+  .dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; flex: none; box-shadow: 0 0 0 1px rgba(0,0,0,.4); }
+  .empty { border: 1px dashed var(--hair); background: none; color: var(--muted); justify-content: center; min-height: 42px; }
+  .btns { display: flex; gap: 8px; flex-wrap: wrap; margin-top: auto; }
+  .btn { flex: 1; min-width: 110px; border-radius: 14px; padding: 12px; font-weight: 900; font-size: 15px; background: rgba(255,255,255,.12); }
+  .btn.go { background: var(--go); color: #062b12; }
+  .btn.gold { background: var(--gold); color: #3a2600; }
+  .btn:disabled { opacity: .45; }
+  .pts { color: var(--gold); font-weight: 900; }
+  table.res { width: 100%; border-collapse: collapse; }
+  table.res td { padding: 6px 4px; border-bottom: 1px solid var(--hair); }
+  table.res td.p { width: 26px; font-weight: 900; color: var(--gold); }
+  table.res td.t { text-align: right; color: var(--muted); }
+  table.res tr.me td { color: var(--gold); }
+
+  /* garage */
+  .cars { display: flex; flex-direction: column; gap: 6px; }
+  .carrow { display: flex; gap: 8px; align-items: center; background: rgba(255,255,255,.07); border-radius: 12px; padding: 8px; }
+  .carrow.on { box-shadow: inset 0 0 0 2px var(--gold); }
+  .carrow .info { flex: 1; min-width: 0; }
+  .bars { display: grid; grid-template-columns: auto 1fr; gap: 2px 6px; font-size: 10px; color: var(--muted); margin-top: 4px; }
+  .bar { height: 6px; border-radius: 3px; background: rgba(255,255,255,.12); align-self: center; overflow: hidden; }
+  .bar i { display: block; height: 100%; background: linear-gradient(90deg, #5fd0ff, #2fbf5a); }
+  .small { border-radius: 10px; padding: 7px 10px; font-weight: 900; font-size: 12px; background: rgba(255,255,255,.14); white-space: nowrap; }
+  .small.gold { background: var(--gold); color: #3a2600; }
+  .part { display: flex; align-items: center; gap: 8px; background: rgba(255,255,255,.07); border-radius: 12px; padding: 8px; }
+  .part .info { flex: 1; }
+  .pips { display: flex; gap: 3px; margin-top: 3px; }
+  .pips i { width: 14px; height: 6px; border-radius: 3px; background: rgba(255,255,255,.15); }
+  .pips i.on { background: var(--gold); }
+  .colors { display: flex; gap: 8px; }
+  .colors button { width: 30px; height: 30px; border-radius: 50%; box-shadow: 0 0 0 2px rgba(0,0,0,.3); }
+  .colors button.on { box-shadow: 0 0 0 3px var(--gold); }
+  .toast { position: absolute; left: 50%; bottom: 22%; transform: translateX(-50%); background: rgba(0,0,0,.85); color: #fff; padding: 8px 14px; border-radius: 16px; font-size: 13px; opacity: 0; transition: opacity .2s; pointer-events: none; z-index: 9; white-space: nowrap; }
+  .toast.show { opacity: 1; }
+</style>
+<script type="importmap">{ "imports": { "three": "/games/vendor/three/three.module.min.js" } }</script>
+</head>
+<body>
+<canvas id="gl"></canvas>
+
+<div class="hud" id="hud" hidden>
+  <div class="chip"><small>LAP</small><b id="lap">1/3</b></div>
+  <div class="chip"><small>POSITION</small><b id="pos">–</b></div>
+  <div class="chip"><small>TIME</small><b id="time">0:00</b></div>
+  <div class="grow"></div>
+  <div class="order" id="order"></div>
+</div>
+<canvas id="map" width="184" height="184" hidden></canvas>
+<div class="big" id="big" hidden></div>
+
+<div class="pad" id="pad" hidden>
+  <button id="left" aria-label="Steer left">◀</button>
+  <div class="mid"><small>Gas is automatic</small><button id="brake" class="brake" aria-label="Brake">BRAKE</button></div>
+  <button id="right" aria-label="Steer right">▶</button>
+</div>
+
+<div class="sheet" id="lobby" hidden></div>
+<div class="sheet" id="garage" hidden></div>
+<div class="toast" id="toast"></div>
+
+<script src="/games/socket.io.min.js"></script>
+<script type="module">
+import * as THREE from 'three';
+import * as P from './physics.js';
+import { RoomEnvironment } from '/games/vendor/three/RoomEnvironment.js';
+import { buildCar, animateCar, MODELS } from './cars3d.js';
+
+const $ = (id) => document.getElementById(id);
+const ROOM = new URLSearchParams(location.search).get('room');
+const esc = (t) => String(t ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+const pic = (p) => p?.avatarUrl || `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40"><circle cx="20" cy="20" r="20" fill="#5b6b82"/><text x="20" y="26" font-size="18" text-anchor="middle" fill="#fff" font-family="sans-serif">${esc((p?.displayName ?? '?')[0]?.toUpperCase())}</text></svg>`)}`;
+const fmt = (ms) => `${Math.floor(ms / 60000)}:${String(Math.floor((ms % 60000) / 1000)).padStart(2, '0')}.${String(Math.floor((ms % 1000) / 100))}`;
+const ord = (n) => `${n}${['th', 'st', 'nd', 'rd'][n % 100 > 10 && n % 100 < 14 ? 0 : n % 10] ?? 'th'}`;
+
+let me = null, s = null, g = null, offset = 0, follow = null, garageCar = null;
+const nameOf = (r) => (r.userId === me?.userId ? 'You' : r.displayName ?? 'Racer');
+const now = () => Date.now() + offset;
+const myIndex = () => (s && me ? s.racers.findIndex((r) => r.userId === me.userId) : -1);
+const racing = () => s && (s.phase === 'countdown' || s.phase === 'racing');
+
+function toast(msg) { const t = $('toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove('show'), 2400); }
+
+// ---------- 3D scene ----------
+const canvas = $('gl');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5));
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+const scene = new THREE.Scene();
+scene.background = new THREE.Color('#8fd3ff');
+scene.fog = new THREE.Fog('#8fd3ff', 90, 260);
+scene.environment = new THREE.PMREMGenerator(renderer).fromScene(new RoomEnvironment(), 0.04).texture; // reflections on paint, glass and chrome, baked once
+const camera = new THREE.PerspectiveCamera(62, 1, 0.5, 600);
+scene.add(new THREE.HemisphereLight('#ffffff', '#4a7a3a', 1.1));
+const sun = new THREE.DirectionalLight('#fff3dc', 1.4);
+sun.position.set(60, 120, 40);
+scene.add(sun);
+const lambert = (c) => new THREE.MeshLambertMaterial({ color: c });
+
+// Ground, road, kerbs, walls, start line, trees: all built from the shared track.
+{
+  const grass = new THREE.TextureLoader().load('grass.webp');
+  grass.wrapS = grass.wrapT = THREE.RepeatWrapping;
+  grass.repeat.set(90, 90); // one tile per 10 m
+  grass.colorSpace = THREE.SRGBColorSpace;
+  grass.anisotropy = Math.min(4, renderer.capabilities.getMaxAnisotropy());
+  const ground = new THREE.Mesh(new THREE.PlaneGeometry(900, 900), new THREE.MeshLambertMaterial({ map: grass, color: '#d8e8c8' })); // tint tones the bright art down a little
+  ground.rotation.x = -Math.PI / 2;
+  ground.position.set(20, -0.02, 85);
+  scene.add(ground);
+  const strip = (inner, outer, y, colorOf, map) => {
+    const pos = [], col = [], idx = [], uv = [];
+    const c = new THREE.Color();
+    P.track.forEach((p, i) => {
+      const nx = -p.dz, nz = p.dx; // left of the road
+      for (const off of [inner, outer]) { pos.push(p.x + nx * off, y, p.z + nz * off); uv.push((off - inner) / 6, (i * P.LAP_M) / P.N / 6); }
+      c.set(colorOf(i));
+      col.push(c.r, c.g, c.b, c.r, c.g, c.b);
+      const a = i * 2, b = ((i + 1) % P.N) * 2;
+      idx.push(a, b, a + 1, a + 1, b, b + 1);
+    });
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+    geo.setIndex(idx);
+    geo.computeVertexNormals();
+    const m = new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide, map: map ?? null }));
+    scene.add(m);
+  };
+  const asphalt = new THREE.TextureLoader().load('asphalt.webp');
+  asphalt.wrapS = asphalt.wrapT = THREE.RepeatWrapping;
+  asphalt.colorSpace = THREE.SRGBColorSpace;
+  asphalt.anisotropy = Math.min(4, renderer.capabilities.getMaxAnisotropy());
+  strip(-P.HALF, P.HALF, 0, () => '#ffffff', asphalt); // road
+  strip(P.HALF - 0.1, P.HALF + 1.4, 0.02, (i) => (Math.floor(i / 2) % 2 ? '#f4f4f4' : '#d7263d')); // kerbs
+  strip(-P.HALF - 1.4, -P.HALF + 0.1, 0.02, (i) => (Math.floor(i / 2) % 2 ? '#f4f4f4' : '#d7263d'));
+  // Low walls: one box per track step on each side.
+  const wallGeo = new THREE.BoxGeometry(0.6, 1, 2.2);
+  const walls = new THREE.InstancedMesh(wallGeo, lambert('#dfe6ee'), P.N * 2);
+  const o = new THREE.Object3D();
+  P.track.forEach((p, i) => {
+    for (const side of [1, -1]) {
+      o.position.set(p.x - p.dz * side * (P.HALF + 1.8), 0.5, p.z + p.dx * side * (P.HALF + 1.8));
+      o.rotation.set(0, Math.atan2(p.dx, p.dz), 0);
+      o.updateMatrix();
+      walls.setMatrixAt(i * 2 + (side > 0 ? 0 : 1), o.matrix);
+    }
+  });
+  scene.add(walls);
+  // Start line: a checkered band across the road, and a gate over it.
+  const t0 = P.track[0];
+  const cv = document.createElement('canvas'); cv.width = 128; cv.height = 16;
+  const cx = cv.getContext('2d');
+  for (let i = 0; i < 16; i++) for (let j = 0; j < 2; j++) { cx.fillStyle = (i + j) % 2 ? '#111' : '#fff'; cx.fillRect(i * 8, j * 8, 8, 8); }
+  const line = new THREE.Mesh(new THREE.PlaneGeometry(P.HALF * 2, 2), new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(cv) }));
+  line.rotation.x = -Math.PI / 2;
+  line.position.y = 0.04;
+  const gate = new THREE.Group(); // its x axis runs across the road
+  gate.add(line);
+  for (const side of [1, -1]) { const post = new THREE.Mesh(new THREE.BoxGeometry(0.8, 7, 0.8), lambert('#24324a')); post.position.set(side * (P.HALF + 2), 3.5, 0); gate.add(post); }
+  const beam = new THREE.Mesh(new THREE.BoxGeometry(P.HALF * 2 + 5, 1.6, 0.8), lambert('#ffd45a'));
+  beam.position.y = 7;
+  gate.add(beam);
+  gate.position.set(t0.x, 0, t0.z);
+  gate.rotation.y = Math.atan2(t0.dx, t0.dz);
+  scene.add(gate);
+  // Trees, placed off the road (same spots for everyone).
+  let seed = 7;
+  const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  const trunks = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.35, 0.45, 2, 6), lambert('#7a5230'), 160);
+  const tops = new THREE.InstancedMesh(new THREE.ConeGeometry(2.2, 5, 7), lambert('#2f7d3a'), 160);
+  let n = 0;
+  for (let k = 0; k < 900 && n < 160; k++) {
+    const x = -230 + rnd() * 500, z = -110 + rnd() * 400;
+    const p = P.track[P.nearest(x, z)];
+    if (Math.hypot(p.x - x, p.z - z) < P.HALF + 7) continue;
+    const sc = 0.8 + rnd() * 0.8;
+    o.rotation.set(0, 0, 0); o.scale.set(sc, sc, sc);
+    o.position.set(x, sc, z); o.updateMatrix(); trunks.setMatrixAt(n, o.matrix);
+    o.position.set(x, 2 * sc + 2.3 * sc, z); o.updateMatrix(); tops.setMatrixAt(n, o.matrix);
+    n++;
+  }
+  trunks.count = tops.count = n;
+  scene.add(trunks, tops);
+}
+
+// Cars: detailed models built in code (cars3d.js); the racer picks the colour. Only the phone draws them.
+function makeCar(model, color, name) {
+  const car = buildCar(model, color);
+  const roof = MODELS[model]?.cabin[4] ?? 1.5;
+  // Name tag above the car.
+  const cv = document.createElement('canvas'); cv.width = 256; cv.height = 64;
+  const c2 = cv.getContext('2d');
+  c2.font = '900 34px system-ui, sans-serif'; c2.textAlign = 'center'; c2.textBaseline = 'middle';
+  c2.fillStyle = 'rgba(0,0,0,.55)'; c2.beginPath(); c2.roundRect?.(8, 8, 240, 48, 20); c2.fill();
+  c2.fillStyle = '#fff'; c2.fillText(String(name).slice(0, 14), 128, 33);
+  const tag = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(cv), depthTest: false }));
+  tag.scale.set(2.6, 0.65, 1);
+  tag.position.y = roof + 1.1;
+  tag.name = 'tag';
+  car.add(tag);
+  scene.add(car);
+  return car;
+}
+
+// ---------- the race on screen ----------
+// meshes: one per racer. snaps: the server's car updates (time, cars) for smooth drawing of the others.
+let meshes = [], snaps = [], mine = null, myInput = { steer: 0, brake: false }, acc = 0, lastFrame = performance.now(), ping = 120;
+const DELAY = 100; // others are drawn this far behind the server, between two updates
+
+function buildCars() {
+  meshes.forEach((m) => scene.remove(m));
+  meshes = s ? s.racers.map((r) => makeCar(r.car, P.COLORS[r.color] ?? P.COLORS[0], nameOf(r))) : [];
+  snaps = [];
+  mine = null;
+  const k = myIndex();
+  if (s && k >= 0 && s.cars[k]) mine = fromWire(s.cars[k]);
+  // A racer always follows their own car; watchers keep who they picked while that car is in the race.
+  if (k >= 0) follow = me.userId;
+  else if (!follow || !s?.racers.some((r) => r.userId === follow)) follow = s?.racers[0]?.userId ?? null;
+}
+const fromWire = (c) => ({ x: c[0], z: c[1], h: c[2], v: c[3], lap: c[4], i: c[5] });
+const myStats = () => { const k = myIndex(); return P.stats(s.racers[k].car, g?.cars?.[s.racers[k].car] ?? {}); };
+
+function onCars(cars, serverNow) {
+  snaps.push({ t: serverNow, cars });
+  while (snaps.length > 30) snaps.shift();
+  // My car: the server's copy, moved on by about the ping with my current buttons, then eased toward.
+  const k = myIndex();
+  if (mine && k >= 0 && cars[k] && s.phase === 'racing') {
+    const srv = fromWire(cars[k]);
+    const st = myStats();
+    for (let n = Math.round(ping / 2 / 50); n > 0; n--) P.step(srv, myInput, st);
+    const d = Math.hypot(srv.x - mine.x, srv.z - mine.z);
+    if (d > 8) Object.assign(mine, srv);
+    else {
+      const f = 0.18;
+      mine.x += (srv.x - mine.x) * f; mine.z += (srv.z - mine.z) * f; mine.v += (srv.v - mine.v) * f;
+      let dh = srv.h - mine.h; dh = Math.atan2(Math.sin(dh), Math.cos(dh)); mine.h += dh * f;
+      mine.lap = srv.lap; mine.i = P.nearest(mine.x, mine.z, mine.i);
+    }
+  }
+}
+
+// Others: between the two server updates around (now - DELAY).
+function sampled(k) {
+  if (!snaps.length) return s?.cars[k] ? fromWire(s.cars[k]) : null;
+  const t = now() - DELAY;
+  let a = snaps[0], b = snaps[snaps.length - 1];
+  for (let i = 0; i < snaps.length - 1; i++) if (snaps[i].t <= t && snaps[i + 1].t >= t) { a = snaps[i]; b = snaps[i + 1]; break; }
+  const A = a.cars[k], B = b.cars[k];
+  if (!A || !B) return null;
+  const f = b.t === a.t ? 1 : Math.max(0, Math.min(1, (t - a.t) / (b.t - a.t)));
+  let dh = B[2] - A[2]; dh = Math.atan2(Math.sin(dh), Math.cos(dh));
+  return { x: A[0] + (B[0] - A[0]) * f, z: A[1] + (B[1] - A[1]) * f, h: A[2] + dh * f, v: B[3], lap: B[4], i: B[5] };
+}
+
+const camPos = new THREE.Vector3(0, 30, -40), camLook = new THREE.Vector3();
+function frame(t) {
+  requestAnimationFrame(frame);
+  const dt = Math.min(0.1, (t - lastFrame) / 1000);
+  lastFrame = t;
+  const k = myIndex();
+  if (mine && s?.phase === 'racing' && s.finish[k] === null && !s.out[k]) {
+    acc += dt;
+    const st = myStats();
+    while (acc >= P.DT) { P.step(mine, myInput, st); acc -= P.DT; }
+  }
+  const pos = [];
+  meshes.forEach((m, i) => {
+    const c = i === k && mine && s.phase === 'racing' && s.finish[i] === null ? mine : sampled(i);
+    pos[i] = c;
+    if (!c) return void (m.visible = false); // the lobby: no cars on the road yet
+    m.position.set(c.x, 0, c.z);
+    m.rotation.y = c.h;
+    animateCar(m, c.h, c.v, dt);
+    m.visible = !s.out[i];
+    m.getObjectByName('tag').visible = s.racers[i].userId !== follow; // no tag on the car you're behind
+  });
+  // Camera: behind the car being followed (or high over the start before a race).
+  const fi = s ? s.racers.findIndex((r) => r.userId === follow) : -1;
+  const c = pos[fi];
+  if (c) {
+    const dx = Math.sin(c.h), dz = Math.cos(c.h);
+    camPos.lerp(new THREE.Vector3(c.x - dx * 11, 5.5, c.z - dz * 11), 1 - Math.pow(0.002, dt));
+    camLook.lerp(new THREE.Vector3(c.x + dx * 8, 1.2, c.z + dz * 8), 1 - Math.pow(0.0005, dt));
+  } else {
+    const a = t / 9000, t0 = P.track[0];
+    camPos.set(t0.x + Math.sin(a) * 60, 40, t0.z + Math.cos(a) * 60 + 60);
+    camLook.set(20, 0, 85);
+  }
+  camera.position.copy(camPos);
+  camera.lookAt(camLook);
+  renderer.render(scene, camera);
+  hud(pos);
+}
+
+function resize() {
+  const w = innerWidth, h = innerHeight;
+  renderer.setSize(w, h, false);
+  camera.aspect = w / h;
+  camera.updateProjectionMatrix();
+}
+addEventListener('resize', resize);
+resize();
+
+// ---------- HUD ----------
+const map = $('map').getContext('2d');
+const xs = P.track.map((p) => p.x), zs = P.track.map((p) => p.z);
+const [minX, maxX, minZ, maxZ] = [Math.min(...xs), Math.max(...xs), Math.min(...zs), Math.max(...zs)];
+const sc = 160 / Math.max(maxX - minX, maxZ - minZ);
+// Seen from above with the road's +z up the map, +x is on the left (as it is for a driver facing +z).
+const mx = (x) => 172 - (x - minX) * sc, mz = (z) => 172 - (z - minZ) * sc;
+let lastHud = 0;
+function hud(pos) {
+  const on = !!s && (s.phase === 'racing' || s.phase === 'countdown');
+  $('hud').hidden = $('map').hidden = !on;
+  $('pad').hidden = !on || myIndex() < 0 || s.finish[myIndex()] !== null || s.out[myIndex()];
+  if (s?.phase === 'countdown') { const n = Math.ceil((s.startAt - now()) / 1000); $('big').hidden = false; $('big').textContent = n > 0 ? n : 'GO!'; }
+  else if (s?.phase === 'racing' && now() - s.startAt < 900) { $('big').hidden = false; $('big').textContent = 'GO!'; }
+  else $('big').hidden = true;
+  if (!on || performance.now() - lastHud < 100) return;
+  lastHud = performance.now();
+  const order = s.racers.map((r, i) => ({ r, i, d: s.out[i] ? -1e9 : s.finish[i] !== null ? 1e9 - s.finish[i] : pos[i] ? P.distance(pos[i]) : -1e8 })).sort((a, b) => b.d - a.d);
+  const fi = s.racers.findIndex((r) => r.userId === follow);
+  const fc = pos[fi];
+  $('lap').textContent = `${Math.min(P.LAPS, Math.max(1, (fc?.lap ?? 0) + 1))}/${P.LAPS}`;
+  $('pos').textContent = fi >= 0 ? `${ord(order.findIndex((o) => o.i === fi) + 1)}/${s.racers.length}` : '–';
+  $('time').textContent = s.phase === 'racing' ? fmt(Math.max(0, (s.finish[fi] ?? now() - s.startAt))) : '0:00.0';
+  $('order').innerHTML = order.map((o, n) => `<button data-u="${o.r.userId}" class="${o.r.userId === follow ? 'on' : ''}"><i style="background:${P.COLORS[o.r.color]}">${n + 1}</i><span>${esc(nameOf(o.r))}${s.finish[o.i] !== null ? ' 🏁' : s.out[o.i] ? ' ✕' : ''}</span></button>`).join('');
+  // Minimap.
+  map.clearRect(0, 0, 184, 184);
+  map.strokeStyle = 'rgba(255,255,255,.7)'; map.lineWidth = 6; map.lineJoin = 'round';
+  map.beginPath(); P.track.forEach((p, i) => (i ? map.lineTo(mx(p.x), mz(p.z)) : map.moveTo(mx(p.x), mz(p.z)))); map.closePath(); map.stroke();
+  pos.forEach((c, i) => { if (!c || s.out[i]) return; map.fillStyle = P.COLORS[s.racers[i].color]; map.beginPath(); map.arc(mx(c.x), mz(c.z), s.racers[i].userId === follow ? 8 : 6, 0, 7); map.fill(); });
+}
+$('order').addEventListener('click', (e) => { const b = e.target.closest('button[data-u]'); if (b) follow = b.dataset.u; });
+
+// ---------- controls ----------
+function setInput(patch) {
+  const next = { ...myInput, ...patch };
+  if (next.steer === myInput.steer && next.brake === myInput.brake) return;
+  myInput = next;
+  sendInput();
+}
+function sendInput() {
+  if (!racing() || myIndex() < 0) return;
+  const t0 = performance.now();
+  socket.timeout(3000).emitWithAck('race:input', { key: ROOM, ...myInput }).then(() => (ping = ping * 0.8 + (performance.now() - t0) * 0.2)).catch(() => {});
+}
+setInterval(sendInput, 1000); // a heartbeat: the server puts quiet racers out after 10 s
+const held = { left: false, right: false };
+const steerNow = () => (held.left && !held.right ? -1 : held.right && !held.left ? 1 : 0);
+// Heading goes up toward +x, which is screen-left for a camera behind the car: left steers +1.
+for (const [id, key] of [['left', 'left'], ['right', 'right']]) {
+  const b = $(id);
+  const down = (e) => { e.preventDefault(); held[key] = true; b.classList.add('down'); setInput({ steer: -steerNow() }); };
+  const up = (e) => { e.preventDefault(); held[key] = false; b.classList.remove('down'); setInput({ steer: -steerNow() }); };
+  b.addEventListener('pointerdown', down); b.addEventListener('pointerup', up); b.addEventListener('pointercancel', up); b.addEventListener('pointerleave', up);
+}
+{
+  const b = $('brake');
+  const set = (on) => (e) => { e.preventDefault(); b.classList.toggle('down', on); setInput({ brake: on }); };
+  b.addEventListener('pointerdown', set(true)); b.addEventListener('pointerup', set(false)); b.addEventListener('pointercancel', set(false)); b.addEventListener('pointerleave', set(false));
+}
+addEventListener('keydown', (e) => { if (e.key === 'ArrowLeft') held.left = true; else if (e.key === 'ArrowRight') held.right = true; else if (e.key === 'ArrowDown' || e.key === ' ') return setInput({ brake: true }); else return; setInput({ steer: -steerNow() }); });
+addEventListener('keyup', (e) => { if (e.key === 'ArrowLeft') held.left = false; else if (e.key === 'ArrowRight') held.right = false; else if (e.key === 'ArrowDown' || e.key === ' ') return setInput({ brake: false }); else return; setInput({ steer: -steerNow() }); });
+
+// ---------- lobby, results, garage ----------
+function drawLobby() {
+  const el = $('lobby');
+  el.hidden = !s || racing() || !$('garage').hidden;
+  if (el.hidden) return;
+  const inIt = myIndex() >= 0;
+  const slots = Array.from({ length: 6 }, (_, i) => s.racers[i]);
+  if (s.phase === 'finished' && s.results) {
+    el.innerHTML = `<img class="trophy" src="trophy.webp" alt=""><h1 style="text-align:center">Race results</h1>
+      <table class="res">${s.results.map((r) => `<tr class="${r.userId === me?.userId ? 'me' : ''}"><td class="p">${r.place}</td><td>${esc(r.userId === me?.userId ? 'You' : r.displayName ?? 'Racer')}${r.out ? ' <span class="sub">(out)</span>' : ''}</td><td class="t">${r.finished ? fmt(r.timeMs) : 'DNF'}</td><td class="t pts">${r.points ? `+${r.points}` : ''}</td></tr>`).join('')}</table>
+      <div class="sub">Race points are earned by finishing (up to ${g?.dailyCap ?? 1000} a day). A race of 2 pays half.</div>
+      <div class="btns"><button class="btn" id="g">🔧 Garage</button><button class="btn go" id="j">Race again</button></div>`;
+  } else {
+    el.innerHTML = `<h1>🏎️ Voya Racers</h1>
+      <div class="sub">Up to 6 cars · ${P.LAPS} laps · free. Take a seat and join, then a racer or a room admin starts.</div>
+      <div class="racers">${slots.map((r) => (r ? `<div class="racer"><img src="${esc(pic(r))}" alt=""><div style="min-width:0"><div class="nm">${esc(nameOf(r))}</div><div class="car"><span class="dot" style="background:${P.COLORS[r.color]}"></span>${esc(P.CARS[r.car]?.name ?? 'Car')}</div></div></div>` : '<div class="racer empty">Open</div>')).join('')}</div>
+      <div class="row sub">Your race points: <span class="pts">${(g?.points ?? 0).toLocaleString('en-IN')}</span></div>
+      <div class="btns"><button class="btn" id="g">🔧 Garage</button>${inIt ? '<button class="btn" id="l">Leave</button>' : `<button class="btn go" id="j" ${s.racers.length >= 6 ? 'disabled' : ''}>Join</button>`}${inIt || me?.admin ? `<button class="btn gold" id="st" ${s.racers.length < 2 ? 'disabled' : ''}>Start</button>` : ''}</div>`;
+  }
+  el.querySelector('#g')?.addEventListener('click', openGarage);
+  el.querySelector('#j')?.addEventListener('click', () => call('race:join', { roomId: ROOM }).then((st) => st && receive(st)));
+  el.querySelector('#l')?.addEventListener('click', () => call('race:leave', { roomId: ROOM }).then((st) => st && receive(st)));
+  el.querySelector('#st')?.addEventListener('click', () => call('race:start', { roomId: ROOM }));
+}
+
+function openGarage() { garageCar = g?.car ?? 'sprinter'; $('garage').hidden = false; drawLobby(); drawGarage(); }
+function closeGarage() { $('garage').hidden = true; drawLobby(); }
+function drawGarage() {
+  const el = $('garage');
+  if (el.hidden || !g) return;
+  const best = P.stats('phantom', { engine: 5, tyres: 5, brakes: 5, body: 5 });
+  const bars = (k) => {
+    const st = P.stats(k, g.cars[k] ?? {});
+    return [['Speed', st.top / best.top], ['Speed-up', st.accel / best.accel], ['Turning', st.turn / best.turn], ['Brakes', st.brake / best.brake], ['Weight', st.mass / best.mass]]
+      .map(([l, v]) => `<span>${l}</span><div class="bar"><i style="width:${Math.round(55 + 45 * ((v - 0.85) / 0.15))}%"></i></div>`).join('');
+  };
+  const sel = garageCar;
+  const owned = g.cars[sel];
+  el.innerHTML = `<div class="row"><h1 style="flex:1">🔧 Garage</h1><button class="small" id="x">Done</button></div>
+    <div class="row sub">Race points: <span class="pts">${g.points.toLocaleString('en-IN')}</span> · today ${g.today}/${g.dailyCap}</div>
+    <h2>Cars</h2>
+    <div class="cars">${P.CAR_KEYS.map((k) => { const c = P.CARS[k]; const have = !!g.cars[k];
+      return `<div class="carrow ${k === sel ? 'on' : ''}" data-car="${k}"><div class="info"><div><b>${c.name}</b> <span class="sub">${c.style}</span>${g.car === k ? ' <span class="pts">· racing</span>' : ''}</div><div class="bars">${bars(k)}</div></div>
+        ${have ? (g.car === k ? '' : `<button class="small" data-use="${k}">Use</button>`) : `<button class="small gold" data-buy="${k}" ${g.points < c.price ? 'disabled style="opacity:.5"' : ''}>${c.price.toLocaleString('en-IN')} pts</button>`}</div>`; }).join('')}</div>
+    <h2>${esc(P.CARS[sel].name)} parts</h2>
+    ${owned ? P.PART_KEYS.map((p) => { const lv = owned[p] ?? 0; const cost = P.LEVEL_COST[lv];
+      return `<div class="part"><div class="info"><b>${P.PARTS[p].name}</b> <span class="sub">${P.PARTS[p].what}</span><div class="pips">${Array.from({ length: P.MAX_LEVEL }, (_, i) => `<i class="${i < lv ? 'on' : ''}"></i>`).join('')}</div></div>
+        ${lv >= P.MAX_LEVEL ? '<span class="sub">Max</span>' : `<button class="small gold" data-up="${p}" ${g.points < cost ? 'disabled style="opacity:.5"' : ''}>Level ${lv + 1} · ${cost.toLocaleString('en-IN')}</button>`}</div>`; }).join('') : '<div class="sub">Buy this car to upgrade its parts.</div>'}
+    <h2>Colour</h2>
+    <div class="colors">${P.COLORS.map((c, i) => `<button data-col="${i}" class="${g.color === i ? 'on' : ''}" style="background:${c}" aria-label="Colour ${i + 1}"></button>`).join('')}</div>
+    <div class="sub">Upgrades help a little (a fully upgraded car is at most about 10% faster): driving well matters most.</div>`;
+  el.querySelector('#x').addEventListener('click', closeGarage);
+  el.querySelectorAll('[data-car]').forEach((b) => b.addEventListener('click', (e) => { if (e.target.closest('button')) return; garageCar = b.dataset.car; drawGarage(); }));
+  el.querySelectorAll('[data-use]').forEach((b) => b.addEventListener('click', () => garageCall('race:pick', { car: b.dataset.use, color: g.color })));
+  el.querySelectorAll('[data-buy]').forEach((b) => b.addEventListener('click', () => garageCall('race:buy', { car: b.dataset.buy })));
+  el.querySelectorAll('[data-up]').forEach((b) => b.addEventListener('click', () => garageCall('race:upgrade', { car: sel, part: b.dataset.up })));
+  el.querySelectorAll('[data-col]').forEach((b) => b.addEventListener('click', () => garageCall('race:pick', { car: g.car, color: +b.dataset.col })));
+}
+async function garageCall(ev, body) {
+  const r = await call(ev, body);
+  if (!r) return;
+  g = r;
+  if (ev === 'race:buy') { garageCar = body.car; toast(`${P.CARS[body.car].name} is yours!`); }
+  drawGarage();
+}
+
+// ---------- state ----------
+function receive(state) {
+  const prev = s;
+  s = state;
+  askFull(racing());
+  if (!s) { meshes.forEach((m) => scene.remove(m)); meshes = []; $('lobby').hidden = false; $('lobby').innerHTML = '<h1>🏎️ Voya Racers</h1><div class="sub">The race is off in this room.</div>'; return; }
+  const restarted = !prev || prev.phase !== s.phase || prev.racers.map((r) => r.userId + r.car + r.color).join() !== s.racers.map((r) => r.userId + r.car + r.color).join();
+  if (restarted) buildCars();
+  if (s.phase === 'countdown' && prev?.phase !== 'countdown') { myInput = { steer: 0, brake: false }; acc = 0; }
+  if (s.phase === 'finished' && prev?.phase !== 'finished') call('race:garage', {}).then((r) => r && ((g = r), drawLobby()));
+  if (s.phase === 'racing' && s.cars.length) onCars(s.cars, now());
+  drawLobby();
+}
+
+// The app gives the race most of the screen while it runs (older apps ignore it).
+let fullOn = null;
+function askFull(on) { if (on === fullOn || !window.ReactNativeWebView) return; fullOn = on; window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'full', on })); }
+
+async function call(ev, body) {
+  const r = await socket.timeout(8000).emitWithAck(ev, body).catch(() => null);
+  if (!r) { toast('Connection problem. Try again.'); return null; }
+  if (!r.ok) { toast(r.error?.message ?? 'Something went wrong'); return null; }
+  return r.data;
+}
+async function watch() {
+  const r = await call('race:watch', { key: ROOM });
+  if (!r) return;
+  me = r.me; g = r.garage; offset = r.serverNow - Date.now();
+  s = null; receive(r.state);
+}
+
+// ---------- host app ----------
+const pendingToken = [];
+window.voyaToken = (t) => pendingToken.splice(0).forEach((r) => r(t));
+function getToken() {
+  if (!window.ReactNativeWebView) return Promise.resolve(new URLSearchParams(location.hash.slice(1)).get('token') || '');
+  return new Promise((r) => { pendingToken.push(r); window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'token' })); });
+}
+const socket = io({ path: '/socket.io/', transports: ['websocket'], auth: (cb) => getToken().then((token) => cb({ token })) });
+socket.on('connect', () => ROOM && watch());
+socket.on('connect_error', () => toast("Can't reach the race. Retrying…"));
+socket.on('race:state', (e) => { if (e.key !== ROOM) return; offset = e.serverNow - Date.now(); receive(e.state); });
+socket.on('race:cars', (e) => { if (e.key !== ROOM || !s) return; s.cars = e.cars; onCars(e.cars, e.serverNow); });
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>

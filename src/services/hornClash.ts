@@ -90,7 +90,7 @@ export async function setMode(actor: User, roomId: string, on: boolean) {
   if (room.kind === "LIVE") throw new AppError("HORN_NOT_IN_LIVE", 400, "Horn Clash is for audio rooms");
   const busy: [unknown, string, string][] = [
     [room.ludo, "LUDO_ON", "Ludo"], [room.pool, "POOL_ON", "8 Ball Pool"], [room.chess, "CHESS_ON", "Chess"], [room.carrom, "CARROM_ON", "Carrom"],
-    [room.wheel, "WHEEL_ON", "the Wheel"], [room.draw, "DRAW_ON", "Draw & Guess"], [room.mafia, "MAFIA_ON", "Mafia"], [room.karaoke, "KARAOKE_ON", "Karaoke"], [room.video, "VIDEO_ON", "Video mode"],
+    [room.wheel, "WHEEL_ON", "the Wheel"], [room.draw, "DRAW_ON", "Draw & Guess"], [room.mafia, "MAFIA_ON", "Mafia"], [room.karaoke, "KARAOKE_ON", "Karaoke"], [room.video, "VIDEO_ON", "Video mode"], [room.race, "RACE_ON", "Voya Racers"],
   ];
   const other = on && busy.find(([v]) => v);
   if (other) throw new AppError(other[1], 409, `Turn off ${other[2]} first`);

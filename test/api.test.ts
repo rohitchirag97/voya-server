@@ -24,6 +24,7 @@ import * as chat from "../src/services/chat";
 import { announceDoneTasks } from "../src/services/tasks";
 import { runPresenceSweep } from "../src/socket";
 import * as horn from "../src/services/hornClash";
+import * as race from "../src/services/race";
 
 let base = "";
 let server: ReturnType<typeof serve>;
@@ -1433,6 +1434,78 @@ describe("presence sweep", () => {
     }
     expect(await listed()).toEqual([host.id]);
     s.disconnect();
+  });
+});
+
+describe("voya racers", () => {
+  test("room mode, seated racers, the garage (race points buy cars and parts), points with a daily cap", async () => {
+    const { host, roomId } = await liveRoom();
+    const p2 = await joined(roomId, "racep2");
+    const fan = await joined(roomId, "racefan");
+    await api("POST", `/rooms/${roomId}/seats/1/claim`, host.token);
+    await api("POST", `/rooms/${roomId}/seats/2/claim`, p2.token);
+    expect((await api("POST", `/rooms/${roomId}/race`, fan.token, { on: true })).status).toBe(403);
+    expect((await api("POST", `/rooms/${roomId}/race`, host.token, { on: true })).body).toEqual({ on: true });
+    expect((await api("POST", `/rooms/${roomId}/chess`, host.token, { on: true })).body.error.code).toBe("RACE_ON");
+    expect((await api("GET", `/rooms/${roomId}`, fan.token)).body.race).toBe(true);
+
+    const [sh, s2, sf] = [socketFor(host.token), socketFor(p2.token), socketFor(fan.token)];
+    const w = (await emit(sf, "race:watch", { key: roomId })).data;
+    expect(w.state.phase).toBe("lobby");
+    expect(w.garage).toMatchObject({ points: 0, car: "sprinter", cars: { sprinter: { engine: 0 } } });
+    expect((await emit(sf, "race:join", { roomId })).error.code).toBe("RACE_SEAT_REQUIRED");
+
+    // Garage: short of points, then with points: buy Bolt, upgrade its engine, pick it in blue.
+    expect((await emit(s2, "race:buy", { car: "bolt" })).error.code).toBe("RACE_POINTS_SHORT");
+    await emit(s2, "race:garage", {}); // makes the row (the refused buy rolled its own back)
+    await db.execute(sql`update race_garages set points = 2000 where user_id = ${p2.id}`);
+    const bought = await emit(s2, "race:buy", { car: "bolt" });
+    expect(bought.error).toBeUndefined();
+    expect(bought.data).toMatchObject({ points: 500, car: "bolt" });
+    expect((await emit(s2, "race:buy", { car: "bolt" })).error.code).toBe("RACE_OWNED");
+    expect((await emit(s2, "race:upgrade", { car: "bolt", part: "engine" })).data.cars.bolt.engine).toBe(1);
+    expect((await emit(s2, "race:upgrade", { car: "bolt", part: "engine" })).error.code).toBe("RACE_POINTS_SHORT"); // level 2 costs 400, 300 left
+    expect((await emit(s2, "race:upgrade", { car: "grip", part: "tyres" })).error.code).toBe("RACE_NOT_OWNED");
+    expect((await emit(s2, "race:pick", { car: "bolt", color: 1 })).data).toMatchObject({ car: "bolt", color: 1, points: 300 });
+    expect((await emit(s2, "race:pick", { car: "comet", color: 1 })).error.code).toBe("RACE_NOT_OWNED");
+
+    expect((await emit(sh, "race:join", { roomId })).ok).toBe(true);
+    expect((await emit(sh, "race:start", { roomId })).error.code).toBe("RACE_NOT_ALLOWED"); // one racer
+    const lob = (await emit(s2, "race:join", { roomId })).data;
+    expect(lob.racers.find((r: any) => r.userId === p2.id)).toMatchObject({ car: "bolt", color: 1 });
+    expect(lob.racers[0].levels).toBeUndefined(); // part levels stay private
+    expect((await emit(sf, "race:start", { roomId })).error.code).toBe("NOT_ROOM_ADMIN");
+    expect((await emit(s2, "race:start", { roomId })).data.phase).toBe("countdown");
+
+    await Bun.sleep(3100);
+    await race.tick();
+    expect((await emit(sh, "race:input", { key: roomId, steer: 1, brake: false })).data).toEqual({ ok: true });
+    expect((await emit(sf, "race:input", { key: roomId, steer: 1, brake: false })).data).toEqual({ ok: false }); // not racing
+    const carsEvt = nextEvent(sf, "race:cars");
+    await race.tick();
+    expect((await carsEvt).cars).toHaveLength(2);
+    // Both cars over the line on their last lap: host first.
+    const live = race._races.get(roomId)!;
+    const hk = live.racers.findIndex((r) => r.userId === host.id);
+    live.cars[hk]!.lap = 3;
+    await race.tick();
+    live.cars[1 - hk]!.lap = 3;
+    // A race of 2 pays half (50 and 35); p2 already earned 990 today, so the 1,000 a day cap leaves them 10.
+    await db.execute(sql`update race_garages set day_points = 990, day = ${new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(0, 10)} where user_id = ${p2.id}`);
+    await race.tick();
+    let end: any;
+    for (let k = 0; k < 20 && !(end?.results?.[1]?.points === 10); k++) (await Bun.sleep(100)), (end = (await emit(sf, "race:watch", { key: roomId })).data.state); // points land after the daily cap is applied
+    expect(end.phase).toBe("finished");
+    expect(end.results.map((r: any) => [r.userId, r.place, r.points])).toEqual([[host.id, 1, 50], [p2.id, 2, 10]]);
+    expect((await emit(sh, "race:garage", {})).data).toMatchObject({ points: 50, races: 1, wins: 1 });
+    expect((await emit(s2, "race:garage", {})).data).toMatchObject({ points: 310, today: 1000, races: 1, wins: 0 });
+    const { rows } = await db.execute<{ body: string }>(sql`select body from chat_messages where room_id = ${roomId} and type = 'SYSTEM' order by id desc limit 1`);
+    expect(rows[0]!.body).toContain("won the race");
+
+    // After a race, joining again opens the next lobby; turning it off clears it.
+    expect((await emit(sh, "race:join", { roomId })).data.phase).toBe("lobby");
+    expect((await api("POST", `/rooms/${roomId}/race`, host.token, { on: false })).body).toEqual({ on: false });
+    expect((await emit(sf, "race:watch", { key: roomId })).error.code).toBe("RACE_OFF");
   });
 });
 

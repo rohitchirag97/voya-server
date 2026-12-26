@@ -149,6 +149,7 @@ export async function getSnapshot(roomId: string) {
     wheel: room.wheel !== null, // Wheel mode: seats in one row, the wheel below
     chess: room.chess !== null, // Chess mode: seats in one row, the board below
     horn: room.horn, // Horn Clash mode: seats in one row, the field below
+    race: room.race, // Voya Racers mode: seats in one row, the race below
     karaoke: room.karaoke, // Karaoke mode (null = off): the queue and who is singing, for the lyrics under the seats
     video: room.video, // Video mode (null = off): what's playing and where, for the shared player
   };

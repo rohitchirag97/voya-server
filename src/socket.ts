@@ -29,6 +29,7 @@ import * as slots from "./services/slots";
 import * as mahjong from "./services/mahjong";
 import * as goat from "./services/goatDash";
 import * as horn from "./services/hornClash";
+import * as race from "./services/race";
 import * as rooms from "./services/rooms";
 import { hiddenIdentities } from "./services/svip";
 import { maskIdentity } from "./lib/mystery";
@@ -327,6 +328,21 @@ io.on("connection", (socket: Socket) => {
   handle("horn:start", (user, p) => horn.start(user, id(p)));
   handle("horn:send", async (user, p) => horn.send(user, horn.sendSchema.parse(p)));
   handle("horn:swap", async (user, p) => horn.swap(user, horn.swapSchema.parse(p)));
+  // Voya Racers (free car race in rooms): a race is keyed by its room id. The garage is per person.
+  handle("race:watch", async (user, p) => {
+    const { key } = race.keySchema.parse(p);
+    const r = await race.watch(user, key);
+    socket.join(race.channel(key));
+    return r;
+  });
+  handle("race:join", (user, p) => race.join(user, id(p)));
+  handle("race:leave", (user, p) => race.leave(user, id(p)));
+  handle("race:start", (user, p) => race.start(user, id(p)));
+  handle("race:input", async (user, p) => race.input(user, race.inputSchema.parse(p)));
+  handle("race:garage", (user) => race.garage(user.id));
+  handle("race:buy", (user, p) => race.buyCar(user, race.buySchema.parse(p)));
+  handle("race:upgrade", (user, p) => race.upgrade(user, race.upgradeSchema.parse(p)));
+  handle("race:pick", (user, p) => race.pick(user, race.pickSchema.parse(p)));
   // Roulette: same, one spin at a time.
   handle("roulette:join", async (user) => (await assertCanPlay(user), roulette.getState(user.id)));
   handle("roulette:spin", async (user, p) => (await assertCanPlay(user), roulette.spin(user, roulette.spinSchema.parse(p))));
