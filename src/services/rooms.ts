@@ -555,6 +555,13 @@ const roomCard = {
     from (select s.seat_index, u.id, u.display_name, u.avatar_url from room_seats s join users u on u.id = s.occupant_user_id
           where s.room_id = ${rooms.id} order by s.seat_index limit 4) x)`,
   seatsFree: sql<number>`(select count(*) from room_seats s where s.room_id = ${rooms.id} and s.seat_index > 0 and s.occupant_user_id is null and not s.locked)`.mapWith(Number),
+  // What's on inside, for the card's label (only one mode runs at a time; null = just chatting).
+  activity: sql<string | null>`case
+    when ${rooms.video} is not null then 'video'
+    when ${rooms.karaoke} is not null then case when (${rooms.karaoke}->>'solo')::boolean then 'solo' else 'karaoke' end
+    when ${rooms.ludo} is not null then 'ludo' when ${rooms.pool} is not null then 'pool' when ${rooms.draw} is not null then 'draw'
+    when ${rooms.mafia} is not null then 'mafia' when ${rooms.carrom} is not null then 'carrom' when ${rooms.wheel} is not null then 'wheel'
+    when ${rooms.chess} is not null then 'chess' when ${rooms.horn} then 'horn' when ${rooms.race} then 'race' end`,
   host: userSummary,
 };
 

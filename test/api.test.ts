@@ -1446,6 +1446,8 @@ describe("voya racers", () => {
     await api("POST", `/rooms/${roomId}/seats/2/claim`, p2.token);
     expect((await api("POST", `/rooms/${roomId}/race`, fan.token, { on: true })).status).toBe(403);
     expect((await api("POST", `/rooms/${roomId}/race`, host.token, { on: true })).body).toEqual({ on: true });
+    const card = (await api("GET", "/rooms?limit=50", host.token)).body.rooms.find((r: any) => r.roomId === roomId);
+    expect(card.activity).toBe("race"); // the room card says what's on inside
     expect((await api("POST", `/rooms/${roomId}/chess`, host.token, { on: true })).body.error.code).toBe("RACE_ON");
     expect((await api("GET", `/rooms/${roomId}`, fan.token)).body.race).toBe(true);
 
@@ -1505,6 +1507,7 @@ describe("voya racers", () => {
     // After a race, joining again opens the next lobby; turning it off clears it.
     expect((await emit(sh, "race:join", { roomId })).data.phase).toBe("lobby");
     expect((await api("POST", `/rooms/${roomId}/race`, host.token, { on: false })).body).toEqual({ on: false });
+    expect((await api("GET", "/rooms?limit=50", host.token)).body.rooms.find((r: any) => r.roomId === roomId).activity).toBeNull();
     expect((await emit(sf, "race:watch", { key: roomId })).error.code).toBe("RACE_OFF");
   });
 });
