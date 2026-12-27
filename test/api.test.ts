@@ -483,7 +483,9 @@ describe("svip privacy perks", () => {
     expect((await api("PATCH", "/me/style", shy.token, { hideIdentity: true })).body.error.code).toBe("SVIP_REQUIRED");
     await coins(shy.id, 1_00_00_000);
     expect((await api("PATCH", "/me/style", shy.token, { hideIdentity: true })).body.hideIdentity).toBe(true);
-    expect((await api("POST", `/rooms/${roomId}/join`, shy.token)).status).toBe(200);
+    const joined = await api("POST", `/rooms/${roomId}/join`, shy.token);
+    expect(joined.status).toBe(200);
+    expect(joined.body).toMatchObject({ noEntry: true, noFullEntry: true, entryFx: null }); // no entrance at all
     const seen = (await api("GET", `/rooms/${roomId}`, host.token)).body.participants.find((p: any) => p.userId === shy.id);
     expect(seen).toMatchObject({ displayName: "Mystery User", avatarUrl: null, svip: 0 });
     expect(seen.level).toBeUndefined();
@@ -502,6 +504,7 @@ describe("svip privacy perks", () => {
     for (const path of [`/users/${host.id}/followers`, `/users/${host.id}/following`, `/users/${host.id}/friends`])
       expect((await api("GET", path, host.token)).body.people.map((x: any) => x.userId)).not.toContain(shy.id);
     expect((await api("GET", "/me/friends", host.token)).body.friends.map((x: any) => x.userId)).not.toContain(shy.id);
+    expect(JSON.stringify((await api("GET", "/me/following/active", host.token)).body)).not.toContain(shy.id); // not in friends' rooms
     const shyId = (await api("GET", "/me", shy.token)).body.publicId;
     expect((await api("GET", `/users/search?q=${shyId}`, host.token)).body.users).toEqual([]);
     expect((await api("GET", `/users/search?q=${shyId}`, shy.token)).body.users).toHaveLength(1);

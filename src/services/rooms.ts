@@ -625,6 +625,7 @@ export async function friendsActivity(userId: string) {
     .where(and(eq(follows.followerId, userId), eq(rooms.status, "LIVE"), ne(rooms.privacy, "PRIVATE")));
   const byRoom = new Map<string, { room: Omit<(typeof rows)[number], "friend">; friends: (typeof rows)[number]["friend"][] }>();
   for (const { friend, ...room } of rows) {
+    if (isHiddenIdentity(friend.userId)) continue; // a Mystery User isn't shown in friends' rooms
     const entry = byRoom.get(room.roomId) ?? { room, friends: [] };
     entry.friends.push(friend);
     byRoom.set(room.roomId, entry);
@@ -859,17 +860,21 @@ export async function joinRoom(user: User, roomId: string, password?: string) {
 
   // Entrance switched off (Style > Entry effects > Off): nothing plays for anyone; noEntry tells the app.
   // noFullEntry: only the SVIP full-screen entrance is switched off (the banner / mount still plays).
-  const entryFx = user.showEntrance ? await entryEffectOf(user) : null;
+  // A hidden identity (Mystery User) enters with no entrance at all, whatever they wear.
+  const hiddenNow = isHiddenIdentity(user.id);
+  const showEntrance = user.showEntrance && !hiddenNow;
+  const showFullEntrance = user.showFullEntrance && !hiddenNow;
+  const entryFx = showEntrance ? await entryEffectOf(user) : null;
   // The entrance they chose to wear (any tier up to their own; a lapsed tier falls back to their current one).
   const svipNow = await svipOf(user.id);
-  const worn = (t: number | null) => (t && t <= svipNow ? t : undefined);
+  const worn = (t: number | null) => (!hiddenNow && t && t <= svipNow ? t : undefined);
   const wear = { entryTier: worn(user.entryTier), fullTier: worn(user.fullEntryTier) };
   if (isNew) {
     const svip = svipNow;
     emitToRoom(roomId, "room:participant:joined", {
       roomId,
       roomVersion,
-      user: { userId: user.id, displayName: user.displayName, avatarUrl: user.avatarUrl, svip, entryFx, ...(!user.showEntrance && { noEntry: true }), ...(!user.showFullEntrance && { noFullEntry: true }), ...wear },
+      user: { userId: user.id, displayName: user.displayName, avatarUrl: user.avatarUrl, svip, entryFx, ...(!showEntrance && { noEntry: true }), ...(!showFullEntrance && { noFullEntry: true }), ...wear },
       role: "AUDIENCE",
       at: new Date(),
     });
@@ -877,9 +882,9 @@ export async function joinRoom(user: User, roomId: string, password?: string) {
   }
   // Love CP entrance (when their partner is already here): everyone here now, and the one entering via this answer
   // (their phone isn't listening to the room yet).
-  const cpEntrance = isNew ? await (await import("./cp")).cpEntrance(roomId, user) : null; // import here: cp.ts imports this file
+  const cpEntrance = isNew && !hiddenNow ? await (await import("./cp")).cpEntrance(roomId, user) : null; // import here: cp.ts imports this file
   if (cpEntrance) emitToRoom(roomId, "room:cp:entrance", { roomId, ...cpEntrance });
-  return { room: await getSnapshot(roomId), zego: await zegoCredentials(roomId, user.id), entryFx, ...(!user.showEntrance && { noEntry: true }), ...(!user.showFullEntrance && { noFullEntry: true }), ...wear, cpEntrance };
+  return { room: await getSnapshot(roomId), zego: await zegoCredentials(roomId, user.id), entryFx, ...(!showEntrance && { noEntry: true }), ...(!showFullEntrance && { noFullEntry: true }), ...wear, cpEntrance };
 }
 
 // The animation of the entry effect someone has on (a prize item; services/items.ts takes it off when it expires).
