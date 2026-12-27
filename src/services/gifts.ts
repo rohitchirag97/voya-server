@@ -208,7 +208,7 @@ async function announceLucky(sender: User, roomId: string, gift: Gift, play: Luc
     recipient: { userId: to.userId, displayName: to.name },
     recipients: to.recipients,
     seatIndex: to.seatIndex,
-    gift: { id: gift.id, name: gift.name, assetUrl: gift.assetUrl, svg: gift.svg, animation: gift.animation, effect: gift.effect },
+    gift: { id: gift.id, name: gift.name, assetUrl: gift.assetUrl, svg: gift.svg, animation: gift.animation, effect: gift.effect, muted: gift.muted },
     quantity: play.quantity,
     at: play.createdAt,
   });
@@ -316,7 +316,7 @@ export async function sendGiftToAllSeated(sender: User, roomId: string, input: G
     recipient: { userId: null, displayName: whom },
     recipients: result.transactions.map((t) => ({ userId: t.recipientId, seatIndex: t.recipientSeatIndex })),
     seatIndex: null,
-    gift: { id: result.gift.id, name: result.gift.name, assetUrl: result.gift.assetUrl, svg: result.gift.svg, animation: result.gift.animation, effect: result.gift.effect },
+    gift: { id: result.gift.id, name: result.gift.name, assetUrl: result.gift.assetUrl, svg: result.gift.svg, animation: result.gift.animation, effect: result.gift.effect, muted: result.gift.muted },
     quantity: input.quantity,
     at: result.transactions[0]!.createdAt,
   });
@@ -421,7 +421,7 @@ export async function sendGift(sender: User, roomId: string, input: GiftInput, i
     sender: { userId: sender.id, displayName: sender.displayName, avatarUrl: sender.avatarUrl },
     recipient: { userId: t.recipientId, displayName: recipient?.displayName },
     seatIndex: t.recipientSeatIndex < 0 ? null : t.recipientSeatIndex, // null: not on a seat
-    gift: { id: result.gift.id, name: result.gift.name, assetUrl: result.gift.assetUrl, svg: result.gift.svg, animation: result.gift.animation, effect: result.gift.effect },
+    gift: { id: result.gift.id, name: result.gift.name, assetUrl: result.gift.assetUrl, svg: result.gift.svg, animation: result.gift.animation, effect: result.gift.effect, muted: result.gift.muted },
     quantity: t.quantity,
     at: t.createdAt,
   });

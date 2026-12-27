@@ -449,6 +449,7 @@ export const giftCatalog = pgTable(
     animation: text("animation"), // motion preset the app plays when sent, e.g. "launch"; "pop" if null + svg
     effect: text("effect"), // SVGA (path under /games/fx) played full screen once when sent; replaces the svg motion
     lucky: boolean("lucky").notNull().default(false), // a lucky gift: the sender may win coins back; nothing counts for the receiver
+    muted: boolean("muted").notNull().default(false), // its effect plays without the sound inside the file
     lightup: boolean("lightup").notNull().default(false), // a light-up gift: its last sender shows on the recipient's light-up wall
     minLevel: integer("min_level").notNull().default(0), // 0: anyone can send it; else shown to all, sendable from this user level
     categoryId: integer("category_id").notNull().default(1).references(() => giftCategories.id), // 1 = Classic

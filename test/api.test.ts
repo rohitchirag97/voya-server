@@ -3156,7 +3156,7 @@ describe("admin gift catalog", () => {
     expect((await send("POST", "/admin/gifts", adm.token, { name: "Moon", coinPrice: "500", icon: png, effect: new File([new Uint8Array([0x50, 0x4b, 3, 4])], "old.svga") })).body.error.code).toBe("BAD_MEDIA");
 
     const made = await send("POST", "/admin/gifts", adm.token, { name: "Moon Light", coinPrice: "500", maxQuantity: "10", icon: png, effect: svga });
-    expect(made.status).toBe(200); // accepted (the offer itself was 201)
+    expect(made.status).toBe(201);
     const id = made.body.id;
     expect(made.body).toMatchObject({ name: "Moon Light", coinPrice: 500, maxQuantity: 10, enabled: false });
     expect(made.body.assetUrl).toMatch(/^games\/gifts\/[0-9a-f-]+\.png$/);
@@ -3171,6 +3171,10 @@ describe("admin gift catalog", () => {
     const listed = (await api("GET", "/admin/gifts", adm.token)).body.gifts.find((g: any) => g.id === id);
     expect(listed.changes[0]).toMatchObject({ by: adm.handle, changes: { enabled: [false, true], coinPrice: [500, 800] } });
     expect(listed.changes).toHaveLength(2); // created, then edited
+    // Sound on by default; muting it reaches the app's gift list.
+    expect(listed.muted).toBe(false);
+    expect((await send("PATCH", `/admin/gifts/${id}`, adm.token, { muted: "true" })).body.muted).toBe(true);
+    expect((await api("GET", "/gifts", mod.token)).body.find((g: any) => g.id === id).muted).toBe(true);
     expect((await send("PATCH", `/admin/gifts/${id}`, mod.token, { coinPrice: "1" })).status).toBe(403);
     expect((await send("PATCH", `/admin/gifts/nope`, adm.token, { coinPrice: "1" })).status).toBe(404);
 
