@@ -92,8 +92,11 @@ async function checkInput(r: RoleInput) {
 
 // Every role with how many people hold it.
 export async function listRoles() {
-  const counts = await db.select({ role: users.staffRole, n: sql<number>`count(*)::int` }).from(users).where(isNotNull(users.staffRole)).groupBy(users.staffRole);
-  return [...(await roles()).values()].map((r) => ({ ...r, fixed: r.id === OWNER_ROLE, members: counts.find((c) => c.role === r.id)?.n ?? 0 }));
+  const people = await db.select({ userId: users.id, publicId: users.publicId, displayName: users.displayName, role: users.staffRole }).from(users).where(isNotNull(users.staffRole)).orderBy(asc(users.displayName));
+  return [...(await roles()).values()].map((r) => {
+    const mine = people.filter((p) => p.role === r.id).map(({ role: _, ...p }) => p);
+    return { ...r, fixed: r.id === OWNER_ROLE, members: mine.length, people: mine };
+  });
 }
 
 export async function createRole(actor: User, r: RoleInput) {

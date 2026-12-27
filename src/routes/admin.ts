@@ -1,4 +1,4 @@
-import { eq, ilike, or, sql } from "drizzle-orm";
+import { asc, eq, ilike, or, sql } from "drizzle-orm";
 import { Hono, type Context } from "hono";
 import { offer } from "../services/roleOffers";
 import { z } from "zod";
@@ -183,7 +183,12 @@ admin.post("/admin/users/:userId/v-tags", requirePerm("users.vTag"), async (c) =
 
 // V tag types: a name and a colour each (the V itself is always white).
 const vTagBody = z.object({ label: z.string().trim().min(1).max(30), color: z.string().max(7), description: z.string().trim().max(300).default(""), sortOrder: z.number().int().min(0).max(9999).optional() }); // sortOrder: rank, lowest first
-admin.get("/admin/v-tags", requirePerm("users.vTag"), async (c) => c.json({ vTags: await listVTags() }));
+admin.get("/admin/v-tags", requirePerm("users.vTag"), async (c) =>
+  c.json({
+    vTags: await listVTags(),
+    holders: await db.select({ userId: users.id, publicId: users.publicId, displayName: users.displayName, vTags: users.vTags }).from(users).where(sql`cardinality(${users.vTags}) > 0`).orderBy(asc(users.displayName)),
+  }),
+);
 admin.post("/admin/v-tags", requirePerm("vTags.manage"), async (c) => c.json(await createVTag(await json(c, vTagBody)), 201));
 admin.put("/admin/v-tags/order", requirePerm("vTags.manage"), async (c) => c.json(await setVTagOrder((await json(c, z.object({ ids: z.array(z.string().max(40)).max(200) }))).ids)));
 admin.patch("/admin/v-tags/:id", requirePerm("vTags.manage"), async (c) => c.json(await updateVTag(c.req.param("id").slice(0, 40), await json(c, vTagBody))));
