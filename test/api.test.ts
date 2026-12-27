@@ -4595,6 +4595,14 @@ describe("business team", () => {
     expect((await api("GET", "/me", bd.token)).body.teamRole).toBe("BD");
     const [{ f }] = (await db.execute(sql`select avatar_frame_id as f from users where id = ${bd.id}`)).rows as any;
     expect(f).toBe(frame); // the role's frame, put on
+    // A new look's frame replaces the old one for everyone in the role: the old one comes off and out of their frames.
+    const [{ id: frame2 }] = (await db.execute(sql`select id from cosmetics where kind = 'AVATAR_FRAME' and id <> ${frame} limit 1`)).rows as any;
+    expect((await api("PUT", "/team/looks/BD", owner.token, { badgeId: "agency_owner", frameId: frame2 })).status).toBe(200);
+    const owns = async () => ((await db.execute(sql`select cosmetic_id as c from user_cosmetics where user_id = ${bd.id} and from_role = 'team:BD'`)).rows as any[]).map((r) => r.c);
+    expect(await owns()).toEqual([frame2]);
+    expect((await api("PUT", "/team/looks/BD", owner.token, { badgeId: "agency_owner", frameId: frame })).status).toBe(200);
+    expect(await owns()).toEqual([frame]);
+    expect(((await db.execute(sql`select avatar_frame_id as f from users where id = ${bd.id}`)).rows as any)[0].f).toBe(frame);
     expect((await api("GET", "/me", ad.token)).body.teamRole).toBe("ADMIN");
 
     // A member opens their own agency at once and keeps their role; any other self-add is refused.

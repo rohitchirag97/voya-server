@@ -257,6 +257,9 @@ export const looks = () => db.select().from(teamLooks);
 // Set a role's badge and frame; everyone already approved in that role gets them now.
 export async function setLook(role: TeamRole, badgeId: string | null, frameId: string | null) {
   await db.insert(teamLooks).values({ role, badgeId, frameId }).onConflictDoUpdate({ target: teamLooks.role, set: { badgeId, frameId } });
+  // The role's old frame comes back off everyone who got it with the role (and off their profile if they wore it).
+  const old = await db.delete(userCosmetics).where(and(eq(userCosmetics.fromRole, lookTag(role)), frameId ? ne(userCosmetics.cosmeticId, frameId) : undefined)).returning({ userId: userCosmetics.userId, id: userCosmetics.cosmeticId });
+  for (const o of old) await db.update(users).set({ avatarFrameId: null }).where(and(eq(users.id, o.userId), eq(users.avatarFrameId, o.id)));
   const ids = (await db.select({ id: teamMembers.userId }).from(teamMembers).where(and(eq(teamMembers.role, role), eq(teamMembers.status, "APPROVED")))).map((r) => r.id);
   if (frameId && ids.length) await db.insert(userCosmetics).values(ids.map((userId) => ({ userId, cosmeticId: frameId, fromRole: lookTag(role) }))).onConflictDoNothing();
   if (badgeId) for (const id of ids) await grantBadge(id, badgeId, null);
