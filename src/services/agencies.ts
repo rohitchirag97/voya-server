@@ -145,7 +145,9 @@ export async function byCode(code: number) {
 }
 
 async function assertNotOwner(userId: string) {
-  if (await openAgencyOf(userId)) throw new AppError("IS_AGENCY_OWNER", 409, "Agency owners can't be hosts");
+  const a = await openAgencyOf(userId);
+  // A suspended agency is still theirs (suspension is temporary): only closing it frees them to join another.
+  if (a) throw new AppError("IS_AGENCY_OWNER", 409, a.status === "ACTIVE" ? "Agency owners can't be hosts" : `You still own ${a.name} (suspended). Ask support to close it before joining another agency.`);
 }
 
 export async function apply(user: User, agencyId: string) {
