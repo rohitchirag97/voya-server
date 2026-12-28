@@ -6938,6 +6938,13 @@ describe("referrals", () => {
     expect((await plain(b.token, "phone-join-a")).status).toBe(200);
     expect(await balance(b.token)).toBe(b0);
 
+    // A cloned or dual app on a fresh phone ID: no bonus, and an invite code is refused.
+    const k = await fresh();
+    const k0 = await balance(k.token);
+    expect((await finish(k.token, code, "clone.phone-join-k")).body.error.code).toBe("INVITE_CLONE_APP");
+    expect((await plain(k.token, "clone.phone-join-k")).status).toBe(200);
+    expect(await balance(k.token)).toBe(k0);
+
     // No phone ID (a very old app): no bonus.
     const c = await fresh();
     const c0 = await balance(c.token);

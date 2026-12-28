@@ -33,6 +33,9 @@ export async function saveSettings(staff: User, value: ReferralSettings) {
 
 // An Android ID as the app sends it (X-Device-Id); anything else counts as no device.
 export const cleanDeviceId = (raw: string | undefined) => (raw && /^[A-Za-z0-9._:-]{4,128}$/.test(raw) ? raw : null);
+// The app marks its phone ID "clone.…" when it runs in a cloned or dual app (another account on the same phone).
+const isClone = (raw: string | undefined) => !!raw?.startsWith("clone.");
+const CLONE = () => new AppError("INVITE_CLONE_APP", 400, "Invite rewards don't work in a cloned or dual app. Use the original app, or leave the code empty.");
 
 const credit = async (tx: Tx, userId: string, coins: number, entryType: string, ref: string) => {
   if (coins <= 0) return;
@@ -91,7 +94,7 @@ async function phoneRewarded(q: Tx | typeof db, deviceId: string) {
 export async function claimJoinBonus(tx: Tx, user: User, rawDevice: string | undefined) {
   const s = await getSettings(tx);
   const deviceId = cleanDeviceId(rawDevice);
-  if (!deviceId || s.joinCoins <= 0) return null;
+  if (!deviceId || isClone(deviceId) || s.joinCoins <= 0) return null;
   await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${"referral:" + deviceId}))`);
   if (await phoneRewarded(tx, deviceId)) return null;
   const inserted = await tx.insert(joinBonuses).values({ userId: user.id, deviceId, coins: s.joinCoins }).onConflictDoNothing().returning();
@@ -111,6 +114,7 @@ export async function inviterFor(invitee: User, code: string, rawDevice: string 
   const [inviter] = /^[A-Z0-9]{6}$/.test(c) ? await db.select().from(users).where(eq(users.inviteCode, c)) : [];
   if (!inviter || inviter.status !== "ACTIVE") throw new AppError("INVITE_CODE_NOT_FOUND", 400, "That invite code doesn't exist. Check it, or leave it empty.");
   if (inviter.id === invitee.id) throw new AppError("INVITE_CODE_SELF", 400, "You can't use your own invite code");
+  if (isClone(rawDevice)) throw CLONE();
   const problem = await phoneProblem(db, inviter, cleanDeviceId(rawDevice));
   if (problem) throw problem;
   return inviter;
@@ -120,6 +124,7 @@ export async function inviterFor(invitee: User, code: string, rawDevice: string 
 // accounts finishing at the same moment on one phone can't both be paid (the second one's save is refused).
 export async function claim(tx: Tx, invitee: User, inviter: User, rawDevice: string | undefined) {
   const s = await getSettings(tx);
+  if (isClone(rawDevice)) throw CLONE();
   const deviceId = cleanDeviceId(rawDevice);
   if (deviceId) await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${"referral:" + deviceId}))`);
   const problem = await phoneProblem(tx, inviter, deviceId);
