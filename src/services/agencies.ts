@@ -234,7 +234,7 @@ export async function invite(owner: User, target: User) {
   }
   const [msg] = await db
     .insert(directMessages)
-    .values({ senderId: owner.id, recipientId: target.id, body: `🏢 ${owner.displayName ?? "An agency owner"} invited you to host for "${a.name}"`, agencyId: a.id })
+    .values({ senderId: owner.id, recipientId: target.id, body: `🏢 ${owner.displayName ?? "An agency owner"} invited you to host for "${a.name}" (${a.kind === "LIVE" ? "Live" : "Audio"} agency)`, agencyId: a.id })
     .returning();
   pushDm(msg!, owner);
   return ownerView(owner);
@@ -250,14 +250,13 @@ export async function approve(owner: User, userId: string) {
   return ownerView(owner);
 }
 
-// The owner hands the agency to someone else (found by their ID in the app), who runs it from now on, this month's
-// totals included. They can't already run an agency or host in another one; their own pending request lapses, and a
-// host of this agency stops being a host. The old owner is out of the agency.
-export async function handover(owner: User, toUserId: string) {
-  assertCanParticipate(owner);
-  rateLimit(`agencyHandover:${owner.id}`, 5, 60_000);
-  const a = await ownedActive(owner);
-  if (toUserId === owner.id) throw new AppError("CANNOT_TARGET_SELF", 400, "You already run this agency");
+// Staff only (the panel): move an agency to a new owner, who runs it from now on, this month's totals included. They
+// can't already run an agency or host in another one; their own pending request lapses, and a host of this agency
+// stops being a host. The old owner is out of the agency. Owners can't hand agencies over themselves.
+export async function transferAgency(by: User, agencyId: string, toUserId: string) {
+  const [a] = await db.select().from(agencies).where(eq(agencies.id, agencyId));
+  if (!a || a.status === "CLOSED") throw new AppError("AGENCY_NOT_FOUND", 404, "No open agency with that ID");
+  if (toUserId === a.ownerId) throw new AppError("CANNOT_TARGET_SELF", 400, "They already run this agency");
   const [to] = await db.select({ status: users.status }).from(users).where(eq(users.id, toUserId));
   if (to?.status !== "ACTIVE") throw new AppError("USER_NOT_FOUND", 404, "This account can't take over the agency");
   await assertNotOwner(toUserId).catch(() => {
@@ -273,13 +272,13 @@ export async function handover(owner: User, toUserId: string) {
   } catch (e) {
     throw isUniqueViolation(e) ? new AppError("ALREADY_OWNER", 409, "They already run an agency") : e;
   }
-  await revokeBadge(owner.id, BADGE);
-  await grantBadge(toUserId, BADGE, null);
+  await revokeBadge(a.ownerId, BADGE);
+  if (a.status === "ACTIVE") await grantBadge(toUserId, BADGE, null);
   const [msg] = await db
     .insert(directMessages)
-    .values({ senderId: owner.id, recipientId: toUserId, body: `🏢 ${owner.displayName ?? "The owner"} handed the agency "${a.name}" over to you. You run it now.` })
+    .values({ senderId: by.id, recipientId: toUserId, body: `🏢 VoyaLive moved the ${a.kind === "LIVE" ? "Live" : "Audio"} agency "${a.name}" (ID ${a.code}) to you. You run it now.` })
     .returning();
-  pushDm(msg!, owner);
+  pushDm(msg!, by);
   return { ownerId: toUserId };
 }
 

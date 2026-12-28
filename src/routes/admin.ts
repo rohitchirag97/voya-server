@@ -253,6 +253,12 @@ admin.patch("/admin/agencies/:agencyId", requirePerm("agencies.manage"), async (
   return c.json(await agencies.updateAgency(schemas.uuid.parse(c.req.param("agencyId")), b));
 });
 
+// Move an agency to a new owner (profile ID, special ID or name). Only staff can; owners can't hand agencies over.
+admin.post("/admin/agencies/:agencyId/owner", requirePerm("agencies.manage"), async (c) => {
+  const b = await json(c, z.object({ owner: z.string().trim().min(1).max(40) }));
+  return c.json(await agencies.transferAgency(c.get("user"), schemas.uuid.parse(c.req.param("agencyId")), (await findUserByRef(b.owner)).id));
+});
+
 // Agency image: JPEG/PNG (multipart "file").
 admin.post("/admin/agencies/:agencyId/image", requirePerm("agencies.manage"), async (c) => {
   const file = (await c.req.formData().catch(() => null))?.get("file");

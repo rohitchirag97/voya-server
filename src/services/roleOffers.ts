@@ -20,7 +20,7 @@ export async function offer(by: User, target: User, o: Omit<Offer, "userId" | "o
   rateLimit(`roleOffer:${by.id}`, 30, 60_000);
   const row = { ...o, userId: target.id, offeredBy: by.id, createdAt: new Date() };
   await db.insert(roleOffers).values(row).onConflictDoUpdate({ target: roleOffers.userId, set: row }); // a new offer replaces an older one
-  const what = o.kind === "AGENCY" || o.role === "AGENCY" ? ` for the agency "${o.agencyName}"` : "";
+  const what = o.kind === "AGENCY" || o.role === "AGENCY" ? ` for the ${o.agencyKind === "LIVE" ? "Live" : "Audio"} agency "${o.agencyName}"` : "";
   const [msg] = await db
     .insert(directMessages)
     .values({ senderId: by.id, recipientId: target.id, body: `🤝 ${by.displayName ?? "Someone"} offered you the ${NAME(o)} role${what}. Accept it to start.`, payload: { roleOffer: true } })

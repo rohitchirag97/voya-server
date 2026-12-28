@@ -4709,19 +4709,20 @@ describe("Agencies", () => {
   const badgeIds = async (id: string, token: string) => ((await api("GET", `/users/${id}`, token)).body.badges as any[]).map((b) => b.id);
   const mine = async (u: { token: string }) => (await api("GET", "/agencies/me", u.token)).body;
 
-  test("the owner hands the agency over: the new owner runs it and gets the badge; a host taking over stops hosting", async () => {
+  test("staff move an agency to a new owner (owners can't): the new owner runs it and gets the badge; a host taking over stops hosting", async () => {
     const [adm, owner, host, other] = [await signup("hoadm"), await signup("hoown"), await signup("hohost"), await signup("hooth")];
     await db.execute(sql`update users set staff_role = 'ADMIN' where id = ${adm.id}`);
     const { agencyId } = ((await accepted(await api("POST", "/admin/agencies", adm.token, { owner: owner.handle, name: "Passed On", kind: "AUDIO" }), owner))).body;
     await (await accepted(await api("POST", "/admin/agencies", adm.token, { owner: other.handle, name: "Their Own", kind: "AUDIO" }), other));
     await api("POST", `/agencies/${agencyId}/apply`, host.token);
     await api("POST", `/agencies/owned/people/${host.id}/approve`, owner.token);
-    const hand = (by: { token: string }, to: { id: string }) => api("POST", "/agencies/owned/handover", by.token, { userId: to.id });
+    const hand = (by: { token: string }, to: { handle: string }) => api("POST", `/admin/agencies/${agencyId}/owner`, by.token, { owner: to.handle });
 
-    expect((await hand(host, owner)).body.error.code).toBe("NOT_AGENCY_OWNER");
-    expect((await hand(owner, owner)).body.error.code).toBe("CANNOT_TARGET_SELF");
-    expect((await hand(owner, other)).body.error.code).toBe("ALREADY_OWNER");
-    expect((await hand(owner, host)).body).toEqual({ ownerId: host.id });
+    expect((await api("POST", "/agencies/owned/handover", owner.token, { userId: host.id })).status).toBe(404); // owners can't hand over
+    expect((await hand(owner, host)).status).toBe(403);
+    expect((await hand(adm, owner)).body.error.code).toBe("CANNOT_TARGET_SELF");
+    expect((await hand(adm, other)).body.error.code).toBe("ALREADY_OWNER");
+    expect((await hand(adm, host)).body).toEqual({ ownerId: host.id });
 
     expect((await mine(host))).toMatchObject({ owned: { agencyId }, membership: null });
     expect((await mine(owner)).owned).toBeNull();

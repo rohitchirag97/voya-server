@@ -62,12 +62,18 @@ export async function getSeats(roomId: string, q: Tx | typeof db = db) {
 // plus points from claimed room tasks (lib/tasks.ts).
 // shortcut: summed from gifts and visits on each read; keep a running counter on rooms if this gets slow.
 export async function roomLevelOf(room: Pick<Room, "id" | "hostUserId">, q: Tx | typeof db = db) {
-  const { rows: [r] } = await q.execute<{ points: string }>(sql`select
-    (select ${rooms.bonusPoints} from ${rooms} where ${rooms.id} = ${room.id})
-    + (select coalesce(sum(${giftTransactions.coinsDebited}), 0) from ${giftTransactions} where ${giftTransactions.roomId} = ${room.id})
-    + (select coalesce(sum(${taskClaims.points}), 0) from ${taskClaims} where ${taskClaims.subjectId} = ${room.id})
+  // A live is a new room every time: its level counts all of the host's lives together (the "live level").
+  const { rows: [r] } = await q.execute<{ points: string }>(sql`with lr as (
+      select ${rooms.id} as id, ${rooms.bonusPoints} as bonus from ${rooms}
+      where ${rooms.id} = ${room.id}
+         or (${rooms.kind} = 'LIVE' and ${rooms.hostUserId} = ${room.hostUserId}
+             and (select ${rooms.kind} from ${rooms} where ${rooms.id} = ${room.id}) = 'LIVE'))
+    select
+    (select coalesce(sum(bonus), 0) from lr)
+    + (select coalesce(sum(${giftTransactions.coinsDebited}), 0) from ${giftTransactions} where ${giftTransactions.roomId} in (select id from lr))
+    + (select coalesce(sum(${taskClaims.points}), 0) from ${taskClaims} where ${taskClaims.subjectId} in (select id from lr))
     + ${POINTS_PER_LISTENER_MINUTE} * (select coalesce(sum(least(extract(epoch from coalesce(${roomParticipants.leftAt}, now()) - ${roomParticipants.joinedAt}) / 60, ${MAX_MINUTES_PER_VISIT})), 0)::bigint
-       from ${roomParticipants} where ${roomParticipants.roomId} = ${room.id} and ${roomParticipants.userId} <> ${room.hostUserId}) as points`);
+       from ${roomParticipants} where ${roomParticipants.roomId} in (select id from lr) and ${roomParticipants.userId} <> ${room.hostUserId}) as points`);
   return roomLevel(Number(r!.points));
 }
 
