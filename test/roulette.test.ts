@@ -11,7 +11,7 @@ describe("roulette rules", () => {
 
   test("every bet returns exactly 36/37", () => {
     for (const key of ALL_KEYS) {
-      const back = Array.from({ length: 37 }, (_, n) => (wins(key, n) ? mult(key) : 0)).reduce((a, b) => a + b, 0);
+      const back = Array.from({ length: 37 }, (_, n) => (wins(key, n) ? mult(key) : 0)).reduce<number>((a, b) => a + b, 0);
       expect([key, back]).toEqual([key, 36]);
     }
   });

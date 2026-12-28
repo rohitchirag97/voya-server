@@ -1233,6 +1233,28 @@ describe("seat locks and invites", () => {
 });
 
 describe("gifts", () => {
+  test("a gift send worth 50,000+ coins is announced to every room; smaller ones aren't", async () => {
+    const { host, roomId } = await liveRoom();
+    const fan = await joined(roomId, "biggift");
+    const listener = await signup("bglisten");
+    const s = socketFor(listener.token);
+    await new Promise<void>((r) => s.once("connect", () => r()));
+    const got: any[] = [];
+    s.on("app:announce", (a) => a.kind === "BIG_GIFT" && got.push(a));
+    const price = ((await api("GET", "/gifts", fan.token)).body as any[]).find((g) => g.id === "chai").coinPrice as number;
+    const big = Math.ceil(50_000 / price);
+    await setCoins(fan.id, price * (big + 1));
+    const send = (quantity: number) => api("POST", `/rooms/${roomId}/gifts`, fan.token, { recipientUserId: host.id, giftId: "chai", quantity }, { "Idempotency-Key": crypto.randomUUID() });
+    expect((await send(1)).status).toBe(200);
+    await Bun.sleep(200);
+    expect(got).toEqual([]);
+    await db.execute(sql`update gift_catalog set max_quantity = ${big} where id = 'chai'`);
+    expect((await send(big)).status).toBe(200);
+    await Bun.sleep(300);
+    expect(got).toEqual([expect.objectContaining({ kind: "BIG_GIFT", roomId, userId: fan.id, quantity: big, gift: expect.objectContaining({ id: "chai" }), to: expect.objectContaining({ userId: host.id }) })]);
+    s.disconnect();
+  });
+
   test("profile cards show this week's contribution (sent) and charisma (received); last week's gifts drop off", async () => {
     const { host, roomId } = await liveRoom();
     const fan = await joined(roomId, "wkfan");

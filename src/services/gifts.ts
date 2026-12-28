@@ -15,6 +15,7 @@ import { assertCanPlay, gamesOn } from "./flags";
 import { LUCKY_CONTRIBUTION, LUCKY_TOP, luckyReceipts, luckyShare, rollLucky } from "../lib/luckyGift";
 import { unionAll } from "drizzle-orm/pg-core";
 import { giftCoins as karaokeCoins } from "./karaoke";
+import { announceToAllRooms } from "./svip";
 
 export type GiftInput = { recipientUserId: string; giftId: string; quantity: number; fromBag?: boolean }; // fromBag: free, out of the sender's Bag
 type GiftTx = typeof giftTransactions.$inferSelect;
@@ -221,6 +222,14 @@ const luckyResult = async (play: LuckyPlay, balance: number) => {
   return { lucky: { win: play.win, best: play.best }, balance, replayed: false };
 };
 
+// One send worth this many coins or more is announced at the top of every room; tapping it joins that room.
+export const BIG_GIFT_COINS = 50_000;
+async function announceBigGift(sender: User, roomId: string, gift: Gift, quantity: number, worth: number, to: { userId: string | null; displayName: string }) {
+  if (worth < BIG_GIFT_COINS) return;
+  const [room] = await db.select({ title: rooms.title }).from(rooms).where(eq(rooms.id, roomId));
+  announceToAllRooms(sender, { kind: "BIG_GIFT", roomId, roomTitle: room?.title ?? "", gift: { id: gift.id, name: gift.name, svg: gift.svg, assetUrl: gift.assetUrl }, quantity, to });
+}
+
 export async function sendGiftToAllSeated(sender: User, roomId: string, input: GiftAllInput, idempotencyKey: string | undefined) {
   if (!idempotencyKey || idempotencyKey.length > 64) throw new AppError("IDEMPOTENCY_KEY_REQUIRED", 400);
   const prior = await findBatch(sender.id, idempotencyKey);
@@ -304,6 +313,7 @@ export async function sendGiftToAllSeated(sender: User, roomId: string, input: G
     const n = result.seated.length;
     const name = result.everyone ? `everyone on stage (${n})` : `${n} people on stage`;
     await announceLucky(sender, roomId, result.gift, result.play, { name, userId: null, seatIndex: null, recipients: result.seated.map((r) => ({ userId: r.userId!, seatIndex: r.seatIndex })) });
+    await announceBigGift(sender, roomId, result.gift, result.play.quantity, result.play.cost, { userId: null, displayName: name });
     return luckyResult(result.play, result.balance);
   }
 
@@ -324,6 +334,7 @@ export async function sendGiftToAllSeated(sender: User, roomId: string, input: G
     kind: "GIFT_ALL",
     userId: sender.id,
   });
+  await announceBigGift(sender, roomId, result.gift, input.quantity, result.gift.coinPrice * input.quantity * n, { userId: null, displayName: whom });
   await announceLightUps(roomId, sender, result.gift, result.lit);
   await refreshCharisma(roomId).catch(() => {}); // a stale counter must never fail the gift
   await refreshPk(roomId).catch(() => {});
@@ -412,6 +423,7 @@ export async function sendGift(sender: User, roomId: string, input: GiftInput, i
   const [recipient] = await db.select({ displayName: users.displayName }).from(users).where(eq(users.id, input.recipientUserId));
   if ("play" in result) {
     await announceLucky(sender, roomId, result.gift, result.play, { name: recipient?.displayName ?? "", userId: input.recipientUserId, seatIndex: result.seat?.seatIndex ?? null });
+    await announceBigGift(sender, roomId, result.gift, result.play.quantity, result.play.cost, { userId: input.recipientUserId, displayName: recipient?.displayName ?? "" });
     return luckyResult(result.play, result.balance);
   }
   const t = result.transaction;
@@ -429,6 +441,7 @@ export async function sendGift(sender: User, roomId: string, input: GiftInput, i
     kind: "GIFT",
     transactionId: t.id,
   });
+  await announceBigGift(sender, roomId, result.gift, t.quantity, result.gift.coinPrice * t.quantity, { userId: t.recipientId, displayName: recipient?.displayName ?? "" });
   await announceLightUps(roomId, sender, result.gift, result.lit ? [result.lit] : []);
   await refreshCharisma(roomId).catch(() => {}); // a stale counter must never fail the gift
   await refreshPk(roomId).catch(() => {});

@@ -150,7 +150,9 @@ export type Announcement =
   | { kind: "RECHARGE"; level: number; leveledUp: boolean }
   | { kind: "CP_LOVE"; partnerId: string; partnerName: string }
   | { kind: "LUDO_INVITE"; roomId: string; roomTitle: string; open: number } // a Ludo lobby looking for players (services/ludo.ts)
-  | { kind: "LUCKY_POCKET"; roomId: string; roomTitle: string; coins: number }; // every lucky pocket, any size (services/luckyPocket.ts)
+  | { kind: "LUCKY_POCKET"; roomId: string; roomTitle: string; coins: number } // every lucky pocket, any size (services/luckyPocket.ts)
+  // A gift send worth BIG_GIFT_COINS or more (services/gifts.ts). `to` keeps userId so Mystery Users stay masked.
+  | { kind: "BIG_GIFT"; roomId: string; roomTitle: string; gift: { id: string; name: string; svg: string | null; assetUrl: string }; quantity: number; to: { userId: string | null; displayName: string } };
 export function announceToAllRooms(user: { id: string; displayName: string | null; avatarUrl: string | null }, a: Announcement) {
   try {
     io.emit("app:announce", { ...a, userId: user.id, displayName: user.displayName ?? "Someone", avatarUrl: user.avatarUrl, at: new Date() });
