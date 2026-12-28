@@ -156,6 +156,9 @@ admin.post("/admin/users/:userId/ban", requirePerm("users.ban"), async (c) => {
 
 admin.post("/admin/users/:userId/unban", requirePerm("users.ban"), async (c) => {
   const targetId = schemas.uuid.parse(c.req.param("userId"));
+  const [was] = await db.select({ reason: users.banReason }).from(users).where(eq(users.id, targetId));
+  // A self-deleted account has no name, phone or Google login left: unbanning it would only leave an empty account.
+  if (was?.reason === "Account deleted") throw new AppError("ACCOUNT_DELETED", 409, "This user deleted their account; it can't be restored");
   const [u] = await db
     .update(users)
     .set({ status: "ACTIVE", bannedUntil: null, banReason: null, updatedAt: new Date() })
