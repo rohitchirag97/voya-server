@@ -5571,6 +5571,16 @@ describe("support chats", () => {
     expect(mine.body.messages.map((m: any) => m.body)).toEqual(["Checking now", "Where are my coins?"]);
     expect((await api("GET", "/support", user.token)).body.chats[0].unread).toBe(0); // opening read it
 
+    // Ticket style: resolved leaves the active list (the user is told); the user writing again reopens it.
+    expect((await api("POST", `/support-desk/threads/${thread.threadId}/resolve`, helper.token, { resolved: true })).body.status).toBe("RESOLVED");
+    expect((await api("GET", "/support-desk/general", helper.token)).body.threads.map((t: any) => t.threadId)).not.toContain(thread.threadId);
+    expect((await api("GET", "/support-desk/general?status=resolved", boss.token)).body.threads.find((t: any) => t.threadId === thread.threadId)).toMatchObject({ status: "RESOLVED", resolvedBy: helper.handle });
+    expect((await api("GET", "/support/general/messages", user.token)).body.messages[0].body).toContain("resolved");
+    expect((await api("GET", `/support-desk/threads/${thread.threadId}`, boss.token)).body).toMatchObject({ status: "RESOLVED", resolvedBy: helper.handle });
+    await api("POST", "/support/general/messages", user.token, { body: "Still missing", clientMessageId: "q2" });
+    expect((await api("GET", "/support-desk/general", helper.token)).body.threads.find((t: any) => t.threadId === thread.threadId)).toMatchObject({ status: "WAITING", resolvedBy: null });
+    expect((await api("GET", "/support-desk/general", user.token)).status).toBe(403);
+
     // SVIP desk: the user becomes SVIP; support staff can't see it, admins can.
     await db.execute(sql`insert into recharges (user_id, package_id, coins, price_paise, provider, idempotency_key) values (${user.id}, 'test', 1000000, 1000000, 'DEV', ${crypto.randomUUID()})`);
     expect((await api("GET", "/support", user.token)).body.chats.map((c: any) => c.desk)).toEqual(["GENERAL", "SVIP"]);

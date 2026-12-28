@@ -1,4 +1,4 @@
-import { and, desc, eq, gt, inArray, isNotNull, lt, ne, sql, type SQL } from "drizzle-orm";
+import { and, desc, eq, gt, inArray, isNotNull, isNull, lt, ne, sql, type SQL } from "drizzle-orm";
 import { Hono, type Context } from "hono";
 import { z } from "zod";
 import { db, isUniqueViolation } from "../db";
@@ -75,7 +75,7 @@ async function post(c: Context<Env>, thread: typeof supportThreads.$inferSelect,
   }
   await db
     .update(supportThreads)
-    .set({ open: !fromStaff, lastMessageAt: msg!.createdAt, ...(fromStaff && { lastStaffId: user.id }), ...(!fromStaff && { userLastReadId: msg!.id }) })
+    .set({ open: !fromStaff, lastMessageAt: msg!.createdAt, ...(fromStaff && { lastStaffId: user.id }), ...(!fromStaff && { userLastReadId: msg!.id, resolvedAt: null, resolvedBy: null }) })
     .where(eq(supportThreads.id, thread.id));
   await announce(thread, msg!, user);
   return c.json({ ...msg!, senderName: user.displayName }, 201);
@@ -168,7 +168,7 @@ support.get("/support-desk", async (c) => {
 // Conversations I was tagged in, on any desk, the same way.
 support.get("/support-desk/tagged", async (c) => {
   const mine = db.select({ id: supportTags.threadId }).from(supportTags).where(eq(supportTags.userId, c.get("user").id));
-  return c.json(await threadList(inArray(supportThreads.id, mine)));
+  return c.json(await threadList(inArray(supportThreads.id, mine), c.req.query("status")));
 });
 
 // Officials I can tag into a conversation: everyone with a staff role but me.
@@ -183,19 +183,22 @@ support.get("/support-desk/:desk", async (c) => {
   const user = c.get("user");
   const desk = deskParam.parse(c.req.param("desk"));
   if (!(await canAnswer(user, desk))) throw new AppError("FORBIDDEN", 403, "Not allowed");
-  return c.json(await threadList(eq(supportThreads.desk, desk)));
+  return c.json(await threadList(eq(supportThreads.desk, desk), c.req.query("status")));
 });
 
-async function threadList(where: SQL) {
+// Tickets: status "resolved" lists the resolved ones, anything else the active ones (waiting first, then answered).
+type Status = "WAITING" | "ANSWERED" | "RESOLVED";
+const statusOf = (t: typeof supportThreads.$inferSelect): Status => (t.resolvedAt ? "RESOLVED" : t.open ? "WAITING" : "ANSWERED");
+async function threadList(where: SQL, status?: string) {
   const threads = await db
     .select()
     .from(supportThreads)
-    .where(where)
+    .where(and(where, status === "resolved" ? isNotNull(supportThreads.resolvedAt) : isNull(supportThreads.resolvedAt)))
     .orderBy(desc(supportThreads.open), desc(supportThreads.lastMessageAt))
     .limit(200);
   const ids = threads.map((t) => t.id);
   if (!ids.length) return { threads: [] };
-  const people = [...new Set(threads.flatMap((t) => [t.userId, ...(t.lastStaffId ? [t.lastStaffId] : [])]))];
+  const people = [...new Set(threads.flatMap((t) => [t.userId, ...(t.lastStaffId ? [t.lastStaffId] : []), ...(t.resolvedBy ? [t.resolvedBy] : [])]))];
   const [who, lasts] = await Promise.all([
     db.select(userSummary).from(users).where(inArray(users.id, people)),
     db.execute<{ thread_id: string; body: string; from_staff: boolean }>(sql`
@@ -212,6 +215,8 @@ async function threadList(where: SQL) {
         desk: t.desk,
         user: byId.get(t.userId)!,
         open: t.open,
+        status: statusOf(t),
+        resolvedBy: t.resolvedBy ? (byId.get(t.resolvedBy)?.displayName ?? null) : null,
         lastMessageAt: t.lastMessageAt,
         lastMessage: { body: last.get(t.id)!.body, fromStaff: last.get(t.id)!.from_staff },
         lastStaff: t.lastStaffId ? (byId.get(t.lastStaffId)?.displayName ?? null) : null,
@@ -233,7 +238,22 @@ support.get("/support-desk/threads/:threadId", async (c) => {
     db.select(userSummary).from(users).where(eq(users.id, t.userId)),
     db.select(userSummary).from(supportTags).innerJoin(users, eq(users.id, supportTags.userId)).where(eq(supportTags.threadId, t.id)),
   ]);
-  return c.json({ ...(await messagesOf(t.id, q.cursor)), user, desk: t.desk, name: DESK_NAME[t.desk], open: t.open, tags });
+  const [resolver] = t.resolvedBy ? await db.select({ displayName: users.displayName }).from(users).where(eq(users.id, t.resolvedBy)) : [];
+  return c.json({ ...(await messagesOf(t.id, q.cursor)), user, desk: t.desk, name: DESK_NAME[t.desk], open: t.open, status: statusOf(t), resolvedBy: resolver?.displayName ?? null, tags });
+});
+
+// Mark the ticket resolved (the user is told, and writing again reopens it) or reopen it.
+support.post("/support-desk/threads/:threadId/resolve", async (c) => {
+  const t = await staffThread(c);
+  const me = c.get("user");
+  const { resolved } = await json(c, z.object({ resolved: z.boolean() }));
+  if (resolved && !t.resolvedAt)
+    await post(c, t, true, { body: "✅ Marked as resolved. If you still need help, just write here and we'll pick it up again.", clientMessageId: `resolve:${t.id}:${Date.now()}` });
+  await db
+    .update(supportThreads)
+    .set(resolved ? { resolvedAt: t.resolvedAt ?? new Date(), resolvedBy: t.resolvedBy ?? me.id, open: false } : { resolvedAt: null, resolvedBy: null })
+    .where(eq(supportThreads.id, t.id));
+  return c.json({ status: resolved ? "RESOLVED" : t.open ? "WAITING" : "ANSWERED" });
 });
 
 // Tag officials into this conversation (several at once): they can read and answer it, it shows under Tagged on their

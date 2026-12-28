@@ -1282,6 +1282,13 @@
       "when": 1798357534095,
       "tag": "0182_gift_muted",
       "breakpoints": true
+    },
+    {
+      "idx": 183,
+      "version": "7",
+      "when": 1798441239082,
+      "tag": "0183_strong_shaman",
+      "breakpoints": true
     }
   ]
 }

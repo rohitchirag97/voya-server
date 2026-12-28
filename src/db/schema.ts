@@ -1349,6 +1349,9 @@ export const supportThreads = pgTable(
     lastMessageAt: ts("last_message_at").notNull().defaultNow(),
     lastStaffId: uuid("last_staff_id").references(() => users.id), // who answered last
     userLastReadId: bigint("user_last_read_id", { mode: "number" }).notNull().default(0), // staff replies after this are unread
+    // Ticket style: an official marks it resolved; the user writing again reopens it.
+    resolvedAt: ts("resolved_at"),
+    resolvedBy: uuid("resolved_by").references(() => users.id),
   },
   (t) => [uniqueIndex("support_threads_user_desk").on(t.userId, t.desk), index("support_threads_queue").on(t.desk, t.open, t.lastMessageAt)],
 );
