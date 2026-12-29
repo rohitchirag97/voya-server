@@ -675,6 +675,15 @@ export async function getMyRoom(user: User, kind: "AUDIO" | "LIVE" = "AUDIO") {
   return room ?? null;
 }
 
+// Open party rooms I co-own (private ones too): the "My room" button lets co-owners in like the owner.
+export const coOwnedRooms = (user: User) =>
+  db
+    .select(roomCard)
+    .from(roomAdmins)
+    .innerJoin(rooms, eq(rooms.id, roomAdmins.roomId))
+    .innerJoin(users, eq(users.id, rooms.hostUserId))
+    .where(and(eq(roomAdmins.userId, user.id), eq(roomAdmins.coOwner, true), eq(rooms.status, "LIVE"), eq(rooms.kind, "AUDIO")));
+
 // ---------- permissions ----------
 
 type Power = "OWNER" | "CO_OWNER" | "ADMIN";

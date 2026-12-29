@@ -252,11 +252,16 @@ describe("one phone per account", () => {
     expect((await api("GET", "/me", web.accessToken)).status).toBe(200);
     expect((await api("GET", "/me", second.accessToken)).status).toBe(200);
 
-    // An official account (3-digit ID) is shared by staff: any number of phones.
+    // An official account (3-4 digit ID) is shared by staff: any number of phones.
     await db.execute(sql`update users set public_id = 777 where id = ${second.user.userId}`);
     const third = await login(phone);
     expect((await api("GET", "/me", second.accessToken)).status).toBe(200);
     expect((await api("GET", "/me", third.accessToken)).status).toBe(200);
+    // 4-digit official IDs work the same.
+    await db.execute(sql`update users set public_id = 2026 where id = ${second.user.userId}`);
+    const fourth = await login(phone);
+    expect((await api("GET", "/me", third.accessToken)).status).toBe(200);
+    expect((await api("GET", "/me", fourth.accessToken)).status).toBe(200);
   });
 });
 

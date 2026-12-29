@@ -155,8 +155,8 @@ async function signIn(id: Identity, client: Client) {
     return created;
   });
   await assertNotBanned(user);
-  // Official accounts (3-digit official ID, src/db/setOfficialId.ts) are shared by staff: any number of phones.
-  return { user, ...(await createSession(user.id, client === "app" && user.publicId > 999 ? "app" : "web")) };
+  // Official accounts (3-4 digit official ID, src/db/setOfficialId.ts) are shared by staff: any number of phones.
+  return { user, ...(await createSession(user.id, client === "app" && user.publicId > 9999 ? "app" : "web")) };
 }
 
 async function issueTokens(sessionId: string, userId: string) {
@@ -301,7 +301,7 @@ export async function findUserByRef(ref: string) {
   const special = r.toUpperCase();
   const match = or(
     eq(users.specialId, special),
-    /^(\d{3}|\d{9})$/.test(r) ? eq(users.publicId, Number(r)) : undefined,
+    /^(\d{3,4}|\d{9})$/.test(r) ? eq(users.publicId, Number(r)) : undefined,
     /^\d+$/.test(r) ? undefined : eq(sql`lower(${users.displayName})`, r.toLowerCase()),
   );
   const [u] = await db

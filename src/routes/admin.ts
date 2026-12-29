@@ -45,7 +45,7 @@ admin.get("/admin/users", requirePerm("users.view"), async (c) => {
   const digits = q.replace(/[\s-]/g, "");
   const byId = [
     eq(users.specialId, q.toUpperCase()),
-    ...(/^(\d{3}|\d{9})$/.test(q) ? [eq(users.publicId, Number(q))] : []),
+    ...(/^(\d{3,4}|\d{9})$/.test(q) ? [eq(users.publicId, Number(q))] : []),
     // Phone as +E.164 or a 10-digit Indian number; email exactly (any case).
     ...(/^\+?\d{10,15}$/.test(digits) ? [eq(users.phone, digits.length === 10 ? `+91${digits}` : digits.startsWith("+") ? digits : `+${digits}`)] : []),
     ...(q.includes("@") ? [eq(sql`lower(${users.email})`, q.toLowerCase())] : []),
@@ -197,7 +197,7 @@ admin.put("/admin/v-tags/order", requirePerm("vTags.manage"), async (c) => c.jso
 admin.patch("/admin/v-tags/:id", requirePerm("vTags.manage"), async (c) => c.json(await updateVTag(c.req.param("id").slice(0, 40), await json(c, vTagBody))));
 admin.delete("/admin/v-tags/:id", requirePerm("vTags.manage"), async (c) => c.json(await deleteVTag(c.req.param("id").slice(0, 40))));
 
-// Staff only: a 3-digit official ID (100-999) in place of the 9-digit one, or null for a regular 9-digit ID again.
+// Staff only: a 3-4 digit official ID (100-9999) in place of the 9-digit one, or null for a regular 9-digit ID again.
 // Special IDs people picked with a voucher: they wait here for approval.
 // The panel's sidebar: how many things wait for this person's decision, only in the queues their role decides (0 otherwise).
 admin.get("/admin/waiting", async (c) => {

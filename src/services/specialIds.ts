@@ -21,12 +21,12 @@ export async function setSpecialId(userId: string, raw: string | null, style?: S
   }
 }
 
-// Official ID: a staff account's profile ID swapped for a 3-digit number (100-999) like 111 or 999, easy to type and
-// find (search and lookups take 3 or 9 digits). Never clashes with 9-digit IDs, 6-9 digit room numbers or 4-6 character
+// Official ID: a staff account's profile ID swapped for a 3-4 digit number (100-9999) like 111 or 2026, easy to type and
+// find (search and lookups take 3, 4 or 9 digits). Never clashes with 9-digit IDs, 6-9 digit room numbers or 4-6 character
 // special IDs; old 3-character special IDs are checked. null gives them a regular 9-digit ID again.
 export async function setOfficialId(userId: string, officialId: number | null) {
-  if (officialId !== null && !(Number.isInteger(officialId) && officialId >= 100 && officialId <= 999))
-    throw new AppError("BAD_OFFICIAL_ID", 400, "Official ID must be a number from 100 to 999");
+  if (officialId !== null && !(Number.isInteger(officialId) && officialId >= 100 && officialId <= 9999))
+    throw new AppError("BAD_OFFICIAL_ID", 400, "Official ID must be a number from 100 to 9999");
   const [u] = await db.select({ staffRole: users.staffRole }).from(users).where(eq(users.id, userId));
   if (!u) throw new AppError("USER_NOT_FOUND", 404);
   if (officialId !== null && !u.staffRole) throw new AppError("NOT_STAFF", 400, "Only staff accounts can have an official ID");

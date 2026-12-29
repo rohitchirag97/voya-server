@@ -51,7 +51,7 @@ roomRoutes.post("/rooms", async (c) => {
 });
 
 roomRoutes.get("/rooms/:roomId", async (c) => c.json(await rooms.getSnapshot(roomId(c))));
-roomRoutes.get("/me/room", async (c) => c.json({ room: await rooms.getMyRoom(c.get("user")) }));
+roomRoutes.get("/me/room", async (c) => c.json({ room: await rooms.getMyRoom(c.get("user")), coOwned: await rooms.coOwnedRooms(c.get("user")) }));
 // Locked rooms need { password } (4 digits); no body is fine otherwise.
 const joinBody = z.object({ password: z.string().regex(/^\d{4}$/).optional() });
 roomRoutes.post("/rooms/:roomId/join", async (c) => {

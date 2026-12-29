@@ -425,7 +425,7 @@ account.get("/users/search", async (c) => {
     .from(users)
     .where(
       and(
-        or(/^(\d{3}|\d{9})$/.test(q) ? eq(users.publicId, Number(q)) : undefined, eq(users.specialId, q.toUpperCase())),
+        or(/^(\d{3,4}|\d{9})$/.test(q) ? eq(users.publicId, Number(q)) : undefined, eq(users.specialId, q.toUpperCase())),
         or(isNull(users.phone), ne(users.phone, SYSTEM_PHONE)), // the system account can't be found
         notHidden(c.get("user").id),
       ),
