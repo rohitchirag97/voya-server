@@ -26,6 +26,7 @@ import * as video from "../services/video";
 import * as rooms from "../services/rooms";
 import { assertCustomAllowed, backgroundsFor } from "../services/roomBackgrounds";
 import { AppError } from "../lib/errors";
+import { centsToPaise } from "../lib/money";
 import { store } from "./posts";
 import * as cashfree from "../services/cashfree";
 import { maskHidden } from "../services/svip";
@@ -37,10 +38,11 @@ roomRoutes.use("*", requireAuth);
 const roomId = (c: { req: { param: (k: "roomId") => string } }) => schemas.uuid.parse(c.req.param("roomId"));
 const query = <T extends z.ZodType>(c: { req: { query: () => Record<string, string> } }, s: T) => s.parse(c.req.query());
 
+const countryOf = (c: { req: { query: (k: string) => string | undefined } }) => z.string().regex(/^[A-Z]{2}$/).optional().parse(c.req.query("country") || undefined);
 roomRoutes.get("/rooms", async (c) => {
   const q = query(c, schemas.page);
   const category = z.string().trim().max(30).optional().parse(c.req.query("category")) || undefined;
-  return c.json(await rooms.listRooms(q.cursor, q.limit, "AUDIO", category));
+  return c.json(await rooms.listRooms(q.cursor, q.limit, "AUDIO", category, countryOf(c)));
 });
 // Home "Friends": rooms and live streams where people you follow are right now.
 roomRoutes.get("/me/following/active", async (c) => c.json({ items: await rooms.friendsActivity(c.get("user").id) }));
@@ -401,8 +403,8 @@ roomRoutes.put("/cash/details", async (c) => {
   return c.json(await cash.setDetails(c.get("user"), b));
 });
 roomRoutes.post("/cash/withdraw", async (c) => {
-  const b = await json(c, z.object({ rupees: z.number().int().min(1).max(10_000_000) }));
-  return c.json(await cash.requestWithdrawal(c.get("user"), b.rupees * 100));
+  const b = await json(c, z.union([z.object({ usdCents: z.number().int().min(1).max(10_000_000) }), z.object({ rupees: z.number().int().min(1).max(10_000_000) })])); // rupees: app versions before dollars
+  return c.json(await cash.requestWithdrawal(c.get("user"), "usdCents" in b ? centsToPaise(b.usdCents) : b.rupees * 100));
 });
 roomRoutes.post("/wallet/diamonds/convert", async (c) => {
   const b = await json(c, z.object({ diamonds: schemas.coins, idempotencyKey: schemas.idempotencyKey }));
@@ -433,7 +435,7 @@ roomRoutes.get("/wallet/transactions", async (c) => {
 // ---------- live streams ----------
 roomRoutes.get("/lives", async (c) => {
   const q = z.object({ cursor: z.string().optional(), limit: z.coerce.number().int().min(1).max(50).default(20) }).parse(c.req.query());
-  return c.json(await live.listLives(q.cursor, q.limit));
+  return c.json(await live.listLives(q.cursor, q.limit, countryOf(c)));
 });
 roomRoutes.get("/me/live", async (c) => c.json({ room: await rooms.getMyRoom(c.get("user"), "LIVE") }));
 // The go-live screen's camera preview starts the ZEGO engine before any room exists (the app id is public); `last`:

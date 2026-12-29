@@ -4026,6 +4026,76 @@ describe("room ranking and pins", () => {
   });
 });
 
+describe("countries", () => {
+  // A new Google account, as people outside India sign in.
+  async function googleUser(name: string, country: string) {
+    let out!: { token: string; id: string; publicId: number };
+    await withGoogle({ sub: `c-${crypto.randomUUID()}`, email: `${name}@example.com` }, async () => {
+      const r = (await api("POST", "/auth/google", undefined, { idToken: "x" })).body;
+      expect(r.user.country).toBeNull();
+      const p = await api("PATCH", "/me/profile", r.accessToken, { displayName: `${name}_${n++}`, gender: "MALE", country });
+      expect(p.status).toBe(200);
+      out = { token: r.accessToken, id: r.user.userId, publicId: p.body.publicId };
+    });
+    return out;
+  }
+
+  test("each country has its own IDs, rooms and pins; one added in the panel works at once", async () => {
+    await db.execute(sql`update rooms set pin_slot = null, official = false`);
+    const indian = await signup("ctin");
+    expect((await api("GET", "/me", indian.token)).body).toMatchObject({ country: "IN", coinsPerDollar: 9350 });
+    const pk = await googleUser("ctpk", "PK");
+    const pk2 = await googleUser("ctpk2", "PK");
+    const bd = await googleUser("ctbd", "BD");
+    expect(Math.floor(pk.publicId / 1e7)).toBe(92);
+    expect(pk2.publicId).toBe(pk.publicId + 1);
+    expect(Math.floor(bd.publicId / 1e7)).toBe(88);
+    // Chosen once: sending the same one again is fine, another is refused, an unknown one too.
+    expect((await api("PATCH", "/me/profile", pk.token, { country: "PK" })).body.publicId).toBe(pk.publicId);
+    expect((await api("PATCH", "/me/profile", pk.token, { country: "BD" })).body.error.code).toBe("COUNTRY_SET");
+
+    const make = async (token: string) => (await api("POST", "/rooms", token, { title: "Hello", seatCount: 8 })).body.room.roomId as string;
+    const [inRoom, pkRoom, pkRoom2] = [await make(indian.token), await make(pk.token), await make(pk2.token)];
+    const ids = async (country?: string) => (await api("GET", `/rooms?limit=50${country ? `&country=${country}` : ""}`, indian.token)).body.rooms.map((r: any) => r.roomId);
+    expect((await ids("PK")).sort()).toEqual([pkRoom, pkRoom2].sort());
+    expect(await ids("IN")).toContain(inRoom);
+    expect(await ids("IN")).not.toContain(pkRoom);
+    expect(await ids()).toContain(pkRoom); // older apps: every country
+
+    // The same slot in two countries.
+    const staff = await signup("ctboss");
+    await db.execute(sql`update users set staff_role = 'OWNER' where id = ${staff.id} and not exists (select 1 from users where staff_role = 'OWNER')`);
+    await db.execute(sql`update users set staff_role = coalesce(staff_role, 'ADMIN') where id = ${staff.id}`);
+    expect((await api("POST", `/rooms/${inRoom}/pin`, staff.token, { pinned: true })).body.pinSlot).toBe(2);
+    expect((await api("POST", `/rooms/${pkRoom2}/pin`, staff.token, { pinned: true })).body.pinSlot).toBe(2);
+    expect((await ids("PK"))[0]).toBe(pkRoom2);
+
+    // An older account without a country keeps its ID when it picks one, and its room moves (unpinned).
+    await db.execute(sql`update users set country = null where id = ${indian.id}`);
+    const before = (await api("GET", "/me", indian.token)).body.publicId;
+    expect((await api("PATCH", "/me/profile", indian.token, { country: "BD" })).body).toMatchObject({ country: "BD", publicId: before });
+    expect(await ids("BD")).toEqual([inRoom]);
+    const { rows } = await db.execute(sql`select pin_slot from rooms where id = ${inRoom}`);
+    expect(rows[0]!.pin_slot).toBeNull();
+
+    // Added in the panel: in the app's list straight away, with its own IDs.
+    await db.execute(sql`update users set country = null where country = 'NP'`);
+    await db.execute(sql`delete from countries where code = 'NP'`);
+    await db.execute(sql`update users set staff_role = null where staff_role = 'OWNER'`);
+    await db.execute(sql`update users set staff_role = 'OWNER' where id = ${staff.id}`);
+    expect((await api("POST", "/admin/countries", staff.token, { code: "NP", name: "Nepal", idPrefix: 92 })).body.error.code).toBe("COUNTRY_TAKEN");
+    expect((await api("POST", "/admin/countries", staff.token, { code: "np", name: "Nepal", idPrefix: 97 })).status).toBe(201);
+    expect((await api("GET", "/countries", indian.token)).body.countries.map((x: any) => x.code)).toEqual(["BD", "IN", "NP", "PK"]);
+    expect((await googleUser("ctnp", "NP")).publicId).toBe(970000001);
+    expect((await api("PATCH", "/admin/countries/NP", staff.token, { enabled: false })).status).toBe(200);
+    expect((await api("GET", "/countries", indian.token)).body.countries.map((x: any) => x.code)).toEqual(["BD", "IN", "PK"]);
+    expect((await api("PATCH", "/admin/countries/IN", staff.token, { enabled: false })).body.error.code).toBe("HOME_COUNTRY");
+    expect((await api("POST", `/admin/users/${bd.id}/country`, staff.token, { country: "PK" })).body).toEqual({ country: "PK" });
+    await db.execute(sql`update rooms set pin_slot = null, official = false`);
+    await db.execute(sql`update users set staff_role = null where id = ${staff.id}`);
+  });
+});
+
 describe("home feeds", () => {
   test("rooms by category, with who's on stage and free seats; friends feed shows where people you follow are", async () => {
     const host = await signup("hfhost");
@@ -5039,6 +5109,9 @@ describe("Salaries and withdrawals", () => {
     expect((await api("PUT", "/cash/details", h.token, { accountName: "Asha Rao", accountNumber: "123456789012", ifsc: "sbin0001234" })).body.details).toEqual({ accountName: "Asha Rao", accountNumber: "123456789012", ifsc: "SBIN0001234" });
     expect((await withdraw(499)).body.error.code).toBe("BELOW_MINIMUM");
     expect((await withdraw(5000)).body.error.code).toBe("INSUFFICIENT_CASH");
+    // In dollars: $1 = 9,350 of the stored unit; under the minimum ($5.35) is refused.
+    expect((await api("POST", "/cash/withdraw", h.token, { usdCents: 534 })).body.error).toMatchObject({ code: "BELOW_MINIMUM", message: "The minimum withdrawal is $5.35" });
+    resetRateLimits();
     expect((await withdraw(1000)).body.balancePaise).toBe(200000);
     expect((await withdraw(500)).body.error.code).toBe("WITHDRAWAL_OPEN");
 

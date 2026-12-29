@@ -92,6 +92,20 @@ export const SYSTEM_PHONE = "+0000000000";
 export const SPECIAL_ID_STYLES = ["fire", "ice", "violet"] as const;
 export type SpecialIdStyle = (typeof SPECIAL_ID_STYLES)[number];
 
+// Countries (admin panel > Countries, services/countries.ts): the app's list, and each one's own user ID range.
+export const countries = pgTable(
+  "countries",
+  {
+    code: text("code").primaryKey(), // ISO, two capitals: "PK" (the app draws the flag from it)
+    name: text("name").notNull(),
+    idPrefix: integer("id_prefix").notNull().unique(), // the first two digits of its users' 9-digit IDs; fixed
+    lastId: bigint("last_id", { mode: "number" }), // the last ID given out; null for India, which uses user_public_id_seq
+    enabled: boolean("enabled").notNull().default(true), // off: not offered in the app
+    createdAt: createdAt(),
+  },
+  (t) => [check("countries_code", sql`${t.code} ~ '^[A-Z]{2}$'`), check("countries_id_prefix", sql`${t.idPrefix} between 10 and 99`)],
+);
+
 export const users = pgTable(
   "users",
   {
@@ -113,7 +127,10 @@ export const users = pgTable(
     chatBubbleId: text("chat_bubble_id").references(() => cosmetics.id),
     entryEffectId: text("entry_effect_id").references(() => cosmetics.id), // an owned entry effect, played on entering rooms
     seatSkinId: text("seat_skin_id").references(() => cosmetics.id), // an owned seat skin: every seat in the rooms they own wears it
-    // Public 9-digit number shown on the profile, in signup order from 630000001 (migration 0079).
+    // Chosen once when setting up the profile (staff can change it); null = not chosen yet, counts as India.
+    country: text("country").references(() => countries.code),
+    // Public 9-digit number shown on the profile, in signup order from 630000001 (migration 0079); other countries have
+    // their own first two digits (services/countries.ts).
     publicId: bigint("public_id", { mode: "number" }).notNull().unique().default(sql`nextval('user_public_id_seq')`),
     // Premium short ID: capital letters/digits (stored uppercase), granted by staff. New ones are 4-6 characters (older 3-9 ones stay), so they never clash with a 9-digit public id.
     specialId: text("special_id").unique(),
@@ -201,6 +218,7 @@ export const rooms = pgTable(
     number: integer("number").notNull().unique().default(sql`nextval('room_number_seq')`),
     zegoRoomId: text("zego_room_id").notNull().unique(),
     hostUserId: uuid("host_user_id").notNull().references(() => users.id),
+    country: text("country").notNull().default("IN").references(() => countries.code), // its owner's: which country's list and pins it's in
     title: text("title").notNull(),
     category: text("category"),
     coverUrl: text("cover_url"),
@@ -257,7 +275,7 @@ export const rooms = pgTable(
     chatMuted: boolean("chat_muted").notNull().default(false), // owner/admins: only they may write in room chat while on
     // AUDIO: the permanent party room. LIVE: a video live stream (seat 0 = host camera, 1-3 = co-hosts), ended when the host stops.
     kind: roomKind("kind").notNull().default("AUDIO"),
-    // Pinned to the top of the room list, in slot order (1-4). Slot 1 is the official help room (`official`),
+    // Pinned to the top of its country's room list, in slot order (1-4; each country has its own four). Slot 1 is the official help room (`official`),
     // set by src/db/officialRoom.ts; staff pin others. Everything else is ranked below them (services/rooms listRooms).
     pinSlot: integer("pin_slot"),
     official: boolean("official").notNull().default(false),
@@ -265,7 +283,7 @@ export const rooms = pgTable(
   (t) => [
     check("rooms_seat_count", sql`${t.seatCount} in (4, 8, 10, 12, 16, 20)`),
     check("rooms_pin_slot", sql`${t.pinSlot} between 1 and 4`),
-    uniqueIndex("rooms_pin_slot_unique").on(t.pinSlot).where(sql`${t.pinSlot} is not null`),
+    uniqueIndex("rooms_pin_slot_unique").on(t.country, t.pinSlot).where(sql`${t.pinSlot} is not null`),
     // One open room of each kind per host (an audio room and a live stream can run side by side).
     uniqueIndex("rooms_one_open_per_host_kind").on(t.hostUserId, t.kind).where(sql`${t.status} in ('CREATED', 'LIVE')`),
     index("rooms_status_started").on(t.status, t.startedAt),

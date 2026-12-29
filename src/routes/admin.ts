@@ -33,6 +33,7 @@ import { store } from "./posts";
 import { decideCoinSeller, listSellers, mint } from "../services/sellers";
 import { setOfficialId, setSpecialId } from "../services/specialIds";
 import { createVTag, deleteVTag, listVTags, orderVTags, setVTagOrder, updateVTag } from "../services/vTags";
+import { allCountries, createCountry, setCountry, updateCountry } from "../services/countries";
 import * as words from "../services/wordFilter";
 
 // Staff console API. OWNER and ADMIN get in; only the OWNER changes staff roles.
@@ -59,6 +60,7 @@ admin.get("/admin/users", requirePerm("users.view"), async (c) => {
       email: users.email,
       googleLinked: sql<boolean>`${users.googleSub} is not null`,
       vTags: users.vTags,
+      country: users.country,
       songUploader: users.songUploader,
       status: users.status,
       bannedUntil: users.bannedUntil,
@@ -291,6 +293,22 @@ admin.get("/admin/audit", requirePerm("audit.view"), async (c) => {
 admin.get("/admin/flying-message", requirePerm("gifts.manage"), async (c) => c.json(await flying.getSettings()));
 admin.put("/admin/flying-message", requirePerm("gifts.manage"), async (c) => c.json(await flying.saveSettings(c.get("user"), await json(c, flying.flyingSettings))));
 admin.put("/admin/referrals/settings", requirePerm("events.manage"), async (c) => c.json(await referrals.saveSettings(c.get("user"), await json(c, referrals.referralSettings))));
+// Countries: the app's list, each with its own rooms, pins and ID prefix. They're turned off, never deleted.
+const countryCode = z.string().trim().toUpperCase().regex(/^[A-Z]{2}$/, "The code is two letters, like PK");
+const countryName = z.string().trim().min(2).max(40);
+admin.get("/admin/countries", async (c) => c.json({ countries: await allCountries() }));
+admin.post("/admin/countries", requirePerm("features.manage"), async (c) =>
+  c.json(await createCountry(await json(c, z.object({ code: countryCode, name: countryName, idPrefix: z.number().int().min(10).max(99) }))), 201),
+);
+admin.patch("/admin/countries/:code", requirePerm("features.manage"), async (c) =>
+  c.json(await updateCountry(countryCode.parse(c.req.param("code")), await json(c, z.object({ name: countryName.optional(), enabled: z.boolean().optional() }).refine((b) => b.name !== undefined || b.enabled !== undefined)))),
+);
+// Fix someone's country (their rooms move too; their ID stays).
+admin.post("/admin/users/:userId/country", requirePerm("features.manage"), async (c) => {
+  const { country } = await json(c, z.object({ country: countryCode }));
+  await db.transaction((tx) => setCountry(tx, schemas.uuid.parse(c.req.param("userId")), country));
+  return c.json({ country });
+});
 admin.get("/admin/features", requirePerm("features.manage"), async (c) => c.json({ games: await gamesOn(), gameLevelLock: await gameLevelLockOn(), freeSongUpload: await freeSongsOn(), songAutoApprove: await songsAutoApproveOn() }));
 // Song approval: songs users add go into the app at once (on), or wait for staff approval in Karaoke songs (off).
 admin.post("/admin/features/song-approval", requirePerm("features.manage"), async (c) => {

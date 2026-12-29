@@ -19,6 +19,7 @@ import { ITEM_FILES_DIR } from "./services/items";
 import type { Env } from "./http";
 import { io } from "./io";
 import { toSafeError } from "./lib/errors";
+import { COINS_PER_DOLLAR } from "./lib/money";
 import { levelTable } from "./lib/salaryLevels";
 import { MIN_WITHDRAWAL_PAISE } from "./services/cash";
 import { DIAMOND_SHARE_PERCENT } from "./services/diamonds";
@@ -107,7 +108,7 @@ app.get("/pay/return", (c) =>
 // Public (no login): the host salary policy for the website's /salary page. Registered before the /v1 routers, whose
 // auth middleware would otherwise cover it.
 app.get("/v1/salary-policy", (c) =>
-  c.json({ ...levelTable(), diamondSharePercent: DIAMOND_SHARE_PERCENT, rupeesPerCoin: PAISE_PER_COIN / 100, minWithdrawalRupees: MIN_WITHDRAWAL_PAISE / 100 }),
+  c.json({ ...levelTable(), diamondSharePercent: DIAMOND_SHARE_PERCENT, rupeesPerCoin: PAISE_PER_COIN / 100, minWithdrawalRupees: MIN_WITHDRAWAL_PAISE / 100, coinsPerDollar: COINS_PER_DOLLAR }),
 );
 app.route("/", links); // shareable room links (/r/:roomId) and the install page (/download)
 // HTML5 mini-games, opened in a WebView over the room. The socket client comes from the installed socket.io, so versions always match.

@@ -1,3 +1,4 @@
+import { HOME_COUNTRY } from "./countries";
 import { and, asc, desc, eq, gte, inArray, isNull, lt, ne, or, sql } from "drizzle-orm";
 import { config } from "../config";
 import { db, isUniqueViolation, type Tx } from "../db";
@@ -587,10 +588,11 @@ const rankSql = sql<number>`(
    + (select count(*) from room_seats s where s.room_id = ${rooms.id} and s.seat_index > 0 and s.occupant_user_id is not null) * 3)
   * (case when ${rooms.listenerCount} > 0 then 1 else 0.1 end))`.mapWith(Number);
 
+// `country`: only that country's rooms; not given (app versions before countries): every country.
 // Discovery: pinned rooms first (slot 1 = the official help room), then every other open room by rank.
 // Live streams have no pins, so they're simply ranked.
 // shortcut: offset paging can skip or repeat a room when ranks change between pages; snapshot ranks per session if the list gets long.
-export async function listRooms(cursor: string | undefined, limit: number, kind: "AUDIO" | "LIVE" = "AUDIO", category?: string) {
+export async function listRooms(cursor: string | undefined, limit: number, kind: "AUDIO" | "LIVE" = "AUDIO", category?: string, country?: string) {
   const offset = Math.max(0, Number(cursor) || 0);
   const rows = await db
     .select({ ...roomCard, rank: rankSql })
@@ -602,6 +604,7 @@ export async function listRooms(cursor: string | undefined, limit: number, kind:
         eq(rooms.kind, kind),
         ne(rooms.privacy, "PRIVATE"), // private rooms are never listed
         category ? sql`lower(${rooms.category}) = lower(${category})` : undefined,
+        country ? eq(rooms.country, country) : undefined,
       ),
     )
     .orderBy(sql`${rooms.pinSlot} asc nulls last`, desc(rankSql), desc(rooms.createdAt), desc(rooms.id))
@@ -642,7 +645,7 @@ export async function friendsActivity(userId: string) {
 // ---------- pinning (staff) ----------
 export const MAX_PINS = 4;
 
-// Staff pin a room into the first free slot (2-4; slot 1 belongs to the official room) or unpin it.
+// Staff pin a room into its country's first free slot (2-4; slot 1 belongs to the official room) or unpin it.
 export async function setPinned(actor: User, roomId: string, pinned: boolean) {
   if (!(await can(actor, "rooms.pin"))) throw new AppError("NOT_STAFF", 403, "Only VoyaLive staff can pin rooms");
   const room = await getRoom(roomId);
@@ -653,9 +656,9 @@ export async function setPinned(actor: User, roomId: string, pinned: boolean) {
     return { pinned: false, pinSlot: null };
   }
   if (room.pinSlot) return { pinned: true, pinSlot: room.pinSlot };
-  const taken = new Set((await db.select({ s: rooms.pinSlot }).from(rooms).where(sql`${rooms.pinSlot} is not null`)).map((r) => r.s));
+  const taken = new Set((await db.select({ s: rooms.pinSlot }).from(rooms).where(and(eq(rooms.country, room.country), sql`${rooms.pinSlot} is not null`))).map((r) => r.s));
   const slot = [2, 3, 4].find((s) => !taken.has(s));
-  if (!slot) throw new AppError("PIN_LIMIT", 409, `Up to ${MAX_PINS} rooms can be pinned. Unpin one first.`);
+  if (!slot) throw new AppError("PIN_LIMIT", 409, `Up to ${MAX_PINS} rooms can be pinned in each country. Unpin one first.`);
   try {
     await db.update(rooms).set({ pinSlot: slot }).where(eq(rooms.id, roomId));
   } catch (e) {
@@ -816,7 +819,7 @@ export async function createRoom(
     const roomId = await db.transaction(async (tx) => {
       const [room] = await tx
         .insert(rooms)
-        .values({ ...input, hostUserId: user.id, status: "LIVE", startedAt: new Date(), zegoRoomId: `${input.kind === "LIVE" ? "l" : "r"}_${crypto.randomUUID().replaceAll("-", "")}` })
+        .values({ ...input, country: user.country ?? HOME_COUNTRY, hostUserId: user.id, status: "LIVE", startedAt: new Date(), zegoRoomId: `${input.kind === "LIVE" ? "l" : "r"}_${crypto.randomUUID().replaceAll("-", "")}` })
         .returning();
       await tx.insert(roomSeats).values(
         seatPositions(input.seatCount).map((p) => ({

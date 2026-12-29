@@ -27,6 +27,8 @@ import { claimSpecialId, openVouchers, ownedCosmetics, ownsCosmetic } from "../s
 import { permissionsOf, publicRoles } from "../services/roles";
 import { nameError, normalizeName } from "../lib/displayName";
 import { listVTags } from "../services/vTags";
+import { COINS_PER_DOLLAR } from "../lib/money";
+import { HOME_COUNTRY, listCountries, nextPublicId, setCountry } from "../services/countries";
 import { assertClean } from "../services/wordFilter";
 
 // No country code typed = India: "98765 43210", "098765-43210" and "919876543210" all become +919876543210.
@@ -54,6 +56,7 @@ const publicUser = (u: typeof users.$inferSelect) => ({
   gender: u.gender,
   birthday: u.birthday,
   hometown: u.hometown,
+  country: u.country,
   interests: u.interests,
   coverUrls: u.coverUrls,
   status: u.status,
@@ -110,11 +113,12 @@ account.get("/me", async (c) => {
   const u = c.get("user");
   // Sign-in methods are private: only you see your phone and whether Google is linked.
   // Staff also get their role's switches (the panel shows only their menus; the app only their powers).
-  return c.json({ ...publicUser(u), avatarUrl: visibleAvatar(u.avatarUrl, await svipOf(u.id)), phone: u.phone, googleLinked: !!u.googleSub, permissions: await permissionsOf(u), games: await gamesOn(), gameLevelLock: await gameLevelLockOn(), teamRole: await teamRoleOf(u.id) }); // games: the coin games are switched on; teamRole: approved business team role (My team)
+  return c.json({ ...publicUser(u), avatarUrl: visibleAvatar(u.avatarUrl, await svipOf(u.id)), phone: u.phone, googleLinked: !!u.googleSub, permissions: await permissionsOf(u), games: await gamesOn(), gameLevelLock: await gameLevelLockOn(), teamRole: await teamRoleOf(u.id), coinsPerDollar: COINS_PER_DOLLAR }); // games: the coin games are switched on; teamRole: approved business team role (My team)
 });
 
 // Staff roles' names, colours and whether they show the official tick (the app draws staff ticks from this).
 account.get("/staff-roles", requireAuth, async (c) => c.json({ roles: await publicRoles() }));
+account.get("/countries", requireAuth, async (c) => c.json({ countries: await listCountries() }));
 account.get("/v-tags", requireAuth, async (c) => c.json({ vTags: await listVTags() }));
 
 account.post("/me/link/phone", async (c) => {
@@ -272,11 +276,12 @@ account.patch("/me/profile", async (c) => {
         .nullable()
         .optional(),
       hometown: z.string().trim().max(40).nullable().optional(),
+      country: z.string().regex(/^[A-Z]{2}$/).optional(), // chosen once; staff can change it later
       interests: z.array(z.enum(INTERESTS)).max(MAX_INTERESTS).optional(),
       inviteCode: z.string().trim().max(20).optional(), // only when finishing the profile for the first time
     }),
   );
-  const { inviteCode, ...fields } = b;
+  const { inviteCode, country, ...fields } = b;
   const me = c.get("user");
   // A friend's invite code, checked before saving so a wrong one can be fixed (services/referrals.ts).
   const firstFinish = !me.displayName || !me.gender;
@@ -292,6 +297,15 @@ account.patch("/me/profile", async (c) => {
   }
   try {
     const u = await db.transaction(async (tx) => {
+      if (country) {
+        const [now] = await tx.select({ country: users.country, name: users.displayName, publicId: users.publicId }).from(users).where(eq(users.id, me.id)).for("update");
+        if (now!.country && now!.country !== country) throw new AppError("COUNTRY_SET", 409, "Your country is already set. Contact support to change it");
+        if (!now!.country) {
+          await setCountry(tx, me.id, country);
+          // A brand-new account gets an ID from its country's range; people already known by their ID keep it.
+          if (!now!.name && now!.publicId > 9999 && country !== HOME_COUNTRY) await tx.update(users).set({ publicId: await nextPublicId(tx, country) }).where(eq(users.id, me.id));
+        }
+      }
       const [u] = await tx.update(users).set({ ...fields, updatedAt: new Date() }).where(eq(users.id, me.id)).returning();
       if (firstFinish && u!.displayName && u!.gender) {
         if (inviter) await referrals.claim(tx, u!, inviter, c.req.header("X-Device-Id"));

@@ -1,3 +1,4 @@
+import { paiseToCents } from "../lib/money";
 import { sql } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "../db";
@@ -73,6 +74,6 @@ const cell = (v: unknown) => {
 // shortcut: up to CSV_MAX rows in one file, newest first; narrow the dates for more.
 export async function purchasesCsv(q: Q) {
   const { rows } = await db.execute<Row>(rowsSql(await where(q), undefined, CSV_MAX));
-  const head = "time_utc,user_id,public_id,name,package,coins,rupees,source,order_id,seller_public_id,seller_name";
-  return [head, ...rows.map(shape).map((r) => [r.at, r.userId, r.publicId, r.displayName, r.packageId, r.coins, r.rupees, r.source, r.orderId, r.sellerPublicId, r.sellerName].map(cell).join(","))].join("\n");
+  const head = "time_utc,user_id,public_id,name,package,coins,usd,source,order_id,seller_public_id,seller_name";
+  return [head, ...rows.map(shape).map((r) => [r.at, r.userId, r.publicId, r.displayName, r.packageId, r.coins, (paiseToCents(r.rupees * 100) / 100).toFixed(2), r.source, r.orderId, r.sellerPublicId, r.sellerName].map(cell).join(","))].join("\n");
 }

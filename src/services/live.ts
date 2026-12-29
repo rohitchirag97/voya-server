@@ -36,7 +36,7 @@ export async function endLive(user: User, roomId: string) {
   return endRoom(roomId);
 }
 
-export const listLives = (cursor: string | undefined, limit: number) => listRooms(cursor, limit, "LIVE");
+export const listLives = (cursor: string | undefined, limit: number, country?: string) => listRooms(cursor, limit, "LIVE", undefined, country);
 
 // ---------- live PK ----------
 export const LIVE_PK_MINUTES = [3, 5, 10] as const;

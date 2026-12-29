@@ -2,11 +2,12 @@ import { and, desc, eq, gte, sql } from "drizzle-orm";
 import { db, isUniqueViolation, type Tx } from "../db";
 import { cashAccounts, cashLedger, payoutDetails, users, withdrawals, type User } from "../db/schema";
 import { AppError } from "../lib/errors";
+import { paiseToCents } from "../lib/money";
 import { rateLimit } from "../lib/rateLimit";
 import { userSummary } from "./rooms";
 
 // Withdrawable money in paise: host salaries taken as cash and agency owner bonuses. Paid out by staff to a bank account.
-export const MIN_WITHDRAWAL_PAISE = 500_00; // ₹500
+export const MIN_WITHDRAWAL_PAISE = 500_00; // ₹500 ($5.35, lib/money.ts)
 
 export async function creditCash(tx: Tx, userId: string, paise: number, kind: string, referenceType: string, referenceId: string) {
   await tx
@@ -37,7 +38,7 @@ export async function setDetails(user: User, d: { accountName: string; accountNu
 // The amount leaves the balance now; staff pay it to the bank details as they are at this moment.
 export async function requestWithdrawal(user: User, amountPaise: number) {
   rateLimit(`withdraw:${user.id}`, 5, 60_000);
-  if (amountPaise < MIN_WITHDRAWAL_PAISE) throw new AppError("BELOW_MINIMUM", 400, `The minimum withdrawal is ₹${MIN_WITHDRAWAL_PAISE / 100}`);
+  if (amountPaise < MIN_WITHDRAWAL_PAISE) throw new AppError("BELOW_MINIMUM", 400, `The minimum withdrawal is $${(Math.ceil(paiseToCents(MIN_WITHDRAWAL_PAISE)) / 100).toFixed(2)}`);
   try {
     await db.transaction(async (tx) => {
       const [d] = await tx.select().from(payoutDetails).where(eq(payoutDetails.userId, user.id));

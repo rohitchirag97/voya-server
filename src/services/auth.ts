@@ -141,7 +141,7 @@ async function signIn(id: Identity, client: Client) {
       if ("email" in id && id.email && id.email !== known.email) await tx.update(users).set({ email: id.email }).where(eq(users.id, known.id));
       return known;
     }
-    const [created] = await tx.insert(users).values(id).onConflictDoNothing().returning();
+    const [created] = await tx.insert(users).values({ ...id, country: "phone" in id && id.phone.startsWith("+91") ? "IN" : null }).onConflictDoNothing().returning();
     if (!created) return (await existing())[0]!;
     // P0 test coins only; no real-money value.
     await tx.insert(walletAccounts).values({ userId: created.id, balance: config.signupBonusCoins });
