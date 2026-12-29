@@ -9,6 +9,7 @@ import { AGENCY_SHARE } from "../lib/salaryLevels";
 import { pushDm } from "./dmPush";
 import { monthForAgency, monthForHost } from "./hostMonth";
 import { userSummary } from "./rooms";
+import { passAgencyPlace, syncAgencyLook } from "./team";
 
 // A host who asked to leave goes when the owner approves, or by themselves once their account has been quiet this long:
 // no app use, no gifts sent or received, no recharges.
@@ -63,6 +64,7 @@ export async function createAgency(owner: User, name: string, kind: Agency["kind
       return (await tx.insert(agencies).values({ name, kind, ownerId: owner.id }).returning())[0]!;
     });
     await grantBadge(owner.id, BADGE, null);
+    await syncAgencyLook(owner.id);
     return publicAgency(a);
   } catch (e) {
     throw isUniqueViolation(e) ? new AppError("ALREADY_OWNER", 409, "They already run an agency") : e;
@@ -99,6 +101,7 @@ export async function updateAgency(agencyId: string, patch: { name?: string; sta
   });
   if (a.status === "ACTIVE") await grantBadge(a.ownerId, BADGE, null);
   else await revokeBadge(a.ownerId, BADGE);
+  if (a.status === "CLOSED") await syncAgencyLook(a.ownerId);
   return publicAgency(a);
 }
 
@@ -273,6 +276,7 @@ export async function transferAgency(by: User, agencyId: string, toUserId: strin
     throw isUniqueViolation(e) ? new AppError("ALREADY_OWNER", 409, "They already run an agency") : e;
   }
   await revokeBadge(a.ownerId, BADGE);
+  await passAgencyPlace(a.ownerId, toUserId, a.name);
   if (a.status === "ACTIVE") await grantBadge(toUserId, BADGE, null);
   const [msg] = await db
     .insert(directMessages)

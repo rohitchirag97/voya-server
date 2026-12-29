@@ -4780,6 +4780,48 @@ describe("business team", () => {
   });
 });
 
+describe("agency look", () => {
+  test("closing or moving a team agency takes the Agency badge and frame; the new owner gets them and the place under the leader", async () => {
+    const [owner, bd, ag, next] = [await signup("alown"), await signup("albd"), await signup("alag"), await signup("alnext")];
+    await db.execute(sql`update users set staff_role = null where staff_role = 'OWNER'`);
+    await db.execute(sql`update users set staff_role = 'OWNER' where id = ${owner.id}`);
+    const [{ id: frame }] = (await db.execute(sql`select id from cosmetics where kind = 'AVATAR_FRAME' limit 1`)).rows as any;
+    const [{ id: badge }] = (await db.execute(sql`select id from badges where enabled and id <> 'agency_owner' limit 1`)).rows as any;
+    const look = () => api("PUT", "/team/looks/AGENCY", owner.token, { badgeId: badge, frameId: frame });
+    expect((await look()).status).toBe(200);
+    const add = async (by: { token: string }, who: any, role: string, agencyName?: string) => accepted(await api("POST", "/team", by.token, { user: who.handle, role, agencyName, agencyKind: agencyName && "AUDIO" }), who);
+    // Their agency badges, and how many Agency frames they own or wear.
+    const has = async (u: { id: string }) => {
+      const b = ((await db.execute(sql`select badge_id as b from user_badges where user_id = ${u.id} and badge_id in ('agency_owner', ${badge}) order by 1`)).rows as any[]).map((r) => r.b);
+      const f = (await db.execute(sql`select (select count(*) from user_cosmetics where user_id = ${u.id} and from_role = 'team:AGENCY')::int + (select count(*) from users where id = ${u.id} and avatar_frame_id = ${frame})::int as n`)).rows as any;
+      return { badges: b.length, frames: f[0].n };
+    };
+    const all = { badges: 2, frames: 2 }, none = { badges: 0, frames: 0 };
+    await add(owner, bd, "BD");
+    await add(bd, ag, "AGENCY", "Look Co");
+    expect(await has(ag)).toEqual(all);
+    const agencyId = (await api("GET", "/agencies/me", ag.token)).body.owned.agencyId;
+
+    // Moved: the old owner loses everything and leaves the team; the new one is under the same BD.
+    expect((await api("POST", `/admin/agencies/${agencyId}/owner`, owner.token, { owner: next.handle })).status).toBe(200);
+    expect(await has(ag)).toEqual(none);
+    expect(await has(next)).toEqual(all);
+    expect((await api("GET", "/team", bd.token)).body.members.map((m: any) => m.userId)).toEqual([next.id]);
+
+    // Closed: everything goes and a later look change doesn't bring it back; they stay under the BD for this month's pay.
+    expect((await api("PATCH", `/admin/agencies/${agencyId}`, owner.token, { status: "CLOSED" })).status).toBe(200);
+    expect(await has(next)).toEqual(none);
+    await look();
+    expect(await has(next)).toEqual(none);
+    expect((await api("GET", "/team", bd.token)).body.members.map((m: any) => m.userId)).toEqual([next.id]);
+    // A new agency later: they get it all again.
+    await add(bd, next, "AGENCY", "Second Try");
+    expect((await api("GET", "/agencies/me", next.token)).body.owned).toMatchObject({ name: "Second Try" });
+    expect(await has(next)).toEqual(all);
+    await db.execute(sql`delete from team_looks where role = 'AGENCY'`);
+  });
+});
+
 describe("Agencies", () => {
   const badgeIds = async (id: string, token: string) => ((await api("GET", `/users/${id}`, token)).body.badges as any[]).map((b) => b.id);
   const mine = async (u: { token: string }) => (await api("GET", "/agencies/me", u.token)).body;

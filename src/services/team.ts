@@ -1,4 +1,4 @@
-import { aliasedTable, and, asc, eq, inArray, ne } from "drizzle-orm";
+import { aliasedTable, and, asc, eq, inArray, ne, sql } from "drizzle-orm";
 import { db, isUniqueViolation } from "../db";
 import { agencies, agencyHosts, directMessages, teamLooks, teamMembers, userBadges, userCosmetics, users, type User } from "../db/schema";
 import { AppError } from "../lib/errors";
@@ -68,7 +68,7 @@ export async function add(actor: User, target: User, role: TeamRole, agencyName?
   const m = await memberOf(target.id);
   if (m && !isOwner(actor) && m.parentId !== actor.id)
     throw new AppError("ALREADY_IN_TEAM", 409, "They're already in someone else's team. Only the person above them or the owner can change their role.");
-  if (m?.role === role && m.status === "APPROVED") return { userId: target.id, role, status: "APPROVED" as const };
+  if (m?.role === role && m.status === "APPROVED" && (role !== "AGENCY" || (await runsAgency(target.id)))) return { userId: target.id, role, status: "APPROVED" as const };
   return offer(actor, target, { kind: "TEAM", role, agencyName: role === "AGENCY" ? agencyName!.trim() : null, agencyKind: role === "AGENCY" ? agencyKind! : null });
 }
 
@@ -153,7 +153,7 @@ async function settle(actor: User, userId: string, agencyKind?: AgencyKind) {
 // go, the new role's come. An agency or coin-seller account they already have stays.
 async function changeRole(actor: User, target: User, role: TeamRole, agencyName?: string, agencyKind?: AgencyKind) {
   const m = (await memberOf(target.id))!;
-  if (m.role === role && m.status === "APPROVED") return { userId: target.id, role, status: "APPROVED" as const };
+  if (m.role === role && m.status === "APPROVED" && (role !== "AGENCY" || (await runsAgency(target.id)))) return { userId: target.id, role, status: "APPROVED" as const };
   if (role === "AGENCY") await createAgency(target, agencyName!.trim(), agencyKind!).catch((e) => { if (!(e instanceof AppError && e.code === "ALREADY_OWNER")) throw e; });
   const wait = role === "COIN_SELLER" && !isOwner(actor);
   if (role === "COIN_SELLER" && !wait) await decideCoinSeller(target.id, true);
@@ -242,6 +242,27 @@ async function giveLook(userId: string, role: TeamRole) {
   }
 }
 
+const runsAgency = async (userId: string) => (await db.$count(agencies, and(eq(agencies.ownerId, userId), ne(agencies.status, "CLOSED")))) > 0;
+
+// The Agency badge and frame are only for someone running an agency: on when it opens, off when it closes. After a close
+// they stay in the team tree, because this month's commission on that agency is worked out from it.
+export async function syncAgencyLook(userId: string) {
+  const m = await memberOf(userId);
+  if (m?.role !== "AGENCY" || m.status !== "APPROVED") return;
+  if (await runsAgency(userId)) await giveLook(userId, "AGENCY");
+  else await dropLook(userId, "AGENCY", null);
+}
+
+// An agency moved to a new owner: they take the old owner's place in the team (so the leaders above keep earning on it)
+// unless they already have one, and the old owner leaves it.
+export async function passAgencyPlace(fromId: string, toId: string, agencyName: string) {
+  const m = await memberOf(fromId);
+  if (m?.role !== "AGENCY" || m.status !== "APPROVED") return;
+  await db.insert(teamMembers).values({ ...m, userId: toId, agencyName, createdAt: new Date() }).onConflictDoNothing();
+  await remove(fromId);
+  await syncAgencyLook(toId);
+}
+
 // The old role's frame comes off (and out of their frames) and its badge goes, unless the new role uses the same one.
 async function dropLook(userId: string, from: TeamRole, to: TeamRole | null) {
   const all = await db.select().from(teamLooks).where(inArray(teamLooks.role, to ? [from, to] : [from]));
@@ -260,7 +281,8 @@ export async function setLook(role: TeamRole, badgeId: string | null, frameId: s
   // The role's old frame comes back off everyone who got it with the role (and off their profile if they wore it).
   const old = await db.delete(userCosmetics).where(and(eq(userCosmetics.fromRole, lookTag(role)), frameId ? ne(userCosmetics.cosmeticId, frameId) : undefined)).returning({ userId: userCosmetics.userId, id: userCosmetics.cosmeticId });
   for (const o of old) await db.update(users).set({ avatarFrameId: null }).where(and(eq(users.id, o.userId), eq(users.avatarFrameId, o.id)));
-  const ids = (await db.select({ id: teamMembers.userId }).from(teamMembers).where(and(eq(teamMembers.role, role), eq(teamMembers.status, "APPROVED")))).map((r) => r.id);
+  const ids = (await db.select({ id: teamMembers.userId }).from(teamMembers).where(and(eq(teamMembers.role, role), eq(teamMembers.status, "APPROVED"),
+    role === "AGENCY" ? sql`exists (select 1 from ${agencies} a where a.owner_id = ${teamMembers.userId} and a.status <> 'CLOSED')` : undefined))).map((r) => r.id);
   if (frameId && ids.length) await db.insert(userCosmetics).values(ids.map((userId) => ({ userId, cosmeticId: frameId, fromRole: lookTag(role) }))).onConflictDoNothing();
   if (badgeId) for (const id of ids) await grantBadge(id, badgeId, null);
   if (frameId && ids.length) await db.update(users).set({ avatarFrameId: frameId }).where(inArray(users.id, ids));
