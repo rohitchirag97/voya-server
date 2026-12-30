@@ -20,7 +20,7 @@ familyRoutes.use("/families/*", requireAuth);
 const id = (c: { req: { param: (k: "id") => string } }) => schemas.uuid.parse(c.req.param("id"));
 const member = (c: { req: { param: (k: "userId") => string } }) => schemas.uuid.parse(c.req.param("userId"));
 
-// My family (null if none) and the price to create one, so the app never hardcodes it.
+// My family (null if none).
 familyRoutes.get("/families/me", async (c) => c.json(await families.myFamily(c.get("user").id)));
 
 familyRoutes.get("/families", async (c) => {

@@ -10,7 +10,7 @@ import { levelOf } from "../lib/levels";
 import { store } from "../routes/posts";
 import { assertCanParticipate } from "./auth";
 import { activeBadgeIds } from "./badges";
-import { assertMayChat, assertMember, assertRoomAdmin, getActiveParticipant, systemMessage } from "./rooms";
+import { assertMayChat, assertRoomAdmin, getActiveParticipant, systemMessage } from "./rooms";
 import { assertNoSpoiler } from "./draw";
 import { assertNotOutOfMafia } from "./mafia";
 import { cosmeticMinSvip, svipOf, svipSql, visibleAvatar, wearable } from "./svip";
@@ -62,12 +62,13 @@ export async function sendChat(user: User, roomId: string, input: ChatInput) {
   if (!body) throw new AppError("EMPTY_MESSAGE", 400);
   rateLimit(`chat:dup:${user.id}:${createHash("sha1").update(body).digest("hex")}`, 2, 30_000);
   await assertClean(user, "ROOM_CHAT", body);
-  const sender = await speaker(user, roomId);
-
   // A mention counts if that person exists and their @handle is in the text. They needn't be in the room now (someone
   // who just left, or is offline), so everyone can still tap the name for their profile.
   const ids = [...new Set(input.mentions.map((m) => m.userId))].slice(0, 10);
-  const targets = ids.length ? await db.select({ id: users.id, displayName: users.displayName }).from(users).where(inArray(users.id, ids)) : [];
+  const [sender, targets] = await Promise.all([
+    speaker(user, roomId),
+    ids.length ? db.select({ id: users.id, displayName: users.displayName }).from(users).where(inArray(users.id, ids)) : [],
+  ]);
   const mentions = targets.filter((t) => body.includes(`@${t.displayName}`)).map((t) => t.id);
   assertNoSpoiler(roomId, body); // Draw & Guess: the secret word never shows in chat
   if (!input.flying) return post(user, roomId, sender, { body, mentions, clientMessageId: input.clientMessageId });
@@ -162,13 +163,18 @@ export async function sendEmote(user: User, roomId: string, input: z.infer<typeo
 // The sender as others see them, after checking they may talk here now.
 async function speaker(user: User, roomId: string): Promise<Sender> {
   assertNotOutOfMafia(roomId, user.id); // Mafia: the dead stay silent in chat too
-  const [room] = await db.select({ status: rooms.status }).from(rooms).where(eq(rooms.id, roomId));
+  // Looked up together so a comment posts fast; judged in order, so the same reason is given every time.
+  const [[room], me, refused, svip, mins] = await Promise.all([
+    db.select({ status: rooms.status }).from(rooms).where(eq(rooms.id, roomId)),
+    getActiveParticipant(roomId, user.id),
+    assertMayChat(roomId, user.id).then(() => null, (e: unknown) => e),
+    svipOf(user.id),
+    cosmeticMinSvip(),
+  ]);
   if (room?.status !== "LIVE") throw new AppError("ROOM_NOT_LIVE", 409);
-  await assertMember(roomId, user.id);
-  await assertMayChat(roomId, user.id);
+  if (!me) throw new AppError("NOT_IN_ROOM", 403);
+  if (refused) throw refused;
   // SVIP bubbles and frames show only while the sender still has the tier.
-  const svip = await svipOf(user.id);
-  const mins = await cosmeticMinSvip();
   return { ...user, svip, chatBubbleId: wearable(user.chatBubbleId, svip, mins), avatarFrameId: wearable(user.avatarFrameId, svip, mins) };
 }
 
@@ -176,6 +182,8 @@ async function speaker(user: User, roomId: string): Promise<Sender> {
 // only stops private messages (dm.ts).
 async function post(user: User, roomId: string, sender: Sender, values: { body: string; mentions: string[]; clientMessageId: string; payload?: Record<string, unknown> }) {
   let msg;
+  const looks = Promise.all([activeBadgeIds([user.id]), mentionNamesFor([values])]); // alongside the insert
+  looks.catch(() => {}); // reported by the await below, unless the insert fails first
   try {
     [msg] = await db
       .insert(chatMessages)
@@ -191,7 +199,8 @@ async function post(user: User, roomId: string, sender: Sender, values: { body: 
     return toWire(prior!, sender, (await activeBadgeIds([user.id])).get(user.id), await mentionNamesFor([prior!]));
   }
 
-  const wire = toWire(msg!, sender, (await activeBadgeIds([user.id])).get(user.id), await mentionNamesFor([msg!]));
+  const [badges, names] = await looks;
+  const wire = toWire(msg!, sender, badges.get(user.id), names);
   io.to(roomChannel(roomId)).emit("room:chat:new", wire);
   return wire;
 }

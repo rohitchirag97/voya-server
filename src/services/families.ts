@@ -1,7 +1,7 @@
-import { and, asc, desc, eq, gte, ilike, ne, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, ilike, ne, or, sql } from "drizzle-orm";
 import { sendPush } from "./push";
 import { db, isUniqueViolation, type Tx } from "../db";
-import { blocks, directMessages, families, familyJoinRequests, familyMembers, familyMessages, follows, giftTransactions, users, walletAccounts, walletLedger, type User } from "../db/schema";
+import { blocks, directMessages, families, familyJoinRequests, familyMembers, familyMessages, follows, giftTransactions, users, type User } from "../db/schema";
 import { AppError } from "../lib/errors";
 import { rateLimit } from "../lib/rateLimit";
 import { assertCanParticipate } from "./auth";
@@ -9,8 +9,6 @@ import { pushDm } from "./dmPush";
 import { io, userChannel } from "../io";
 import { userSummary } from "./rooms";
 import { familyStanding, syncFamilyRewards } from "./familyLevels";
-
-export const FAMILY_PRICE = 50_000; // coins to create a family; not refunded on disband
 
 type Role = (typeof familyMembers.$inferSelect)["role"];
 const inFamily = () => new AppError("ALREADY_IN_FAMILY", 409, "You are already in a family. Leave it first");
@@ -35,25 +33,18 @@ export async function myFamily(userId: string) {
     .innerJoin(families, eq(families.id, familyMembers.familyId))
     .where(eq(familyMembers.userId, userId));
   const family = row ? { ...row, maxMembers: (await familyStanding(row.familyId)).level.maxMembers } : null;
-  return { family, createPrice: FAMILY_PRICE };
+  return { family, createPrice: 0 }; // free since 2026-12-30; older apps still show the price
 }
 
-// Pay once, become owner. The member row's primary key stops anyone already in a family.
+// Free; you become the owner. The member row's primary key stops anyone already in a family.
 export async function create(user: User, name: string) {
   assertCanParticipate(user);
   rateLimit(`familyCreate:${user.id}`, 5, 60_000);
   try {
     return await db.transaction(async (tx) => {
-      const [wallet] = await tx
-        .update(walletAccounts)
-        .set({ balance: sql`${walletAccounts.balance} - ${FAMILY_PRICE}`, version: sql`${walletAccounts.version} + 1` })
-        .where(and(eq(walletAccounts.userId, user.id), gte(walletAccounts.balance, FAMILY_PRICE)))
-        .returning();
-      if (!wallet) throw new AppError("INSUFFICIENT_COINS", 402);
       const [f] = await tx.insert(families).values({ name, ownerId: user.id }).returning();
       await tx.insert(familyMembers).values({ userId: user.id, familyId: f!.id, role: "OWNER" });
-      await tx.insert(walletLedger).values({ userId: user.id, entryType: "FAMILY_CREATE", amount: -FAMILY_PRICE, referenceType: "FAMILY", referenceId: f!.id });
-      return { familyId: f!.id, balance: wallet.balance };
+      return { familyId: f!.id };
     });
   } catch (e) {
     throw isUniqueViolation(e) ? inFamily() : e;

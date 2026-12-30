@@ -1171,8 +1171,10 @@ export async function setChatMuted(actor: User, roomId: string, targetUserId: st
 // Room chat: may this person write now? Owner and admins always may (unless the owner muted that admin); everyone
 // else is stopped by a room-wide chat mute or a personal one.
 export async function assertMayChat(roomId: string, userId: string) {
-  const room = await getRoom(roomId);
-  const [muted] = await db.select({ userId: roomChatMutes.userId }).from(roomChatMutes).where(and(eq(roomChatMutes.roomId, roomId), eq(roomChatMutes.userId, userId)));
+  const [room, [muted]] = await Promise.all([
+    getRoom(roomId),
+    db.select({ userId: roomChatMutes.userId }).from(roomChatMutes).where(and(eq(roomChatMutes.roomId, roomId), eq(roomChatMutes.userId, userId))),
+  ]);
   if (muted) throw new AppError("CHAT_MUTED", 403, "You were muted in this room's chat");
   if (room.chatMuted && !(await powerOf(db, room, userId))) throw new AppError("ROOM_CHAT_MUTED", 403, "Chat is muted. Only the owner and admins can type");
 }

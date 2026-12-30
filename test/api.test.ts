@@ -4505,19 +4505,15 @@ describe("Families", () => {
     expect((await role(owner, co, "MEMBER")).status).toBe(200);
   });
 
-  test("create costs 50,000, one family each; owner appoints admins, admins remove members only", async () => {
+  test("creating is free, one family each; owner appoints admins, admins remove members only", async () => {
     const [owner, adm, m, poor] = [await signup("fown"), await signup("fadm"), await signup("fmem"), await signup("fpoor")];
-    await fund(owner.id, 55_000);
-    await fund(poor.id, 49_999);
-    expect((await api("POST", "/families", poor.token, { name: "Broke" })).body.error.code).toBe("INSUFFICIENT_COINS");
+    const before = (await api("GET", "/wallet", owner.token)).body.balance;
     const made = await api("POST", "/families", owner.token, { name: "Night Owls" });
-    expect(made.status).toBe(200); // accepted (the offer itself was 201)
-    expect(made.body.balance).toBe(5000);
+    expect(made.status).toBe(201);
+    expect((await api("GET", "/families/me", owner.token)).body.createPrice).toBe(0);
     const fid = made.body.familyId;
-    expect((await api("POST", "/families", owner.token, { name: "Second" })).body.error.code).toBe("INSUFFICIENT_COINS");
-    await fund(owner.id, 55_000);
     expect((await api("POST", "/families", owner.token, { name: "Second" })).body.error.code).toBe("ALREADY_IN_FAMILY");
-    expect((await api("GET", "/wallet", owner.token)).body.balance).toBe(55_000); // the failed create was rolled back
+    expect((await api("GET", "/wallet", owner.token)).body.balance).toBe(before);
 
     for (const u of [adm, m]) expect((await api("POST", `/families/${fid}/join`, u.token)).status).toBe(200);
     expect((await api("POST", `/families/${fid}/members/${adm.id}/role`, m.token, { role: "ADMIN" })).body.error.code).toBe("NOT_FAMILY_OWNER");

@@ -28,15 +28,19 @@ export const badgeCatalog = () =>
 export async function activeBadgeIds(userIds: string[], max = 3) {
   const out = new Map<string, string[]>();
   if (!userIds.length) return out;
-  const rows = await db
-    .select({ userId: userBadges.userId, badgeId: badges.id, kind: badges.kind })
-    .from(userBadges)
-    .innerJoin(badges, eq(badges.id, userBadges.badgeId))
-    .where(and(inArray(userBadges.userId, userIds), eq(badges.enabled, true), or(isNull(userBadges.expiresAt), gt(userBadges.expiresAt, new Date()))))
-    .orderBy(asc(badges.sortOrder));
+  const [rows, medals, roleBadges] = await Promise.all([
+    db
+      .select({ userId: userBadges.userId, badgeId: badges.id, kind: badges.kind })
+      .from(userBadges)
+      .innerJoin(badges, eq(badges.id, userBadges.badgeId))
+      .where(and(inArray(userBadges.userId, userIds), eq(badges.enabled, true), or(isNull(userBadges.expiresAt), gt(userBadges.expiresAt, new Date()))))
+      .orderBy(asc(badges.sortOrder)),
+    db.select({ id: users.id, hiddenMedals: users.hiddenMedals }).from(users).where(inArray(users.id, userIds)),
+    roleBadgeIds(userIds),
+  ]);
   const kinds = new Map<string, string>(); // badge id -> BADGE / MEDAL, for the per-kind cap (role badges count as badges)
-  const hidden = new Map((await db.select({ id: users.id, hiddenMedals: users.hiddenMedals }).from(users).where(inArray(users.id, userIds))).map((u) => [u.id, u.hiddenMedals]));
-  for (const [userId, badgeId] of await roleBadgeIds(userIds)) out.set(userId, [badgeId]); // the role's badge first
+  const hidden = new Map(medals.map((u) => [u.id, u.hiddenMedals]));
+  for (const [userId, badgeId] of roleBadges) out.set(userId, [badgeId]); // the role's badge first
   for (const r of rows) {
     if (r.kind === "MEDAL" && hidden.get(r.userId)?.includes(r.badgeId)) continue; // taken off in Style
     const list = out.get(r.userId) ?? [];
