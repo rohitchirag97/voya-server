@@ -1,10 +1,11 @@
 import { describe, expect, test } from "bun:test";
-import { DRAWER_POINTS, drawerOf, endTurn, guess, lobbyState, MAX_POINTS, PAUSE_MS, publicView, removePlayer, ROUNDS, spoils, startGame, TURN_MS, WORDS } from "../src/lib/draw";
+import { CATEGORIES, CHOOSE_MS, choices, choose, DRAWER_POINTS, drawerOf, endTurn, guess, lobbyState, MAX_POINTS, PAUSE_MS, publicView, removePlayer, ROUNDS, spoils, startGame, TURN_MS, WORDS } from "../src/lib/draw";
 
 // Pure rules: no server, no database.
 const people = ["a", "b", "c"].map((userId) => ({ userId, displayName: userId.toUpperCase(), avatarUrl: null }));
 const T0 = 1_000_000;
-const game = () => startGame(lobbyState(), people, T0, () => 0); // rnd 0: always the first unused word
+const opened = () => startGame(lobbyState(), people, T0); // the first drawer is picking
+const game = () => choose(opened(), T0, WORDS[0])!; // they picked the first word
 
 describe("draw & guess", () => {
   test("start: first player draws a word nobody else can see", () => {
@@ -17,6 +18,30 @@ describe("draw & guess", () => {
     expect(v.used).toBeUndefined();
     expect(v.hint).toBe(WORDS[0]!.replace(/./g, "_").split("").join(" "));
     expect(JSON.stringify(v)).not.toContain(`"${WORDS[0]}"`);
+  });
+
+  test("the drawer picks a category's word: nothing to guess before, a full clock after, drawn words aren't offered again", () => {
+    const s = opened();
+    expect(new Set(WORDS).size).toBe(WORDS.length); // one category per word
+    expect(s).toMatchObject({ choosing: true, word: null });
+    expect(Date.parse(s.deadline!)).toBe(T0 + CHOOSE_MS);
+    expect(choices(s)).toEqual(CATEGORIES);
+    expect(guess(s, "b", "tiger", T0).result).toBe("closed");
+    expect(choose(s, T0, "not a word")).toBeNull();
+    const n = choose(s, T0 + 5000, "tiger")!;
+    expect(n).toMatchObject({ choosing: false, word: "tiger" });
+    expect(Date.parse(n.deadline!)).toBe(T0 + 5000 + TURN_MS);
+    expect(choose(n, T0 + 6000, "lion")).toBeNull(); // already picked
+    const next = endTurn(n, T0 + 9000);
+    expect(choose(next, T0 + 9000, "lion")).toBeNull(); // still showing the last word
+    expect(choose(next, T0 + 9000 + PAUSE_MS, "tiger")).toBeNull();
+    expect(choices(next).flatMap((c) => c.words)).not.toContain("tiger");
+    expect(WORDS).toContain(choose(next, T0 + 9000 + PAUSE_MS)!.word!); // ran out of time: one is picked
+    // Leaving before picking: no word to show, the next person picks at once.
+    const left = removePlayer(s, "a", T0);
+    expect(left).toMatchObject({ choosing: true, last: null });
+    expect(drawerOf(left)!.userId).toBe("b");
+    expect(Date.parse(left.startsAt!)).toBe(T0);
   });
 
   test("a right guess scores by speed, pays the drawer, ignores case and spaces", () => {
@@ -51,9 +76,9 @@ describe("draw & guess", () => {
     s = guess(s, "c", word, T0 + TURN_MS / 2).state;
     expect(s.last).toEqual({ word, drawerId: "a" });
     expect(drawerOf(s)!.userId).toBe("b");
-    expect(s.word).not.toBe(word);
+    expect(s).toMatchObject({ choosing: true, word: null });
     expect(Date.parse(s.startsAt!)).toBe(T0 + TURN_MS / 2 + PAUSE_MS);
-    expect(guess(s, "c", s.word!, T0 + TURN_MS / 2).result).toBe("closed"); // still in the pause
+    expect(guess(s, "c", word, T0 + TURN_MS / 2).result).toBe("closed"); // still in the pause
   });
 
   test("the game ends after every player drew ROUNDS times", () => {

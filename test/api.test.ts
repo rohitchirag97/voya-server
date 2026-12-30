@@ -6821,6 +6821,40 @@ describe("gift bag", () => {
   });
 });
 
+describe("draw & guess mode ", () => {
+  test("only the drawer sees the choices; nothing can be drawn or guessed until they pick a word", async () => {
+    const { host, roomId } = await liveRoom();
+    await api("POST", `/rooms/${roomId}/seats/0/claim`, host.token);
+    const pal = await joined(roomId, "dgpal");
+    await api("POST", `/rooms/${roomId}/seats/1/claim`, pal.token);
+    expect((await api("POST", `/rooms/${roomId}/draw`, host.token, { on: true })).status).toBe(200);
+    const [sh, sp] = [socketFor(host.token), socketFor(pal.token)];
+    for (const s of [sh, sp]) {
+      expect((await emit(s, "draw:watch", { roomId })).ok).toBe(true);
+      expect((await emit(s, "draw:join", { roomId })).ok).toBe(true);
+    }
+    expect((await emit(sh, "draw:start", { roomId })).ok).toBe(true);
+
+    const mine = (await emit(sh, "draw:word", { roomId })).data;
+    expect(mine.word).toBeNull();
+    expect(mine.choices.find((c: any) => c.name === "Animals").words).toContain("tiger");
+    expect((await emit(sp, "draw:word", { roomId })).data).toEqual({ word: null, choices: null });
+    const line = { roomId, id: "l1", c: "#1d1b2e", w: 3, pts: [0.1, 0.1] };
+    expect((await emit(sh, "draw:stroke", line)).error.code).toBe("DRAW_NOT_YET");
+    expect((await emit(sp, "draw:guess", { roomId, text: "tiger" })).error.code).toBe("DRAW_NOT_OPEN");
+    expect((await emit(sp, "draw:choose", { roomId, word: "tiger" })).error.code).toBe("DRAW_NOT_YOUR_TURN");
+    expect((await emit(sh, "draw:choose", { roomId, word: "zzz" })).error.code).toBe("DRAW_CANT_CHOOSE");
+
+    const told = nextEvent(sp, "draw:state");
+    expect((await emit(sh, "draw:choose", { roomId, word: "tiger" })).data).toEqual({ word: "tiger" });
+    const seen = await told;
+    expect(seen.state).toMatchObject({ choosing: false, hint: "_ _ _ _ _" });
+    expect(JSON.stringify(seen)).not.toContain("tiger");
+    expect((await emit(sh, "draw:stroke", line)).ok).toBe(true);
+    expect((await emit(sp, "draw:guess", { roomId, text: "Tiger" })).data.hit).toBe(true);
+  });
+});
+
 describe("mafia mode ", () => {
   test("the Mafia see each other and each other's kill picks", async () => {
     const { host, roomId } = await liveRoom(10);

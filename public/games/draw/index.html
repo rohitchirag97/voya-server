@@ -14,7 +14,7 @@
   #hud { flex: none; display: flex; align-items: center; gap: 8px; padding: 6px 10px; }
   #word { flex: 1; min-width: 0; font-weight: 900; font-size: 15px; letter-spacing: .06em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   #word small { display: block; font-size: 10px; font-weight: 700; letter-spacing: 0; color: #c9c2ff; }
-  #timer { flex: none; width: 34px; height: 34px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-weight: 900; font-size: 12px;
+  #timer { position: relative; z-index: 11; flex: none; width: 34px; height: 34px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-weight: 900; font-size: 12px;
     background: conic-gradient(#ffd25e calc(var(--p, 0) * 1turn), rgba(255,255,255,.14) 0); }
   #timer span { width: 28px; height: 28px; border-radius: 50%; background: #2a2150; display: flex; align-items: center; justify-content: center; }
   #timer[hidden] { display: none; }
@@ -65,6 +65,12 @@
   .btn { border: 0; border-radius: 99px; padding: 9px 18px; font-size: 13px; font-weight: 800; background: linear-gradient(#9a7dff, #6440f0); color: #fff; }
   .btn.ghost { background: rgba(255,255,255,.12); }
   .btn[disabled] { opacity: .4; }
+  .picks { display: grid; grid-template-columns: repeat(2, 1fr); gap: 7px; margin-top: 10px; }
+  .pick { border: 0; border-radius: 12px; min-height: 40px; padding: 6px 8px; font: 800 13px system-ui, sans-serif; background: rgba(255,255,255,.13); color: #fff; }
+  .pick:active { background: var(--accent); }
+  .pickhead { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .pickhead h2 { font-size: 16px; }
+  .pickhead .tb { min-height: 32px; }
   #toast { position: absolute; left: 50%; top: 50px; transform: translateX(-50%) translateY(-8px); opacity: 0; visibility: hidden; z-index: 20; background: rgba(0,0,0,.82); color: #fff; padding: 8px 14px; border-radius: 12px; font-size: 12px; font-weight: 800; transition: transform .25s, opacity .25s, visibility .25s; max-width: 90%; text-align: center; }
   #toast.show { transform: translateX(-50%) translateY(0); opacity: 1; visibility: visible; }
 </style>
@@ -87,12 +93,14 @@ const esc = (t) => String(t ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 const COLORS = ['#1d1b2e', '#e0362b', '#f2731d', '#f4c20d', '#2fb57a', '#1b7fe0', '#7b5cff', '#8a4b2a', '#ffffff'];
 const SIZES = [3, 8, 18];
 
-let state = null, me = null, admin = false, offset = 0, turnMs = 80000, word = null;
+let state = null, me = null, admin = false, offset = 0, turnMs = 80000, chooseMs = 20000, word = null;
+let choices = null, category = null; // the drawer picking: categories with their words, and the one opened
 let pic = []; // this turn's strokes: { id, c, w, pts: [x, y, ...] } in 0..1
 let color = COLORS[0], size = SIZES[0], eraser = false;
 const now = () => Date.now() + offset;
 const drawing = () => state?.phase === 'playing' && state.players[state.drawer]?.userId === me?.userId;
-const open = () => state?.startsAt && Date.parse(state.startsAt) <= now();
+const started = () => state?.startsAt && Date.parse(state.startsAt) <= now(); // the pause after the last word is over
+const open = () => started() && !state.choosing; // a word is picked: drawing and guessing
 
 // ---------- canvas ----------
 const cv = $('c'), ctx = cv.getContext('2d');
@@ -148,7 +156,7 @@ function flush() {
 
 function tools() {
   const t = $('tools');
-  t.hidden = !drawing();
+  t.hidden = !drawing() || state.choosing;
   if (t.hidden) return;
   t.innerHTML = `<div class="row colours">${COLORS.map((c) => `<button class="sw ${!eraser && c === color ? 'on' : ''}" style="background:${c}" data-c="${c}" aria-label="Colour ${c}"></button>`).join('')}</div>
     <div class="row"><button class="tb ${eraser ? '' : 'on'}" data-m="pen">✏️ Pen</button><button class="tb ${eraser ? 'on' : ''}" data-m="erase">🧽 Eraser</button><span class="grow"></span>`
@@ -206,7 +214,7 @@ const nameOf = (p) => (p.userId === me?.userId ? 'You' : esc(p.displayName || 'S
 function render() {
   const s = state, playing = s?.phase === 'playing';
   const drawer = playing ? s.players[s.drawer] : null;
-  $('word').innerHTML = !playing ? '' : drawing() ? `${esc(word || '…')}<small>Your turn · draw this word</small>`
+  $('word').innerHTML = !playing ? '' : s.choosing ? `${drawing() ? 'Your turn' : nameOf(drawer)}<small>${drawing() ? 'Pick what to draw' : 'is picking a word'}</small>` : drawing() ? `${esc(word || '…')}<small>Your turn · draw this word</small>`
     : `${esc(s.hint)}<small>${nameOf(drawer)} is drawing · ${playerNow() ? 'guess below' : 'only players guess'}</small>`;
   $('timer').hidden = !playing;
   $('leave').hidden = !(playing && s.players.some((p) => p.userId === me?.userId));
@@ -219,8 +227,8 @@ function render() {
 
 function panel() {
   const s = state, card = $('card');
-  const pause = s?.phase === 'playing' && !open() && s.last;
-  if (s?.phase === 'playing' && !pause) { $('panel').hidden = true; return; }
+  const pause = s?.phase === 'playing' && !started() && s.last;
+  if (s?.phase === 'playing' && !pause && !s.choosing) { $('panel').hidden = true; return; }
   $('panel').hidden = false;
   if (!s) { card.innerHTML = '<h2>Draw &amp; Guess is off</h2><p>The owner or an admin can turn it on.</p>'; return; }
   if (pause) {
@@ -228,6 +236,7 @@ function panel() {
     card.innerHTML = `<p>The word was</p><h2>${esc(s.last.word)}</h2><p>${next.userId === me?.userId ? 'Get ready: you draw next!' : `${nameOf(next)} draws next`}</p>`;
     return;
   }
+  if (s.choosing) return picker(card, s);
   if (s.phase === 'finished') {
     const ranked = [...s.players].sort((a, b) => b.score - a.score);
     card.innerHTML = `<h2>🏆 ${ranked[0] ? nameOf(ranked[0]) + (ranked[0].userId === me?.userId ? ' won!' : ' wins!') : 'Game over'}</h2>${s.last ? `<p>The last word was <b>${esc(s.last.word)}</b></p>` : ''}
@@ -248,15 +257,32 @@ function panel() {
   card.querySelectorAll('[data-kick]').forEach((b) => (b.onclick = () => confirm('Remove this player from the game?') && act('draw:remove', { userId: b.dataset.kick })));
 }
 
+// The drawer: categories, then the words of the one tapped. Everyone else waits.
+function picker(card, s) {
+  if (!drawing()) { card.innerHTML = `<h2>${nameOf(s.players[s.drawer])}</h2><p>is picking a word to draw…</p>`; return; }
+  if (!choices) { card.innerHTML = '<p>Loading…</p>'; return; }
+  const cat = choices.find((c) => c.name === category);
+  card.innerHTML = cat
+    ? `<div class="pickhead"><button class="tb" id="back">‹ Back</button><h2>${cat.icon} ${esc(cat.name)}</h2><span style="width:52px"></span></div><div class="picks">${cat.words.map((w) => `<button class="pick" data-word="${esc(w)}">${esc(w)}</button>`).join('')}</div>`
+    : `<h2>Choose a category</h2><div class="picks">${choices.map((c) => `<button class="pick" data-cat="${esc(c.name)}">${c.icon} ${esc(c.name)}</button>`).join('')}</div>`;
+  card.scrollTop = 0;
+  if (cat) $('back').onclick = () => { category = null; panel(); };
+  card.querySelectorAll('[data-cat]').forEach((b) => (b.onclick = () => { category = b.dataset.cat; panel(); }));
+  card.querySelectorAll('[data-word]').forEach((b) => (b.onclick = () => {
+    card.querySelectorAll('button').forEach((x) => (x.disabled = true));
+    act('draw:choose', { word: b.dataset.word }).then((r) => { if (!r?.ok && state?.choosing) panel(); });
+  }));
+}
+
 // The clock and the end of the pause, checked a few times a second.
 let wasOpen = false;
 setInterval(() => {
   const s = state;
   if (s?.phase !== 'playing') return;
-  const left = Math.max(0, Date.parse(s.deadline) - now());
-  $('timer').style.setProperty('--p', Math.min(1, left / turnMs).toFixed(3));
-  $('secs').textContent = Math.ceil(Math.min(left, turnMs) / 1000);
-  if (!!open() !== wasOpen) { wasOpen = !!open(); render(); }
+  const left = Math.max(0, Date.parse(s.deadline) - now()), full = s.choosing ? chooseMs : turnMs;
+  $('timer').style.setProperty('--p', Math.min(1, left / full).toFixed(3));
+  $('secs').textContent = Math.ceil(Math.min(left, full) / 1000);
+  if (!!started() !== wasOpen) { wasOpen = !!started(); render(); }
 }, 250);
 
 let toastTimer;
@@ -270,11 +296,12 @@ function toast(t) {
 async function receive(s) {
   const turnChanged = !state || !s || state.turn !== s.turn || state.phase !== s.phase;
   if (state && s && s.v < state.v) return;
+  const picked = !turnChanged && !!state.choosing !== !!s.choosing;
   state = s;
-  if (turnChanged) { pic = []; pen = null; redraw(); word = null; $('feed').textContent = ''; }
-  if (turnChanged && drawing()) {
+  if (turnChanged) { pic = []; pen = null; redraw(); word = null; choices = null; category = null; $('feed').textContent = ''; }
+  if ((turnChanged || picked) && drawing()) {
     const r = await act('draw:word');
-    if (r?.ok && state === s) word = r.data.word;
+    if (r?.ok && state?.turn === s.turn && !!state.choosing === !!s.choosing) ({ word, choices } = r.data);
   }
   render();
 }
@@ -302,8 +329,8 @@ const socket = io({ path: '/socket.io/', transports: ['websocket'], auth: (cb) =
 socket.on('connect', async () => {
   const r = await socket.timeout(8000).emitWithAck('draw:watch', { roomId: ROOM }).catch(() => null);
   if (!r?.ok) return toast('Could not open Draw & Guess');
-  me = r.data.me; admin = r.data.me.admin; turnMs = r.data.turnMs ?? turnMs; offset = new Date(r.data.serverNow) - Date.now();
-  state = r.data.state; word = r.data.word; pic = r.data.strokes || []; wasOpen = !!open(); // a fresh start after every (re)connect
+  me = r.data.me; admin = r.data.me.admin; turnMs = r.data.turnMs ?? turnMs; chooseMs = r.data.chooseMs ?? chooseMs; offset = new Date(r.data.serverNow) - Date.now();
+  state = r.data.state; word = r.data.word; choices = r.data.choices; category = null; pic = r.data.strokes || []; wasOpen = !!started(); // a fresh start after every (re)connect
   redraw(); render();
 });
 socket.on('connect_error', () => toast("Can't reach the game. Retrying…"));

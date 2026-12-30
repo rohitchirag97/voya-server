@@ -5,7 +5,7 @@ import { rooms, users, type User } from "../db/schema";
 import { emitToRoom, io } from "../io";
 import { AppError, toSafeError } from "../lib/errors";
 import { rateLimit } from "../lib/rateLimit";
-import { drawerOf, endTurn, guess as judge, spoils, lobbyState, MAX_PLAYERS, MIN_PLAYERS, publicView, removePlayer, startGame, TURN_MS, type DrawState } from "../lib/draw";
+import { CHOOSE_MS, choices, choose, drawerOf, endTurn, guess as judge, spoils, lobbyState, MAX_PLAYERS, MIN_PLAYERS, publicView, removePlayer, startGame, TURN_MS, type DrawState } from "../lib/draw";
 import { assertCanModerateIn, assertMember, assertRoomAdmin, getRoom, getSeats, systemMessage, userSummary } from "./rooms";
 
 // Draw & Guess mode for a room, run like 8 Ball Pool mode: owner/admins switch it on, seated people join, the
@@ -106,20 +106,34 @@ export async function setMode(actor: User, roomId: string, on: boolean) {
   return { on };
 }
 
-// The canvas page: the state, this turn's strokes so far, who is looking (admin: shows Start), and the word if they draw.
+// The canvas page: the state, this turn's strokes so far, who is looking (admin: shows Start), and the word (or the choices) if they draw.
 export async function watch(user: User, roomId: string) {
   await assertMember(roomId, user.id);
   const admin = await assertRoomAdmin(roomId, user.id).then(() => true, () => false);
   const s = await load(roomId);
-  return { ...view(roomId, s), me: { userId: user.id, admin }, turnMs: TURN_MS, strokes: strokes.get(roomId) ?? [], word: wordFor(s, user.id) };
+  return { ...view(roomId, s), me: { userId: user.id, admin }, turnMs: TURN_MS, chooseMs: CHOOSE_MS, strokes: strokes.get(roomId) ?? [], ...wordFor(s, user.id) };
 }
 
-const wordFor = (s: DrawState | null, userId: string) => (s && drawerOf(s)?.userId === userId ? s.word : null);
-// The drawer's page asks for the word on each new turn (it never goes out on the shared channel).
+const wordFor = (s: DrawState | null, userId: string) => {
+  const mine = s && drawerOf(s)?.userId === userId;
+  return { word: mine ? s.word : null, choices: mine && s.choosing ? choices(s) : null };
+};
+// The drawer's page asks for its choices on each new turn, then the word (they never go out on the shared channel).
 export async function myWord(user: User, roomId: string) {
   await assertMember(roomId, user.id);
-  return { word: wordFor(await need(roomId), user.id) };
+  return wordFor(await need(roomId), user.id);
 }
+
+export const chooseSchema = z.object({ word: z.string().max(60) });
+export const chooseWord = (user: User, roomId: string, word: string) =>
+  serial(roomId, async () => {
+    const s = await need(roomId);
+    if (drawerOf(s)?.userId !== user.id) throw new AppError("DRAW_NOT_YOUR_TURN", 409, "It's not your turn to draw");
+    const next = choose(s, Date.now(), word);
+    if (!next) throw new AppError("DRAW_CANT_CHOOSE", 409, s.choosing ? "Pick a word from the list" : "The word is already picked");
+    await save(roomId, next);
+    return { word };
+  });
 
 export const join = (user: User, roomId: string) =>
   serial(roomId, async () => {
@@ -169,7 +183,7 @@ export async function start(actor: User, roomId: string) {
 
 function assertDrawing(s: DrawState | undefined, userId: string): asserts s is DrawState {
   if (!s || s.phase !== "playing" || drawerOf(s)!.userId !== userId) throw new AppError("DRAW_NOT_YOUR_TURN", 409, "It's not your turn to draw");
-  if (Date.parse(s.startsAt!) > Date.now()) throw new AppError("DRAW_NOT_YET", 409, "Wait for your turn to start");
+  if (s.choosing || Date.parse(s.startsAt!) > Date.now()) throw new AppError("DRAW_NOT_YET", 409, "Wait for your turn to start");
 }
 
 export async function stroke(user: User, roomId: string, p: Stroke) {
@@ -234,13 +248,13 @@ export function assertNoSpoiler(roomId: string, text: string) {
 
 // ---------- the clock ----------
 
-// A turn ran out, or the drawer left their seat: on to the next turn.
+// Time ran out (picking: a word is picked for them; drawing: the turn is over), or the drawer left their seat.
 const expire = (roomId: string, now: number) =>
   serial(roomId, async () => {
     const s = games.get(roomId);
     if (!s || s.phase !== "playing") return;
     const drawer = drawerOf(s)!.userId;
-    if (Date.parse(s.deadline!) <= now) return save(roomId, endTurn(s, now));
+    if (Date.parse(s.deadline!) <= now) return save(roomId, choose(s, now) ?? endTurn(s, now));
     if (!(await seatedIds(roomId)).has(drawer)) return save(roomId, removePlayer(s, drawer, now));
   });
 
@@ -256,7 +270,7 @@ export async function tick(now = Date.now()) {
 export async function runDrawLoop() {
   for (const r of await db.select({ id: rooms.id, draw: rooms.draw }).from(rooms).where(isNotNull(rooms.draw))) {
     const s = r.draw!;
-    games.set(r.id, s.phase === "playing" ? { ...s, startsAt: new Date().toISOString(), deadline: new Date(Date.now() + TURN_MS).toISOString() } : s);
+    games.set(r.id, s.phase === "playing" ? { ...s, startsAt: new Date().toISOString(), deadline: new Date(Date.now() + (s.choosing ? CHOOSE_MS : TURN_MS)).toISOString() } : s);
   }
   setInterval(() => tick().catch(toSafeError), 500);
 }

@@ -228,6 +228,7 @@ io.on("connection", (socket: Socket) => {
   handle("draw:remove", (user, p) => draw.removeFromLobby(user, id(p), schemas.uuid.parse(p.userId)));
   handle("draw:start", (user, p) => draw.start(user, id(p)));
   handle("draw:word", (user, p) => draw.myWord(user, id(p)));
+  handle("draw:choose", (user, p) => draw.chooseWord(user, id(p), draw.chooseSchema.parse(p).word));
   handle("draw:stroke", (user, p) => draw.stroke(user, id(p), draw.strokeSchema.parse(p)));
   handle("draw:clear", (user, p) => draw.clear(user, id(p)));
   handle("draw:guess", (user, p) => draw.guessWord(user, id(p), draw.guessSchema.parse(p).text));
