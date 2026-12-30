@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { join, leave, lobby, PLACE_POINTS, settle, start, tick, COUNTDOWN_MS, GRACE_MS, type Input, type RaceState, type Racer } from "../src/lib/race";
-import { CAR_KEYS, LAPS, N, stats, track } from "../public/games/race/physics.js";
+import { CAR_KEYS, gridCar, LAPS, N, stats, step, track } from "../public/games/race/physics.js";
 
 const who = (id: string, car = "sprinter", levels = {}): Racer => ({ userId: id, displayName: id.toUpperCase(), avatarUrl: null, car, color: 0, levels });
 const T0 = 1_000_000;
@@ -10,11 +10,11 @@ function bot(c: RaceState["cars"][number]): Input {
   const t = track[(c.i + 10) % N]!;
   let d = Math.atan2(t.x! - c.x, t.z! - c.z) - c.h;
   d = Math.atan2(Math.sin(d), Math.cos(d));
-  // Brake when the bend ahead is tighter than this speed can take (sideways grip ~16 m/s²).
+  // Brake when the bend ahead is tighter than this speed can take (sideways grip ~14 m/s²).
   const a = track[(c.i + 6) % N]!, b = track[(c.i + 18) % N]!;
   const bend = Math.abs(Math.atan2(a.dx * b.dz - a.dz * b.dx, a.dx * b.dx + a.dz * b.dz));
-  const safe = Math.sqrt((16 * 24) / Math.max(bend, 1e-3));
-  return { steer: d > 0.03 ? 1 : d < -0.03 ? -1 : 0, brake: c.v > safe };
+  const safe = Math.sqrt((14 * 24) / Math.max(bend, 1e-3));
+  return { steer: d > 0.03 ? 1 : d < -0.03 ? -1 : 0, gas: true, brake: c.v > safe };
 }
 // Runs a race with bots (or no input for racers in `idle`) until it finishes.
 function drive(s: RaceState, idle = new Set<string>()) {
@@ -22,7 +22,7 @@ function drive(s: RaceState, idle = new Set<string>()) {
   s = tick(s, now, new Map());
   while (s.phase === "racing") {
     now += 50;
-    const inputs = new Map(s.racers.map((r, k) => [r.userId, idle.has(r.userId) ? { steer: 0, brake: true } : bot(s.cars[k]!)] as const));
+    const inputs = new Map(s.racers.map((r, k) => [r.userId, idle.has(r.userId) ? { steer: 0, gas: false, brake: true } : bot(s.cars[k]!)] as const));
     s = tick(s, now, inputs);
   }
   return { s, now };
@@ -91,6 +91,21 @@ describe("voya racers rules", () => {
     const max = { engine: 5, tyres: 5, brakes: 5, body: 5 };
     for (const car of CAR_KEYS) expect(base / lapTime(car, max)).toBeLessThan(1.1);
     expect(stats("phantom", max).top).toBeGreaterThan(stats("sprinter").top);
+  });
+
+  test("the accelerator: no gas stays put, gas speeds up, letting go coasts to a stop, brake beats gas", () => {
+    const car = gridCar(0), st = stats("sprinter");
+    const run = (input: Partial<Input>, n: number) => { for (let k = 0; k < n; k++) step(car, { steer: 0, gas: false, brake: false, ...input }, st); return car.v; };
+    expect(run({}, 40)).toBe(0);
+    const fast = run({ gas: true }, 40);
+    expect(fast).toBeGreaterThan(12);
+    const off = run({}, 20);
+    expect(off).toBeLessThan(fast - 2);
+    expect(off).toBeGreaterThan(5);
+    expect(run({ gas: true, brake: true }, 10)).toBeLessThan(off - 5);
+    Object.assign(car, gridCar(0));
+    expect(run({ brake: true }, 20)).toBeLessThan(-1); // held at a stop: reverse
+    expect(run({}, 60)).toBe(0);
   });
 
   test("settle with nobody finished: placed by distance, no points", () => {

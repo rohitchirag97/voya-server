@@ -10,7 +10,7 @@ import { bump, CAR_KEYS, COLORS, distance, DT, gridCar, LAPS, stats, step } from
 export type Levels = { engine?: number; tyres?: number; brakes?: number; body?: number };
 export type Racer = { userId: string; displayName: string | null; avatarUrl: string | null; car: string; color: number; levels: Levels };
 export type Car = { x: number; z: number; h: number; v: number; vx: number; vz: number; w: number; s: number; i: number; lap: number };
-export type Input = { steer: number; brake: boolean };
+export type Input = { steer: number; gas: boolean; brake: boolean };
 export type Result = { userId: string; displayName: string | null; place: number; timeMs: number | null; finished: boolean; out: boolean; points: number };
 export type RaceState = {
   v: number; // bumps on every lobby/phase change
@@ -95,7 +95,7 @@ export function tick(s: RaceState, now: number, inputs: Map<string, Input>, quie
     next.cars.forEach((car, k) => {
       if (next.out[k]) return void Object.assign(car, { v: 0, vx: 0, vz: 0, w: 0 });
       // Finished cars roll to a stop; racing cars use their buttons.
-      const input = finish[k] !== null ? { steer: 0, brake: true, park: true } : inputs.get(next.racers[k]!.userId) ?? { steer: 0, brake: false };
+      const input = finish[k] !== null ? { steer: 0, gas: false, brake: true, park: true } : inputs.get(next.racers[k]!.userId) ?? { steer: 0, gas: false, brake: false };
       step(car, input, sts[k], DT / 2);
       if (finish[k] === null && car.lap >= LAPS) {
         finish[k] = t;

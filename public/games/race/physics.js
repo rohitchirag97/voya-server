@@ -109,7 +109,8 @@ export function gridCar(slot) {
 // that and the car slides. For bumps the box is three circles along its length (front, middle, back).
 const WHEELBASE = 2.6;
 const KG = 1200;
-const GRIP = 16; // sideways grip, m/s² (tyre upgrades add to it): the sharpest bend (~25 m) takes ~20 m/s
+const GRIP = 14; // sideways grip on dirt, m/s² (tyre upgrades add to it): the sharpest bend (~25 m) takes ~19 m/s
+const COAST = 3.5; // slowing down with your foot off the gas, m/s²
 const STEER_MAX = 0.6, STEER_RATE = 3.2; // front wheels: most lock (radians) at a crawl, and how fast they turn
 const CIRCLES = [1.45, 0, -1.45], CR = 1.0; // circle centres along the car (m) and their radius
 const mass = (st) => KG * st.mass;
@@ -119,12 +120,12 @@ const side = (h) => [Math.cos(h), -Math.sin(h)]; // the car's right-hand side
 // A point at offset (rx, rz) from the car's centre moves at w * perp(r) from spinning.
 const perp = (rx, rz) => [rz, -rx];
 
-// One step (DT) for one car. input: { steer: -1 | 0 | 1, brake: bool }. Gas is always on; holding brake at a stop
-// reverses (unless input.park: finished cars just stop). Changes and returns `car` ({ x, z, h, v (forward speed), vx, vz, w, s (steering angle), i, lap }).
+// One step (DT) for one car. input: { steer: -1 | 0 | 1, gas: bool, brake: bool }. Off the gas the car coasts to a stop;
+// brake beats gas, and holding it at a stop reverses (unless input.park: finished cars just stop). Changes and returns `car` ({ x, z, h, v (forward speed), vx, vz, w, s (steering angle), i, lap }).
 export function step(car, input, st, dt = DT) {
   car.vx ??= Math.sin(car.h) * (car.v ?? 0); car.vz ??= Math.cos(car.h) * (car.v ?? 0); car.w ??= 0; car.s ??= 0;
   const want = Math.max(-1, Math.min(1, input.steer | 0));
-  for (let n = 0; n < 2; n++) drive(car, want, !!input.brake, !!input.park, st, dt / 2);
+  for (let n = 0; n < 2; n++) drive(car, want, !!input.gas, !!input.brake, !!input.park, st, dt / 2);
   // Laps: crossing the start line (track point 0) forwards adds one; backwards takes it away.
   const was = car.i;
   car.i = nearest(car.x, car.z, was);
@@ -134,7 +135,7 @@ export function step(car, input, st, dt = DT) {
   return car;
 }
 
-function drive(car, want, brake, park, st, dt) {
+function drive(car, want, gas, brake, park, st, dt) {
   const grip = GRIP * Math.sqrt(st.turn / BASE.turn); // tyres help, but square-rooted to keep the garage within ~10%
   let [fx, fz] = fwd(car.h);
   let vf = car.vx * fx + car.vz * fz;
@@ -154,6 +155,7 @@ function drive(car, want, brake, park, st, dt) {
   vl -= Math.max(-grip * dt, Math.min(grip * dt, vl));
   // Along the nose: engine (fading towards top speed), brakes, reverse, and a little rolling drag; more when sliding.
   if (brake) vf = vf > 0.3 || park ? Math.max(0, vf - st.brake * dt) : Math.max(-6, vf - 4 * dt);
+  else if (!gas) vf -= Math.sign(vf) * Math.min(Math.abs(vf), COAST * dt);
   else if (vf < 0) vf = Math.min(0, vf + st.brake * dt);
   else vf = Math.min(st.top, vf + st.accel * (1 - vf / (st.top * 1.08)) * dt);
   vf -= vf * (sliding ? 0.5 : 0.04) * dt;

@@ -28,16 +28,20 @@
   .order i { width: 16px; height: 16px; border-radius: 50%; flex: none; font-style: normal; font-size: 10px; display: grid; place-items: center; color: #111; font-weight: 900; }
   .order span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   #map { position: absolute; left: 8px; bottom: 74px; width: 92px; height: 92px; background: rgba(0,0,0,.35); border-radius: 12px; pointer-events: none; }
-  .big { position: absolute; left: 50%; top: 38%; transform: translate(-50%, -50%); font-size: 64px; font-weight: 900; color: var(--gold); text-shadow: 0 4px 0 rgba(0,0,0,.5); pointer-events: none; }
+  .big { text-align: center; line-height: 1; position: absolute; left: 50%; top: 38%; transform: translate(-50%, -50%); font-size: 64px; font-weight: 900; color: var(--gold); text-shadow: 0 4px 0 rgba(0,0,0,.5); pointer-events: none; }
+
+  .big small { display: block; font-size: 16px; white-space: nowrap; }
 
   /* controls */
   .pad { position: absolute; left: 0; right: 0; bottom: 8px; display: flex; justify-content: space-between; align-items: flex-end; padding: 0 10px; }
   .pad button { width: 76px; height: 62px; border-radius: 18px; background: rgba(255,255,255,.16); box-shadow: inset 0 0 0 2px rgba(255,255,255,.25); font-size: 28px; font-weight: 900; display: grid; place-items: center; touch-action: none; }
   .pad button.down { background: rgba(255,255,255,.38); }
-  .pad .brake { width: 92px; height: 48px; font-size: 14px; background: rgba(229,72,77,.35); box-shadow: inset 0 0 0 2px rgba(229,72,77,.7); }
+  .pad .side { display: flex; gap: 8px; align-items: flex-end; }
+  .pad .gas { width: 78px; height: 96px; font-size: 18px; background: rgba(47,191,90,.45); box-shadow: inset 0 0 0 2px rgba(120,255,160,.75); }
+  .pad .gas.down { background: rgba(47,191,90,.9); }
+  .pad .brake { width: 72px; font-size: 13px; align-content: center; background: rgba(229,72,77,.35); box-shadow: inset 0 0 0 2px rgba(229,72,77,.7); }
   .pad .brake.down { background: rgba(229,72,77,.7); }
-  .pad .mid { display: flex; flex-direction: column; align-items: center; gap: 4px; }
-  .pad .mid small { color: var(--muted); font-size: 10px; }
+  .pad small { font-size: 9px; font-weight: 700; opacity: .8; }
 
   /* panels (lobby, results, garage) */
   .sheet { position: absolute; inset: 8px; background: var(--panel); border-radius: 16px; padding: 12px; display: flex; flex-direction: column; gap: 10px; overflow: auto; }
@@ -103,9 +107,8 @@
 <div class="big" id="big" hidden></div>
 
 <div class="pad" id="pad" hidden>
-  <button id="left" aria-label="Steer left">◀</button>
-  <div class="mid"><small>Gas is automatic · hold to reverse</small><button id="brake" class="brake" aria-label="Brake. Hold when stopped to reverse">BRAKE</button></div>
-  <button id="right" aria-label="Steer right">▶</button>
+  <div class="side"><button id="left" aria-label="Steer left">◀</button><button id="right" aria-label="Steer right">▶</button></div>
+  <div class="side"><button id="brake" class="brake" aria-label="Brake. Hold when stopped to reverse">BRAKE<small>hold: reverse</small></button><button id="gas" class="gas" aria-label="Accelerator. Hold to drive">GAS</button></div>
 </div>
 
 <div class="sheet" id="lobby" hidden></div>
@@ -116,8 +119,9 @@
 <script type="module">
 import * as THREE from 'three';
 import * as P from './physics.js';
-import { RoomEnvironment } from '/games/vendor/three/RoomEnvironment.js';
-import { buildCar, animateCar, MODELS } from './cars3d.js';
+import { buildWorld, groundAt } from './world.js';
+import { dust, ash, skids, finish } from './fx.js';
+import { buildCar, animateCar, roofOf } from './cars3d.js';
 
 const $ = (id) => document.getElementById(id);
 const ROOM = new URLSearchParams(location.search).get('room');
@@ -138,111 +142,37 @@ function toast(msg) { const t = $('toast'); t.textContent = msg; t.classList.add
 const canvas = $('gl');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });
 renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5));
-renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMapping = THREE.ACESFilmicToneMapping; // used when the final pass (fx.js) is off
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFShadowMap;
 const scene = new THREE.Scene();
-scene.background = new THREE.Color('#8fd3ff');
-scene.fog = new THREE.Fog('#8fd3ff', 90, 260);
-scene.environment = new THREE.PMREMGenerator(renderer).fromScene(new RoomEnvironment(), 0.04).texture; // reflections on paint, glass and chrome, baked once
-const camera = new THREE.PerspectiveCamera(62, 1, 0.5, 600);
-scene.add(new THREE.HemisphereLight('#ffffff', '#4a7a3a', 1.1));
-const sun = new THREE.DirectionalLight('#fff3dc', 1.4);
-sun.position.set(60, 120, 40);
-scene.add(sun);
-const lambert = (c) => new THREE.MeshLambertMaterial({ color: c });
+const camera = new THREE.PerspectiveCamera(62, 1, 0.5, 2200);
+const world = buildWorld(scene, renderer);
+const puffs = dust(scene), embers = ash(scene), marks = skids(scene), film = finish(renderer);
 
-// Ground, road, kerbs, walls, start line, trees: all built from the shared track.
-{
-  const grass = new THREE.TextureLoader().load('grass.webp');
-  grass.wrapS = grass.wrapT = THREE.RepeatWrapping;
-  grass.repeat.set(90, 90); // one tile per 10 m
-  grass.colorSpace = THREE.SRGBColorSpace;
-  grass.anisotropy = Math.min(4, renderer.capabilities.getMaxAnisotropy());
-  const ground = new THREE.Mesh(new THREE.PlaneGeometry(900, 900), new THREE.MeshLambertMaterial({ map: grass, color: '#d8e8c8' })); // tint tones the bright art down a little
-  ground.rotation.x = -Math.PI / 2;
-  ground.position.set(20, -0.02, 85);
-  scene.add(ground);
-  const strip = (inner, outer, y, colorOf, map) => {
-    const pos = [], col = [], idx = [], uv = [];
-    const c = new THREE.Color();
-    P.track.forEach((p, i) => {
-      const nx = -p.dz, nz = p.dx; // left of the road
-      for (const off of [inner, outer]) { pos.push(p.x + nx * off, y, p.z + nz * off); uv.push((off - inner) / 6, (i * P.LAP_M) / P.N / 6); }
-      c.set(colorOf(i));
-      col.push(c.r, c.g, c.b, c.r, c.g, c.b);
-      const a = i * 2, b = ((i + 1) % P.N) * 2;
-      idx.push(a, b, a + 1, a + 1, b, b + 1);
-    });
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-    geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
-    geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
-    geo.setIndex(idx);
-    geo.computeVertexNormals();
-    const m = new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide, map: map ?? null }));
-    scene.add(m);
-  };
-  const asphalt = new THREE.TextureLoader().load('asphalt.webp');
-  asphalt.wrapS = asphalt.wrapT = THREE.RepeatWrapping;
-  asphalt.colorSpace = THREE.SRGBColorSpace;
-  asphalt.anisotropy = Math.min(4, renderer.capabilities.getMaxAnisotropy());
-  strip(-P.HALF, P.HALF, 0, () => '#ffffff', asphalt); // road
-  strip(P.HALF - 0.1, P.HALF + 1.4, 0.02, (i) => (Math.floor(i / 2) % 2 ? '#f4f4f4' : '#d7263d')); // kerbs
-  strip(-P.HALF - 1.4, -P.HALF + 0.1, 0.02, (i) => (Math.floor(i / 2) % 2 ? '#f4f4f4' : '#d7263d'));
-  // Low walls: one box per track step on each side.
-  const wallGeo = new THREE.BoxGeometry(0.6, 1, 2.2);
-  const walls = new THREE.InstancedMesh(wallGeo, lambert('#dfe6ee'), P.N * 2);
-  const o = new THREE.Object3D();
-  P.track.forEach((p, i) => {
-    for (const side of [1, -1]) {
-      o.position.set(p.x - p.dz * side * (P.HALF + 1.8), 0.5, p.z + p.dx * side * (P.HALF + 1.8));
-      o.rotation.set(0, Math.atan2(p.dx, p.dz), 0);
-      o.updateMatrix();
-      walls.setMatrixAt(i * 2 + (side > 0 ? 0 : 1), o.matrix);
-    }
-  });
-  scene.add(walls);
-  // Start line: a checkered band across the road, and a gate over it.
-  const t0 = P.track[0];
-  const cv = document.createElement('canvas'); cv.width = 128; cv.height = 16;
-  const cx = cv.getContext('2d');
-  for (let i = 0; i < 16; i++) for (let j = 0; j < 2; j++) { cx.fillStyle = (i + j) % 2 ? '#111' : '#fff'; cx.fillRect(i * 8, j * 8, 8, 8); }
-  const line = new THREE.Mesh(new THREE.PlaneGeometry(P.HALF * 2, 2), new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(cv) }));
-  line.rotation.x = -Math.PI / 2;
-  line.position.y = 0.04;
-  const gate = new THREE.Group(); // its x axis runs across the road
-  gate.add(line);
-  for (const side of [1, -1]) { const post = new THREE.Mesh(new THREE.BoxGeometry(0.8, 11, 0.8), lambert('#24324a')); post.position.set(side * (P.HALF + 2), 5.5, 0); gate.add(post); }
-  // High and slim, so the chase camera (5.5 m up) sees the road under it instead of a wall across the screen.
-  const beam = new THREE.Mesh(new THREE.BoxGeometry(P.HALF * 2 + 5, 0.9, 0.6), new THREE.MeshLambertMaterial({ color: '#ffd45a', emissive: '#6b5200' }));
-  beam.position.y = 11;
-  gate.add(beam);
-  gate.position.set(t0.x, 0, t0.z);
-  gate.rotation.y = Math.atan2(t0.dx, t0.dz);
-  scene.add(gate);
-  // Trees, placed off the road (same spots for everyone).
-  let seed = 7;
-  const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
-  const trunks = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.35, 0.45, 2, 6), lambert('#7a5230'), 160);
-  const tops = new THREE.InstancedMesh(new THREE.ConeGeometry(2.2, 5, 7), lambert('#2f7d3a'), 160);
-  let n = 0;
-  for (let k = 0; k < 900 && n < 160; k++) {
-    const x = -230 + rnd() * 500, z = -110 + rnd() * 400;
-    const p = P.track[P.nearest(x, z)];
-    if (Math.hypot(p.x - x, p.z - z) < P.HALF + 7) continue;
-    const sc = 0.8 + rnd() * 0.8;
-    o.rotation.set(0, 0, 0); o.scale.set(sc, sc, sc);
-    o.position.set(x, sc, z); o.updateMatrix(); trunks.setMatrixAt(n, o.matrix);
-    o.position.set(x, 2 * sc + 2.3 * sc, z); o.updateMatrix(); tops.setMatrixAt(n, o.matrix);
-    n++;
-  }
-  trunks.count = tops.count = n;
-  scene.add(trunks, tops);
+// Picture quality: starts high and steps down on phones that can't keep up (never back up, so it doesn't flicker).
+// 3: everything. 2: fewer pixels and smoke steps. 1: no motion blur or grading. 0: no shadows either.
+let quality = film.ok ? 3 : 1, slow = 0, counted = 0, spent = 0;
+function setQuality(q) {
+  quality = q;
+  renderer.setPixelRatio(Math.min(devicePixelRatio, [0.85, 1, 1.15, 1.5][q]));
+  world.sun.castShadow = q > 0; // the shadow map is most of the cost of the rocks
+  world.smokeSteps([8, 10, 14, 22][q]);
+  resize();
+}
+function watchSpeed(dt) {
+  if (document.hidden || dt >= 0.1) return;
+  spent += dt; counted++;
+  if (spent < 1.5) return;
+  slow = counted / spent < 32 ? slow + 1 : 0;
+  spent = counted = 0;
+  if (slow >= 2 && quality > 0) { slow = 0; setQuality(quality - 1); }
 }
 
-// Cars: detailed models built in code (cars3d.js); the racer picks the colour. Only the phone draws them.
+// Cars: detailed models (cars3d.js); the racer picks the colour. Only the phone draws them.
 function makeCar(model, color, name) {
   const car = buildCar(model, color);
-  const roof = MODELS[model]?.cabin[4] ?? 1.5;
+  const roof = roofOf(model);
   // Name tag above the car.
   const cv = document.createElement('canvas'); cv.width = 256; cv.height = 64;
   const c2 = cv.getContext('2d');
@@ -260,7 +190,7 @@ function makeCar(model, color, name) {
 
 // ---------- the race on screen ----------
 // meshes: one per racer. snaps: the server's car updates (time, cars) for smooth drawing of the others.
-let meshes = [], snaps = [], mine = null, myInput = { steer: 0, brake: false }, acc = 0, lastFrame = performance.now(), ping = 120;
+let meshes = [], snaps = [], mine = null, myInput = { steer: 0, gas: false, brake: false }, acc = 0, lastFrame = performance.now(), ping = 120;
 const DELAY = 100; // others are drawn this far behind the server, between two updates
 
 function buildCars() {
@@ -311,7 +241,7 @@ function sampled(k) {
   if (!A || !B) return null;
   const f = b.t === a.t ? 1 : Math.max(0, Math.min(1, (t - a.t) / (b.t - a.t)));
   let dh = B[2] - A[2]; dh = Math.atan2(Math.sin(dh), Math.cos(dh));
-  return { x: A[0] + (B[0] - A[0]) * f, z: A[1] + (B[1] - A[1]) * f, h: A[2] + dh * f, v: B[3], lap: B[4], i: B[5] };
+  return { x: A[0] + (B[0] - A[0]) * f, z: A[1] + (B[1] - A[1]) * f, h: A[2] + dh * f, v: B[3], lap: B[4], i: B[5], vx: B[6], vz: B[7], w: B[8] };
 }
 
 // My car on screen: between its last two physics steps (they run 20 times a second, the screen ~60), plus the fading
@@ -324,7 +254,38 @@ function drawn() {
   return { ...mine, x: p.x + (mine.x - p.x) * f + vis.x, z: p.z + (mine.z - p.z) * f + vis.z, h: p.h + dh * f + vis.h };
 }
 
-const camPos = new THREE.Vector3(0, 30, -40), camLook = new THREE.Vector3();
+// Puts a car on the hilly ground: its height and nose from the road under each axle, plus some life in the springs.
+function stand(m, c, dt) {
+  const dx = Math.sin(c.h), dz = Math.cos(c.h), a = groundAt(c.x + dx * 1.3, c.z + dz * 1.3, c.i), b = groundAt(c.x - dx * 1.3, c.z - dz * 1.3, c.i);
+  const u = m.userData, v = Math.abs(c.v);
+  u.squat = (u.squat ?? 0) + (Math.max(-0.05, Math.min(0.05, ((c.v - (u.was ?? c.v)) / Math.max(dt, 0.008)) * -0.004)) - (u.squat ?? 0)) * Math.min(1, dt * 7);
+  u.was = c.v;
+  u.lean = (u.lean ?? 0) + (Math.max(-0.07, Math.min(0.07, (c.w ?? 0) * v * 0.0022)) - (u.lean ?? 0)) * Math.min(1, dt * 7);
+  const bump = Math.min(1, v / 18), d = u.dist ?? 0;
+  m.rotation.set(-Math.atan2(a - b, 2.6) + u.squat + Math.sin(d * 0.9) * 0.006 * bump, c.h, u.lean + Math.sin(d * 0.63 + 1) * 0.008 * bump, 'YXZ');
+  m.position.set(c.x, (a + b) / 2 + 0.03 + Math.abs(Math.sin(d * 0.47)) * 0.035 * bump, c.z);
+}
+// Dust from the back wheels, and tyre marks where they slide, brake hard or spin up.
+function tracks(m, c, t, dt) {
+  const u = m.userData, v = Math.abs(c.v), sx = Math.cos(c.h), sz = -Math.sin(c.h), fx = Math.sin(c.h), fz = Math.cos(c.h);
+  const slide = Math.abs((c.vx ?? 0) * sx + (c.vz ?? 0) * sz), push = (c.v - (u.wasV ?? c.v)) / Math.max(dt, 0.008);
+  u.wasV = c.v; u.push = (u.push ?? 0) * 0.8 + push * 0.2;
+  const skid = Math.max(slide / 5, v > 3 && u.push < -14 ? 0.8 : 0, v > 0.5 && v < 9 && u.push > 6 ? 0.6 : 0);
+  const near = camera.position.distanceToSquared(m.position) < 6400;
+  u.owed = near ? (u.owed ?? 0) + dt * (Math.min(1, v / 20) * 16 + Math.min(1, skid) * 26) : 0;
+  [1, -1].forEach((side, k) => {
+    const p = { x: c.x - fx * 1.3 + sx * side * 0.8, z: c.z - fz * 1.3 + sz * side * 0.8, nx: sx, nz: sz };
+    p.y = groundAt(p.x, p.z, c.i);
+    if (u.owed >= 1) { u.owed--; puffs.puff(p.x, p.y + 0.25, p.z, (c.vx ?? 0) * 0.25 + (Math.random() - 0.5) * 2, 0.9 + Math.random() * 1.2, (c.vz ?? 0) * 0.25 + (Math.random() - 0.5) * 2, 0.7 + Math.random() * 0.6 + Math.min(1, skid) * 0.5, t); }
+    const was = u.mark?.[k];
+    if (skid > 0.25 && near) {
+      if (!was) (u.mark ??= [])[k] = p;
+      else if (Math.hypot(was.x - p.x, was.z - p.z) > 0.45) { marks.add(was, p, Math.min(0.75, skid), t); u.mark[k] = p; }
+    } else if (was) u.mark[k] = null;
+  });
+}
+
+const shade = new THREE.Vector3(), camPos = new THREE.Vector3(0, 30, -40), camLook = new THREE.Vector3();
 function frame(t) {
   requestAnimationFrame(frame);
   const dt = Math.min(0.1, (t - lastFrame) / 1000);
@@ -342,27 +303,35 @@ function frame(t) {
     const c = i === k && mine && s.phase === 'racing' && s.finish[i] === null ? drawn() : sampled(i);
     pos[i] = c;
     if (!c) return void (m.visible = false); // the lobby: no cars on the road yet
-    m.position.set(c.x, 0, c.z);
-    m.rotation.y = c.h;
+    stand(m, c, dt);
+    if (!s.out[i] && s.phase === 'racing') tracks(m, c, t / 1000, dt);
     animateCar(m, c.h, c.v, dt);
     m.visible = !s.out[i];
-    m.getObjectByName('tag').visible = s.racers[i].userId !== follow; // no tag on the car you're behind
+    m.getObjectByName('tag').visible = s.racers[i].userId !== follow && m.position.distanceToSquared(camPos) > 90; // no tag on the car you're behind, or in your face
   });
   // Camera: behind the car being followed (or high over the start before a race).
   const fi = s ? s.racers.findIndex((r) => r.userId === follow) : -1;
   const c = pos[fi];
   if (c) {
     const dx = Math.sin(c.h), dz = Math.cos(c.h);
-    camPos.lerp(new THREE.Vector3(c.x - dx * 11, 5.5, c.z - dz * 11), 1 - Math.pow(0.002, dt));
-    camLook.lerp(new THREE.Vector3(c.x + dx * 8, 1.2, c.z + dz * 8), 1 - Math.pow(0.0005, dt));
+    const y = meshes[fi].position.y;
+    if (camPos.distanceToSquared(meshes[fi].position) > 3600) { camPos.set(c.x - dx * 9.5, y + 4, c.z - dz * 9.5); camLook.set(c.x, y, c.z); film.cut(); }
+    camPos.lerp(new THREE.Vector3(c.x - dx * 9.5, Math.max(y, groundAt(c.x - dx * 9.5, c.z - dz * 9.5, c.i)) + 3.9, c.z - dz * 9.5), 1 - Math.pow(0.002, dt));
+    camLook.lerp(new THREE.Vector3(c.x + dx * 8, y + 1.5, c.z + dz * 8), 1 - Math.pow(0.0005, dt));
   } else {
     const a = t / 9000, t0 = P.track[0];
-    camPos.set(t0.x + Math.sin(a) * 60, 40, t0.z + Math.cos(a) * 60 + 60);
-    camLook.set(20, 0, 85);
+    camPos.set(t0.x - 70 + Math.sin(a) * 30, 34, t0.z + 30 + Math.cos(a) * 40);
+    camLook.set(200, 34, 82);
   }
   camera.position.copy(camPos);
   camera.lookAt(camLook);
-  renderer.render(scene, camera);
+  camera.updateMatrixWorld();
+  const focus = c ? meshes[fi].position : camLook, sec = t / 1000;
+  world.update(sec, camera, c ? shade.set(focus.x + Math.sin(c.h) * 14, focus.y, focus.z + Math.cos(c.h) * 14) : focus);
+  puffs.update(sec); embers.update(sec, camera.position); marks.update(sec);
+  if (quality >= 2) film.render(scene, camera, focus, dt);
+  else renderer.render(scene, camera);
+  watchSpeed(dt);
   hud(pos);
 }
 
@@ -373,7 +342,7 @@ function resize() {
   camera.updateProjectionMatrix();
 }
 addEventListener('resize', resize);
-resize();
+setQuality(quality);
 
 // ---------- HUD ----------
 const map = $('map').getContext('2d');
@@ -387,7 +356,7 @@ function hud(pos) {
   const on = !!s && (s.phase === 'racing' || s.phase === 'countdown');
   $('hud').hidden = $('map').hidden = !on;
   $('pad').hidden = !on || myIndex() < 0 || s.finish[myIndex()] !== null || s.out[myIndex()];
-  if (s?.phase === 'countdown') { const n = Math.ceil((s.startAt - now()) / 1000); $('big').hidden = false; $('big').textContent = n > 0 ? n : 'GO!'; }
+  if (s?.phase === 'countdown') { const n = Math.ceil((s.startAt - now()) / 1000); $('big').hidden = false; $('big').textContent = n > 0 ? n : 'GO!'; if (n > 0 && myIndex() >= 0) $('big').insertAdjacentHTML('beforeend', '<small>Hold GAS to drive</small>'); }
   else if (s?.phase === 'racing' && now() - s.startAt < 900) { $('big').hidden = false; $('big').textContent = 'GO!'; }
   else $('big').hidden = true;
   if (!on || performance.now() - lastHud < 100) return;
@@ -410,7 +379,7 @@ $('order').addEventListener('click', (e) => { const b = e.target.closest('button
 // ---------- controls ----------
 function setInput(patch) {
   const next = { ...myInput, ...patch };
-  if (next.steer === myInput.steer && next.brake === myInput.brake) return;
+  if (next.steer === myInput.steer && next.gas === myInput.gas && next.brake === myInput.brake) return;
   myInput = next;
   sendInput();
 }
@@ -429,13 +398,13 @@ for (const [id, key] of [['left', 'left'], ['right', 'right']]) {
   const up = (e) => { e.preventDefault(); held[key] = false; b.classList.remove('down'); setInput({ steer: -steerNow() }); };
   b.addEventListener('pointerdown', down); b.addEventListener('pointerup', up); b.addEventListener('pointercancel', up); b.addEventListener('pointerleave', up);
 }
-{
-  const b = $('brake');
-  const set = (on) => (e) => { e.preventDefault(); b.classList.toggle('down', on); setInput({ brake: on }); };
+for (const key of ['gas', 'brake']) {
+  const b = $(key);
+  const set = (on) => (e) => { e.preventDefault(); b.classList.toggle('down', on); setInput({ [key]: on }); };
   b.addEventListener('pointerdown', set(true)); b.addEventListener('pointerup', set(false)); b.addEventListener('pointercancel', set(false)); b.addEventListener('pointerleave', set(false));
 }
-addEventListener('keydown', (e) => { if (e.key === 'ArrowLeft') held.left = true; else if (e.key === 'ArrowRight') held.right = true; else if (e.key === 'ArrowDown' || e.key === ' ') return setInput({ brake: true }); else return; setInput({ steer: -steerNow() }); });
-addEventListener('keyup', (e) => { if (e.key === 'ArrowLeft') held.left = false; else if (e.key === 'ArrowRight') held.right = false; else if (e.key === 'ArrowDown' || e.key === ' ') return setInput({ brake: false }); else return; setInput({ steer: -steerNow() }); });
+addEventListener('keydown', (e) => { if (e.key === 'ArrowLeft') held.left = true; else if (e.key === 'ArrowRight') held.right = true; else if (e.key === 'ArrowDown' || e.key === ' ') return setInput({ brake: true }); else if (e.key === 'ArrowUp') return setInput({ gas: true }); else return; setInput({ steer: -steerNow() }); });
+addEventListener('keyup', (e) => { if (e.key === 'ArrowLeft') held.left = false; else if (e.key === 'ArrowRight') held.right = false; else if (e.key === 'ArrowDown' || e.key === ' ') return setInput({ brake: false }); else if (e.key === 'ArrowUp') return setInput({ gas: false }); else return; setInput({ steer: -steerNow() }); });
 
 // ---------- lobby, results, garage ----------
 function drawLobby() {
@@ -487,7 +456,8 @@ function drawGarage() {
         ${lv >= P.MAX_LEVEL ? '<span class="sub">Max</span>' : `<button class="small gold" data-up="${p}" ${g.points < cost ? 'disabled style="opacity:.5"' : ''}>Level ${lv + 1} · ${cost.toLocaleString('en-IN')}</button>`}</div>`; }).join('') : '<div class="sub">Buy this car to upgrade its parts.</div>'}
     <h2>Colour</h2>
     <div class="colors">${P.COLORS.map((c, i) => `<button data-col="${i}" class="${g.color === i ? 'on' : ''}" style="background:${c}" aria-label="Colour ${i + 1}"></button>`).join('')}</div>
-    <div class="sub">Upgrades help a little (a fully upgraded car is at most about 10% faster): driving well matters most.</div>`;
+    <div class="sub">Upgrades help a little (a fully upgraded car is at most about 10% faster): driving well matters most.</div>
+    <div class="sub" style="font-size:10px">Car model based on “Car Concept” © Darmstadt Graphics Group GmbH, CC BY 4.0 (creativecommons.org/licenses/by/4.0), changed by us. Rocks, ground and sky: Poly Haven (CC0).</div>`;
   el.querySelector('#x').addEventListener('click', closeGarage);
   el.querySelectorAll('[data-car]').forEach((b) => b.addEventListener('click', (e) => { if (e.target.closest('button')) return; garageCar = b.dataset.car; drawGarage(); }));
   el.querySelectorAll('[data-use]').forEach((b) => b.addEventListener('click', () => garageCall('race:pick', { car: b.dataset.use, color: g.color })));
@@ -511,7 +481,7 @@ function receive(state) {
   if (!s) { meshes.forEach((m) => scene.remove(m)); meshes = []; $('lobby').hidden = false; $('lobby').innerHTML = '<h1>🏎️ Voya Racers</h1><div class="sub">The race is off in this room.</div>'; return; }
   const restarted = !prev || prev.phase !== s.phase || prev.racers.map((r) => r.userId + r.car + r.color).join() !== s.racers.map((r) => r.userId + r.car + r.color).join();
   if (restarted) buildCars();
-  if (s.phase === 'countdown' && prev?.phase !== 'countdown') { myInput = { steer: 0, brake: false }; acc = 0; }
+  if (s.phase === 'countdown' && prev?.phase !== 'countdown') { myInput = { ...myInput, steer: 0, brake: false }; acc = 0; sendInput(); }
   if (s.phase === 'finished' && prev?.phase !== 'finished') call('race:garage', {}).then((r) => r && ((g = r), drawLobby()));
   if (s.phase === 'racing' && s.cars.length) onCars(s.cars, now());
   drawLobby();

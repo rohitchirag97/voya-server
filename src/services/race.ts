@@ -18,7 +18,7 @@ import { assertMember, assertRoomAdmin, getRoom, getSeats, systemMessage } from 
 
 export const channel = (key: string) => `race:${key}`;
 export const keySchema = z.object({ key: z.string().uuid() });
-export const inputSchema = z.object({ key: z.string().uuid(), steer: z.number().int().min(-1).max(1), brake: z.boolean() });
+export const inputSchema = z.object({ key: z.string().uuid(), steer: z.number().int().min(-1).max(1), gas: z.boolean().default(true), brake: z.boolean() }); // gas: pages opened before it had a button drove themselves
 export const buySchema = z.object({ car: z.string().max(20) });
 export const upgradeSchema = z.object({ car: z.string().max(20), part: z.enum(["engine", "tyres", "brakes", "body"]) });
 export const pickSchema = z.object({ car: z.string().max(20), color: z.number().int() });
@@ -212,7 +212,7 @@ export async function watch(user: User, key: string) {
 export function input(user: User, p: z.infer<typeof inputSchema>) {
   const s = races.get(p.key);
   if (!s || (s.phase !== "racing" && s.phase !== "countdown") || !s.racers.some((r) => r.userId === user.id)) return { ok: false };
-  inputs.get(p.key)?.set(user.id, { steer: p.steer, brake: p.brake });
+  inputs.get(p.key)?.set(user.id, { steer: p.steer, gas: p.gas, brake: p.brake });
   heard.get(p.key)?.set(user.id, Date.now());
   return { ok: true };
 }

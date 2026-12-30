@@ -133,7 +133,7 @@ app.use(
     // Effects and gift icons are big and rarely change: phones keep them for a week, so a gift sent again (or in the
     // next session) plays at once. Pages and scripts stay uncached so updates show straight away.
     onFound: (path, c) => {
-      if (/\.(svga|png)$/.test(path)) c.header("Cache-Control", "public, max-age=604800");
+      if (/\.(svga|png)$|\/race\/assets\//.test(path)) c.header("Cache-Control", "public, max-age=604800");
     },
   }),
 );
