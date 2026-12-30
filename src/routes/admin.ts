@@ -19,8 +19,9 @@ import { gameProfit, profitQuery } from "../services/gameProfit";
 import * as audit from "../services/audit";
 import * as flying from "../services/flying";
 import * as referrals from "../services/referrals";
+import { sweepLives } from "../services/live";
 import { purchases, purchasesCsv, purchasesQuery } from "../services/purchases";
-import { freeSongsOn, gameLevelLockOn, gamesOn, setFreeSongsOn, setGameLevelLock, setGamesOn, setSongsAutoApproveOn, songsAutoApproveOn } from "../services/flags";
+import { freeSongsOn, gameLevelLockOn, gamesOn, liveOn, setFreeSongsOn, setGameLevelLock, setGamesOn, setLiveOn, setSongsAutoApproveOn, songsAutoApproveOn } from "../services/flags";
 import { coinLedger, coinLedgerCsv, ledgerQuery } from "../services/coinAudit";
 import * as giftAdmin from "../services/giftAdmin";
 import * as songAdmin from "../services/songs";
@@ -309,7 +310,7 @@ admin.post("/admin/users/:userId/country", requirePerm("features.manage"), async
   await db.transaction((tx) => setCountry(tx, schemas.uuid.parse(c.req.param("userId")), country));
   return c.json({ country });
 });
-admin.get("/admin/features", requirePerm("features.manage"), async (c) => c.json({ games: await gamesOn(), gameLevelLock: await gameLevelLockOn(), freeSongUpload: await freeSongsOn(), songAutoApprove: await songsAutoApproveOn() }));
+admin.get("/admin/features", requirePerm("features.manage"), async (c) => c.json({ live: await liveOn(), games: await gamesOn(), gameLevelLock: await gameLevelLockOn(), freeSongUpload: await freeSongsOn(), songAutoApprove: await songsAutoApproveOn() }));
 // Song approval: songs users add go into the app at once (on), or wait for staff approval in Karaoke songs (off).
 admin.post("/admin/features/song-approval", requirePerm("features.manage"), async (c) => {
   const { enabled } = await json(c, z.object({ enabled: z.boolean() }));
@@ -319,6 +320,13 @@ admin.post("/admin/features/song-approval", requirePerm("features.manage"), asyn
 admin.post("/admin/features/free-songs", requirePerm("features.manage"), async (c) => {
   const { enabled } = await json(c, z.object({ enabled: z.boolean() }));
   return c.json(await setFreeSongsOn(enabled, c.get("user").id));
+});
+// Live streams: off stops new ones and ends those running.
+admin.post("/admin/features/live", requirePerm("features.manage"), async (c) => {
+  const { enabled } = await json(c, z.object({ enabled: z.boolean() }));
+  const r = await setLiveOn(enabled, c.get("user").id);
+  await sweepLives();
+  return c.json(r);
 });
 admin.post("/admin/features/games", requirePerm("features.manage"), async (c) => {
   const { enabled } = await json(c, z.object({ enabled: z.boolean() }));

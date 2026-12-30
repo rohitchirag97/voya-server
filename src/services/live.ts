@@ -4,6 +4,7 @@ import { giftTransactions, livePks, rooms, roomSeats, users, type User } from ".
 import { emitToRoom, io, userChannel } from "../io";
 import { AppError } from "../lib/errors";
 import { rateLimit } from "../lib/rateLimit";
+import { liveOn } from "./flags";
 import { clearCoHosts, createRoom, endRoom, getRoom, listRooms, systemMessage, userSummary } from "./rooms";
 
 // ---------- live streams ----------
@@ -13,6 +14,7 @@ import { clearCoHosts, createRoom, endRoom, getRoom, listRooms, systemMessage, u
 // the live starts locked, viewers need the code. `cameraOff`: the host starts audio only. `noScreenshots`: screenshots
 // and recordings are blocked for everyone in the live from the start.
 export async function startLive(user: User, title: string, opts: { sameCover?: boolean; password?: string; cameraOff?: boolean; noScreenshots?: boolean } = {}) {
+  if (!(await liveOn())) throw new AppError("LIVE_OFF", 403, "Live streaming is paused for now. It will be back soon.");
   const coverUrl = opts.sameCover ? (await lastLive(user.id))?.coverUrl ?? undefined : undefined;
   const lock = opts.password ? { privacy: "LOCKED" as const, passwordHash: await Bun.password.hash(opts.password) } : {};
   return createRoom(user, { title, seatCount: 4, kind: "LIVE", category: "Live", cameraOff: !!opts.cameraOff, noScreenshots: !!opts.noScreenshots, ...lock, ...(coverUrl && { coverUrl }) });
@@ -36,7 +38,23 @@ export async function endLive(user: User, roomId: string) {
   return endRoom(roomId);
 }
 
-export const listLives = (cursor: string | undefined, limit: number, country?: string) => listRooms(cursor, limit, "LIVE", undefined, country);
+// While live streams are switched off (panel > Feature switches, or the closing date), end any still running. Run at the
+// switch and every few seconds, which also catches one that was starting at that moment.
+export async function sweepLives() {
+  if (await liveOn()) return;
+  const open = await db.select({ id: rooms.id }).from(rooms).where(and(eq(rooms.kind, "LIVE"), eq(rooms.status, "LIVE")));
+  for (const { id } of open) {
+    try {
+      await cancelOpenPks(id);
+      await endRoom(id);
+    } catch (e) {
+      console.error(JSON.stringify({ level: "error", msg: "live-sweep-failed", roomId: id, err: String(e) })); // the next run retries it
+    }
+  }
+}
+
+// off: live streams are switched off (the app says so instead of offering Go live).
+export const listLives = async (cursor: string | undefined, limit: number, country?: string) => ({ ...(await listRooms(cursor, limit, "LIVE", undefined, country)), off: !(await liveOn()) });
 
 // ---------- live PK ----------
 export const LIVE_PK_MINUTES = [3, 5, 10] as const;

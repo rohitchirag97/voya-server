@@ -18,9 +18,18 @@ export const referralSettings = z.object({
 export type ReferralSettings = z.infer<typeof referralSettings>;
 const DEFAULTS: ReferralSettings = { enabled: true, inviteeCoins: 13_000, inviterCoins: 5_000, joinCoins: 13_000 };
 
+// Free coins stop when 1 Jan 2027 starts in India (owner, 2026-12-30). Codes still work and count in events. Rewards
+// saved in the panel after that moment apply again.
+export const REWARDS_END = new Date("2027-01-01T00:00:00+05:30");
+export function settingsAt(saved: { value: unknown; updatedAt: Date } | undefined, now: Date): ReferralSettings {
+  const s = { ...DEFAULTS, ...(saved?.value as Partial<ReferralSettings> | undefined) };
+  const ended = now >= REWARDS_END && !(saved && saved.updatedAt >= REWARDS_END);
+  return ended ? { ...s, inviteeCoins: 0, inviterCoins: 0, joinCoins: 0 } : s;
+}
+
 export async function getSettings(q: Tx | typeof db = db): Promise<ReferralSettings> {
-  const [row] = await q.select({ value: appSettings.value }).from(appSettings).where(eq(appSettings.key, "referral"));
-  return { ...DEFAULTS, ...(row?.value as Partial<ReferralSettings> | undefined) };
+  const [row] = await q.select({ value: appSettings.value, updatedAt: appSettings.updatedAt }).from(appSettings).where(eq(appSettings.key, "referral"));
+  return settingsAt(row, new Date());
 }
 
 export async function saveSettings(staff: User, value: ReferralSettings) {
@@ -148,8 +157,7 @@ function shareText(name: string | null, code: string, coins: number, link: strin
     "",
     "Live voice rooms, games and new friends, all in one app.",
     "",
-    `🎁 *Get ${coins.toLocaleString("en-IN")} free coins* when you join with my invite.`,
-    "",
+    ...(coins > 0 ? [`🎁 *Get ${coins.toLocaleString("en-IN")} free coins* when you join with my invite.`, ""] : []),
     `👉 Install here: ${link}`,
     "",
     `🔑 Invite code: *${code}*`,

@@ -25,6 +25,8 @@ import { announceDoneTasks } from "../src/services/tasks";
 import { runPresenceSweep } from "../src/socket";
 import * as horn from "../src/services/hornClash";
 import * as race from "../src/services/race";
+import { settingsAt } from "../src/services/referrals";
+import { liveAt } from "../src/services/flags";
 
 let base = "";
 let server: ReturnType<typeof serve>;
@@ -37,6 +39,7 @@ beforeAll(async () => {
     wallet_accounts, wallet_ledger, seller_ledger, gift_transactions, follows, blocks, reports, posts, post_likes, direct_messages, coin_sellers, profile_likes, profile_visits, post_comments, greedy_bets, greedy_rounds, rocket_bets, rocket_rounds cascade`);
   await db.execute(sql`alter table audit_log enable trigger audit_log_no_truncate`);
   await db.execute(sql`insert into feature_flags (key, enabled) values ('games', true) on conflict (key) do update set enabled = true`); // the game tests play them
+  await db.execute(sql`insert into feature_flags (key, enabled) values ('live', true) on conflict (key) do update set enabled = true, updated_at = now()`); // the live tests stream, also after the closing date
   server = serve(0);
   base = `http://localhost:${server.port}`;
 });
@@ -3827,6 +3830,32 @@ describe("live streams", () => {
     expect((await api("GET", "/me/live", host.token)).body.room).toBeNull();
   });
 
+  test("the live switch: closes by itself at midnight India time on 1 Jan 2027; off ends running lives and refuses new ones", async () => {
+    const [before, at] = [new Date("2026-12-31T23:59:59.999+05:30"), new Date("2027-01-01T00:00:00+05:30")];
+    const row = (enabled: boolean, updatedAt: Date) => ({ enabled, updatedAt });
+    expect([liveAt(undefined, before), liveAt(row(false, before), before), liveAt(row(true, before), before)]).toEqual([true, false, true]);
+    expect([liveAt(undefined, at), liveAt(row(true, before), at), liveAt(row(true, at), at)]).toEqual([false, false, true]); // only turning it on after closing reopens it
+
+    const { host, roomId: audioRoom } = await liveRoom();
+    const liveId = (await api("POST", "/lives", host.token, { title: "Last one" })).body.room.roomId as string;
+    expect((await api("POST", "/admin/features/live", host.token, { enabled: false })).status).toBe(403); // staff only
+    const adm = await signup("lvswitch");
+    await db.execute(sql`update users set staff_role = 'OWNER' where id = ${adm.id}`);
+    try {
+      expect((await api("POST", "/admin/features/live", adm.token, { enabled: false })).body).toEqual({ live: false });
+      expect((await api("GET", "/admin/features", adm.token)).body.live).toBe(false);
+      expect((await api("GET", "/me/live", host.token)).body.room).toBeNull();
+      expect((await api("GET", "/lives", host.token)).body).toMatchObject({ rooms: [], off: true });
+      expect((await api("POST", `/rooms/${liveId}/join`, adm.token)).body.error.code).toBe("ROOM_NOT_LIVE");
+      expect((await api("POST", "/lives", host.token, { title: "No" })).body.error.code).toBe("LIVE_OFF");
+      expect((await api("GET", "/me/room", host.token)).body.room.roomId).toBe(audioRoom); // voice rooms carry on
+    } finally {
+      await api("POST", "/admin/features/live", adm.token, { enabled: true });
+    }
+    expect((await api("GET", "/lives", host.token)).body.off).toBe(false);
+    expect((await api("POST", "/lives", host.token, { title: "Back" })).status).toBe(201);
+  });
+
   test("a streamer's live admins carry over to their next live, and so do removals", async () => {
     const host = await signup("ladmhost");
     const fan = await signup("ladmfan");
@@ -7034,6 +7063,33 @@ describe("referrals", () => {
       const b = (await api("GET", `/events/${ev2.body.id}`, inviter.token)).body.boards[0];
       expect(b.mine?.rank ?? null).toBe(rank);
     }
+  });
+
+  test("free coins stop at midnight India time on 1 Jan 2027; codes still count", async () => {
+    const saved = { value: { enabled: true, inviteeCoins: 13000, inviterCoins: 5000, joinCoins: 13000 }, updatedAt: new Date("2026-12-24T00:00:00Z") };
+    const none = { enabled: true, inviteeCoins: 0, inviterCoins: 0, joinCoins: 0 };
+    expect(settingsAt(saved, new Date("2026-12-31T23:59:59.999+05:30"))).toEqual(saved.value);
+    expect(settingsAt(undefined, new Date("2026-12-31T23:59:59.999+05:30"))).toEqual(saved.value);
+    expect(settingsAt(saved, new Date("2027-01-01T00:00:00+05:30"))).toEqual(none);
+    expect(settingsAt(undefined, new Date("2027-01-01T00:00:00+05:30"))).toEqual(none);
+    expect(settingsAt({ ...saved, updatedAt: new Date("2027-01-02T00:00:00Z") }, new Date("2027-01-03T00:00:00Z"))).toEqual(saved.value); // set again in the panel
+
+    // With every reward at 0: a code still links the friend, nobody gets coins, and the invite doesn't promise any.
+    const adm = await signup("endadm");
+    await db.execute(sql`update users set staff_role = 'ADMIN' where id = ${adm.id}`);
+    expect((await api("PUT", "/admin/referrals/settings", adm.token, none)).status).toBe(200);
+    const inviter = await signup("endinv");
+    const start = await balance(inviter.token);
+    const code = (await api("GET", "/me/referrals", inviter.token)).body.code as string;
+    const [b, c] = [await fresh(), await fresh()];
+    const [b0, c0] = [await balance(b.token), await balance(c.token)];
+    expect((await finish(b.token, code, "phone-end-b")).status).toBe(200);
+    expect((await api("PATCH", "/me/profile", c.token, { displayName: `end_${n++}`, gender: "MALE" }, { "X-Device-Id": "phone-end-c" })).status).toBe(200);
+    expect([await balance(b.token), await balance(c.token), await balance(inviter.token)]).toEqual([b0, c0, start]);
+    const mine = (await api("GET", "/me/referrals", inviter.token)).body;
+    expect(mine).toMatchObject({ counted: 1, earned: 0 });
+    expect(mine.shareText).toContain(code);
+    expect(mine.shareText).not.toContain("free coins");
   });
 
   test("joining without a code: the joining bonus once per phone, and it blocks an invite reward on that phone", async () => {

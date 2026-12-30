@@ -59,6 +59,26 @@ export async function setGameLevelLock(locked: boolean, by: string) {
   return { gameLevelLock: locked };
 }
 
+// "live": live streams. The one switch that starts on. It closes by itself when 1 Jan 2027 starts in India (owner,
+// 2026-12-30: server trouble) and then stays closed until someone turns it on in the panel after that moment.
+export const LIVE = "live";
+export const LIVE_CLOSES = new Date("2027-01-01T00:00:00+05:30");
+export function liveAt(saved: { enabled: boolean; updatedAt: Date } | undefined, now: Date) {
+  if (now >= LIVE_CLOSES && !(saved && saved.updatedAt >= LIVE_CLOSES)) return false;
+  return saved?.enabled ?? true;
+}
+export async function liveOn() {
+  const [row] = await db.select({ enabled: featureFlags.enabled, updatedAt: featureFlags.updatedAt }).from(featureFlags).where(eq(featureFlags.key, LIVE));
+  return liveAt(row, new Date());
+}
+export async function setLiveOn(enabled: boolean, by: string) {
+  await db
+    .insert(featureFlags)
+    .values({ key: LIVE, enabled, updatedBy: by })
+    .onConflictDoUpdate({ target: featureFlags.key, set: { enabled, updatedBy: by, updatedAt: new Date() } });
+  return { live: enabled };
+}
+
 // "songs.freeUpload": every user may add karaoke songs on the website's Add songs page, not only song uploaders.
 // Read only on upload and on that page, so no cache.
 export const FREE_SONGS = "songs.freeUpload";
