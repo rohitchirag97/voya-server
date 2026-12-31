@@ -1156,6 +1156,26 @@ describe("rooms", () => {
     expect((await api("POST", `/rooms/${roomId}/join`, a.token)).status).toBe(200);
   });
 
+  test("a 24-hour kick ends by itself; kicking again can make it lifetime", async () => {
+    const { host, roomId } = await liveRoom();
+    const a = await joined(roomId, "kick24");
+    const kick = (body?: object) => api("POST", `/rooms/${roomId}/participants/${a.id}/remove`, host.token, body);
+    const kicked = async () => (await api("GET", `/rooms/${roomId}/kicked`, host.token)).body;
+    const join = () => api("POST", `/rooms/${roomId}/join`, a.token);
+    expect((await kick({ hours: 5 })).status).toBe(400);
+    expect((await kick({ hours: 24 })).status).toBe(200);
+    expect((await join()).body.error.code).toBe("REMOVED_FROM_ROOM");
+    const [row] = await kicked();
+    expect(Math.abs(Date.parse(row.expiresAt) - Date.now() - 24 * 3600_000)).toBeLessThan(10_000);
+
+    await db.execute(sql`update room_kicks set expires_at = now() - interval '1 second' where user_id = ${a.id}`);
+    expect(await kicked()).toEqual([]);
+    expect((await join()).status).toBe(200);
+    expect((await kick()).status).toBe(200); // the old, expired row doesn't get in the way
+    expect((await kicked())[0].expiresAt).toBeNull();
+    expect((await join()).body.error.code).toBe("REMOVED_FROM_ROOM");
+  });
+
   test("owner makes admins; admins moderate everyone except the owner and other admins", async () => {
     const { host, roomId } = await liveRoom();
     const adm = await joined(roomId, "adm");

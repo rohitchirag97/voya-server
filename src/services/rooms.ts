@@ -1,5 +1,5 @@
 import { HOME_COUNTRY } from "./countries";
-import { and, asc, desc, eq, gte, inArray, isNull, lt, ne, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, gte, inArray, isNull, lt, ne, or, sql } from "drizzle-orm";
 import { config } from "../config";
 import { db, isUniqueViolation, type Tx } from "../db";
 import { blocks, chatMessages, cosmetics, directMessages, follows, giftTransactions, levelThresholds, roomAdmins, roomChatMutes, roomKicks, roomParticipants, rooms, roomSeats, SYSTEM_PHONE, taskClaims, users, type User } from "../db/schema";
@@ -857,7 +857,7 @@ export async function joinRoom(user: User, roomId: string, password?: string) {
     const [kicked] = await tx
       .select({ userId: roomKicks.userId })
       .from(roomKicks)
-      .where(and(eq(roomKicks.roomId, roomId), eq(roomKicks.userId, user.id)));
+      .where(and(eq(roomKicks.roomId, roomId), eq(roomKicks.userId, user.id), stillKicked()));
     if (kicked) throw new AppError("REMOVED_FROM_ROOM", 403);
     // The owner blocked them: their rooms are closed to them (blocking the other way round doesn't apply).
     const [blocked] = await tx
@@ -1278,11 +1278,15 @@ export async function leaveRoom(user: User, roomId: string) {
   return { left: true };
 }
 
-// Kicks the target: frees their seat, drops admin, and puts them on the room's kicked-out list.
-export async function removeParticipant(actor: User, roomId: string, targetUserId: string) {
+// Kicks that haven't run out. An expired row stays until the next kick replaces it; nothing reads it.
+const stillKicked = () => or(isNull(roomKicks.expiresAt), gt(roomKicks.expiresAt, new Date()));
+
+// Kicks the target: frees their seat, drops admin, and puts them on the room's kicked-out list for `hours`, or for good.
+export async function removeParticipant(actor: User, roomId: string, targetUserId: string, hours?: number) {
   const name = await eject(roomId, targetUserId, async (tx, room) => {
     await assertCanModerate(tx, room, actor.id, targetUserId);
-    await tx.insert(roomKicks).values({ roomId, userId: targetUserId, kickedBy: actor.id }).onConflictDoNothing();
+    const kick = { kickedBy: actor.id, createdAt: new Date(), expiresAt: hours ? new Date(Date.now() + hours * 3600_000) : null };
+    await tx.insert(roomKicks).values({ roomId, userId: targetUserId, ...kick }).onConflictDoUpdate({ target: [roomKicks.roomId, roomKicks.userId], set: kick });
   });
   await systemMessage(roomId, `${name} was removed from the room`, { kind: "REMOVED", userId: targetUserId });
   return { removed: true };
@@ -1452,10 +1456,10 @@ export async function setSeatCount(actor: User, roomId: string, seatCount: SeatC
 export async function listKicked(actor: User, roomId: string) {
   await assertAdmin(db, await getRoom(roomId), actor.id);
   return db
-    .select({ ...userSummary, kickedAt: roomKicks.createdAt })
+    .select({ ...userSummary, kickedAt: roomKicks.createdAt, expiresAt: roomKicks.expiresAt })
     .from(roomKicks)
     .innerJoin(users, eq(users.id, roomKicks.userId))
-    .where(eq(roomKicks.roomId, roomId))
+    .where(and(eq(roomKicks.roomId, roomId), stillKicked()))
     .orderBy(desc(roomKicks.createdAt));
 }
 

@@ -354,6 +354,7 @@ export const roomKicks = pgTable(
     userId: uuid("user_id").notNull().references(() => users.id),
     kickedBy: uuid("kicked_by").notNull().references(() => users.id),
     createdAt: createdAt(),
+    expiresAt: ts("expires_at"), // they may come back after this; null = until someone allows them back
   },
   (t) => [primaryKey({ columns: [t.roomId, t.userId] })],
 );

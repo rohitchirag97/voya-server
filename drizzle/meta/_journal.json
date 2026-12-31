@@ -1296,6 +1296,13 @@
       "when": 1798551611749,
       "tag": "0184_countries",
       "breakpoints": true
+    },
+    {
+      "idx": 185,
+      "version": "7",
+      "when": 1798690023386,
+      "tag": "0185_room_kick_expiry",
+      "breakpoints": true
     }
   ]
 }

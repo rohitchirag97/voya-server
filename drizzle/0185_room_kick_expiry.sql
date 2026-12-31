@@ -1,0 +1,1 @@
+ALTER TABLE "room_kicks" ADD COLUMN "expires_at" timestamp with time zone;

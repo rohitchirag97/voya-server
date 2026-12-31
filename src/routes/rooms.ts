@@ -339,9 +339,11 @@ roomRoutes.delete("/rooms/:roomId/kicked/:userId", async (c) => c.json(await roo
 
 roomRoutes.post("/rooms/:roomId/participants/:userId/unseat", async (c) => c.json(await rooms.removeFromSeat(c.get("user"), roomId(c), targetId(c))));
 
-roomRoutes.post("/rooms/:roomId/participants/:userId/remove", async (c) =>
-  c.json(await rooms.removeParticipant(c.get("user"), roomId(c), schemas.uuid.parse(c.req.param("userId")))),
-);
+// hours: 24, or left out for lifetime (older apps never send it).
+roomRoutes.post("/rooms/:roomId/participants/:userId/remove", async (c) => {
+  const { hours } = await json(c, z.object({ hours: z.literal(24).optional() }));
+  return c.json(await rooms.removeParticipant(c.get("user"), roomId(c), targetId(c), hours));
+});
 roomRoutes.post("/rooms/:roomId/participants/:userId/mute", async (c) => {
   const { muted } = await json(c, z.object({ muted: z.boolean().default(true) }));
   return c.json(await rooms.setMicMuted(c.get("user"), roomId(c), schemas.uuid.parse(c.req.param("userId")), muted));
