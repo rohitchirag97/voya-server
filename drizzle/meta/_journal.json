@@ -1310,6 +1310,13 @@
       "when": 1798697906973,
       "tag": "0186_first_recharge_offer",
       "breakpoints": true
+    },
+    {
+      "idx": 187,
+      "version": "7",
+      "when": 1798735758284,
+      "tag": "0187_lucky_gift_indexes",
+      "breakpoints": true
     }
   ]
 }

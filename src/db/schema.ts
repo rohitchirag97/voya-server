@@ -594,7 +594,7 @@ export const follows = pgTable(
     followedId: uuid("followed_id").notNull().references(() => users.id),
     createdAt: createdAt(),
   },
-  (t) => [primaryKey({ columns: [t.followerId, t.followedId] }), check("follow_no_self", sql`${t.followerId} <> ${t.followedId}`)],
+  (t) => [primaryKey({ columns: [t.followerId, t.followedId] }), index("follows_followed").on(t.followedId), check("follow_no_self", sql`${t.followerId} <> ${t.followedId}`)],
 );
 
 export const blocks = pgTable(
@@ -747,7 +747,7 @@ export const postLikes = pgTable(
 // Each approved seller has a seller wallet (balance) that staff top up and the seller sells from.
 // Two levels only: a top seller (parentId null) can make sub sellers (parentId = that seller); sub sellers can't.
 // How a seller takes payment from buyers (shown on the sellers list; each seller picks theirs).
-export const SELLER_PAY_METHODS = ["upi", "phonepe", "paytm", "gpay", "bank"] as const;
+export const SELLER_PAY_METHODS = ["upi", "phonepe", "paytm", "gpay", "jazzcash", "easypaisa", "bkash", "nagad", "bank"] as const;
 export const coinSellerStatus = pgEnum("coin_seller_status", ["PENDING", "APPROVED", "REJECTED"]);
 export const coinSellers = pgTable(
   "coin_sellers",
@@ -1062,7 +1062,9 @@ export const luckyGiftSends = pgTable(
     idempotencyKey: text("idempotency_key").notNull(),
     createdAt: createdAt(),
   },
-  (t) => [uniqueIndex("lucky_gift_sends_key").on(t.senderId, t.idempotencyKey), index("lucky_gift_sends_sender").on(t.senderId, t.createdAt)],
+  (t) => [uniqueIndex("lucky_gift_sends_key").on(t.senderId, t.idempotencyKey), index("lucky_gift_sends_sender").on(t.senderId, t.createdAt),
+    index("lucky_gift_sends_room").on(t.roomId, t.createdAt), // seat charisma, room rankings
+    index("lucky_gift_sends_recipients").using("gin", t.recipientIds)], // weekly charisma on profiles
 );
 
 // Family group chat. Text only; members read the latest page and poll for newer ids.

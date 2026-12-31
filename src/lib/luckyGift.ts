@@ -1,5 +1,5 @@
 import { randomInt } from "node:crypto";
-import { sql } from "drizzle-orm";
+import { sql, type SQL } from "drizzle-orm";
 
 // Lucky gift odds: every gift sent (each piece, to each person) rolls once. [multiplier, chance per 1,000,000].
 // Payback = sum(mult × chance) / 1,000,000 = 90%. Wins something about 1 roll in 3.5; ×1000 is 1 in 20,000.
@@ -20,8 +20,12 @@ export const LUCKY_TOP = 1000;
 // light-ups and room levels still skip lucky gifts.
 export const LUCKY_CONTRIBUTION = 0.1;
 // Each receiver's part of every lucky send: one row per (send, receiver), coins = their share of LUCKY_CONTRIBUTION.
-export const luckyReceipts = sql`(select unnest(recipient_ids) as recipient_id, sender_id, room_id, created_at,
-  floor(cost * ${LUCKY_CONTRIBUTION}::numeric / cardinality(recipient_ids))::float8 as coins from lucky_gift_sends)`;
+const receipts = (where: SQL) => sql`(select unnest(recipient_ids) as recipient_id, sender_id, room_id, created_at,
+  floor(cost * ${LUCKY_CONTRIBUTION}::numeric / cardinality(recipient_ids))::float8 as coins from lucky_gift_sends ${where})`;
+export const luckyReceipts = receipts(sql``);
+// Only the sends this person is among the receivers of, found by index (the whole table is far too slow to read per
+// profile). The other receivers of those sends are still in it: filter on recipient_id too.
+export const luckyReceiptsOf = (userId: string) => receipts(sql`where recipient_ids @> array[${userId}]::uuid[]`);
 export const luckyShare = (cost: number, receivers: number) => Math.floor((cost * LUCKY_CONTRIBUTION) / receivers);
 
 export function rollLucky(rolls: number, rand: (max: number) => number = randomInt) {

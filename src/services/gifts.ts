@@ -12,7 +12,7 @@ import { awardGift } from "./cp";
 import { afterMemberGift } from "./familyLevels";
 import { creditGifts } from "./diamonds";
 import { assertCanPlay, gamesOn } from "./flags";
-import { LUCKY_CONTRIBUTION, LUCKY_TOP, luckyReceipts, luckyShare, rollLucky } from "../lib/luckyGift";
+import { LUCKY_CONTRIBUTION, LUCKY_TOP, luckyReceipts, luckyReceiptsOf, luckyShare, rollLucky } from "../lib/luckyGift";
 import { unionAll } from "drizzle-orm/pg-core";
 import { giftCoins as karaokeCoins } from "./karaoke";
 import { announceToAllRooms } from "./svip";
@@ -464,7 +464,7 @@ export async function weeklyGiftStats(userId: string) {
   const { rows } = await db.execute<{ contribution: string; charisma: string; ends_at: Date }>(sql`select
     ${sum(giftTransactions.senderId)} + (select floor(coalesce(sum(${luckyGiftSends.cost}), 0) * ${LUCKY_CONTRIBUTION}::numeric) from ${luckyGiftSends}
       where ${luckyGiftSends.senderId} = ${userId} and ${luckyGiftSends.createdAt} >= ${weekStart}) as contribution,
-    ${sum(giftTransactions.recipientId)} + (select coalesce(sum(l.coins), 0) from ${luckyReceipts} l
+    ${sum(giftTransactions.recipientId)} + (select coalesce(sum(l.coins), 0) from ${luckyReceiptsOf(userId)} l
       where l.recipient_id = ${userId} and l.created_at >= ${weekStart}) as charisma,
     ((date_trunc('week', now() at time zone ${IST}) + interval '1 week') at time zone ${IST}) as ends_at`);
   const r = rows[0]!;
