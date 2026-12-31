@@ -787,6 +787,42 @@ describe("levels and recharge", () => {
     expect(ledger.filter((e: any) => e.entryType === "RECHARGE").map((e: any) => e.amount).sort()).toEqual([20000, 9600]);
     expect(ledger.reduce((s: number, e: any) => s + e.amount, 0)).toBe((await api("GET", "/wallet", u.token)).body.balance);
   });
+
+  test("first recharge offer: 15% extra once per account and phone, coins only; a seller purchase or a cloned app gets none", async () => {
+    const buy = (t: string, packageId = "coins_12000", key = crypto.randomUUID()) => api("POST", "/wallet/recharge", t, { packageId }, { "Idempotency-Key": key });
+    const phone = (id: string, device: string) => db.execute(sql`update users set device_id = ${device} where id = ${id}`);
+    const offers = async (t: string) => (await api("GET", "/wallet/packages", t)).body.map((p: any) => p.bonus ?? 0);
+    const [a, b, c, d] = [await signup("fra"), await signup("frb"), await signup("frc"), await signup("frd")];
+    expect(await offers(a.token)).toEqual([0, 0, 0, 0, 0, 0]); // phone unknown
+    const dev = crypto.randomUUID();
+    await phone(a.id, dev);
+    await phone(b.id, dev);
+    await phone(c.id, "clone." + dev);
+    await phone(d.id, crypto.randomUUID());
+    expect(await offers(a.token)).toEqual([240, 600, 1440, 0, 0, 0]);
+    expect(await offers(c.token)).toEqual([0, 0, 0, 0, 0, 0]);
+
+    // Two purchases at once: one bonus. Level points and SVIP count only what was paid for.
+    const before = (await api("GET", "/wallet", a.token)).body.balance;
+    const both = await Promise.all([buy(a.token), buy(a.token)]);
+    expect(both.map((r) => r.status)).toEqual([200, 200]);
+    expect((await api("GET", "/wallet", a.token)).body.balance).toBe(before + 9_600 * 2 + 1_440);
+    expect((await api("GET", "/me", a.token)).body.level.xp).toBe(19_200);
+    expect((await api("GET", "/me/svip", a.token)).body.thisMonthCoins).toBe(19_200);
+    expect(await offers(a.token)).toEqual([0, 0, 0, 0, 0, 0]);
+
+    // The other account on that phone gets none; nor does someone who bought from a seller first.
+    expect(await offers(b.token)).toEqual([0, 0, 0, 0, 0, 0]);
+    expect((await buy(b.token)).body.bonus).toBe(0);
+    await db.execute(sql`insert into recharges (user_id, package_id, coins, price_paise, provider, idempotency_key) values (${d.id}, 'seller', 100, 100, 'SELLER', ${crypto.randomUUID()})`);
+    expect((await buy(d.token)).body.bonus).toBe(0);
+
+    // A bigger first purchase: no extra, and the offer is gone.
+    const e = await signup("fre");
+    await phone(e.id, crypto.randomUUID());
+    expect((await buy(e.token, "coins_25000")).body.bonus).toBe(0);
+    expect(await offers(e.token)).toEqual([0, 0, 0, 0, 0, 0]);
+  });
 });
 
 describe("badges", () => {

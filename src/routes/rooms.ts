@@ -412,7 +412,7 @@ roomRoutes.post("/wallet/diamonds/convert", async (c) => {
   const b = await json(c, z.object({ diamonds: schemas.coins, idempotencyKey: schemas.idempotencyKey }));
   return c.json(await diamonds.convertToCoins(c.get("user"), b.diamonds, b.idempotencyKey));
 });
-roomRoutes.get("/wallet/packages", (c) => c.json(recharge.PACKAGES));
+roomRoutes.get("/wallet/packages", async (c) => c.json(await recharge.packagesFor(c.get("user"))));
 roomRoutes.post("/wallet/recharge", async (c) => {
   const { packageId } = await json(c, z.object({ packageId: z.string().min(1).max(64) }));
   return c.json(await recharge.recharge(c.get("user"), packageId, c.req.header("Idempotency-Key")));

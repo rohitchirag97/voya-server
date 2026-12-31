@@ -400,6 +400,7 @@ export type CoinNotice = {
   balance: number | null; // wallet after it, when it succeeded
   txnId: string;
   paidRupees?: number; // in-app purchases only
+  bonus?: number; // first recharge offer: extra coins on top of `coins`
 };
 
 export const directMessages = pgTable(
@@ -1855,6 +1856,15 @@ export const referrals = pgTable(
 export const joinBonuses = pgTable("join_bonuses", {
   userId: uuid("user_id").primaryKey().references(() => users.id),
   deviceId: text("device_id").notNull().unique(),
+  coins: integer("coins").notNull(),
+  createdAt: createdAt(),
+});
+
+// The first recharge offer (services/recharge.ts): extra coins on someone's first ever purchase, once per account and per phone.
+export const firstRechargeBonuses = pgTable("first_recharge_bonuses", {
+  userId: uuid("user_id").primaryKey().references(() => users.id),
+  deviceId: text("device_id").notNull().unique(),
+  rechargeId: uuid("recharge_id").notNull().references(() => recharges.id),
   coins: integer("coins").notNull(),
   createdAt: createdAt(),
 });

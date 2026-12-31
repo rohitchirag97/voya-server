@@ -1303,6 +1303,13 @@
       "when": 1798690023386,
       "tag": "0185_room_kick_expiry",
       "breakpoints": true
+    },
+    {
+      "idx": 186,
+      "version": "7",
+      "when": 1798697906973,
+      "tag": "0186_first_recharge_offer",
+      "breakpoints": true
     }
   ]
 }

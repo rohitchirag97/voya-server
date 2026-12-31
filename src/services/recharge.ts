@@ -1,7 +1,7 @@
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq, ne, sql } from "drizzle-orm";
 import { config } from "../config";
-import { db, isUniqueViolation } from "../db";
-import { recharges, users, walletAccounts, walletLedger, type User } from "../db/schema";
+import { db, isUniqueViolation, type Tx } from "../db";
+import { firstRechargeBonuses, recharges, users, walletAccounts, walletLedger, type User } from "../db/schema";
 import { AppError, toSafeError } from "../lib/errors";
 import { levelInfo, levelOf } from "../lib/levels";
 import { rateLimit } from "../lib/rateLimit";
@@ -27,6 +27,28 @@ const PLAY_RUPEES = [20, 50, 120, 250, 700, 1000];
 export const PACKAGES = [...new Set([...UPI_CARD_RUPEES, ...PLAY_RUPEES])]
   .sort((a, b) => a - b)
   .map((rupees) => ({ id: `coins_${rupees * 100}`, coins: rupees * APP_COINS_PER_RUPEE, pricePaise: rupees * 100, upi: UPI_CARD_RUPEES.includes(rupees), play: PLAY_RUPEES.includes(rupees) }));
+
+// First recharge offer: this much extra on the first purchase ever, in the app only, and only on these packages (₹); a
+// bigger first purchase gets none and uses the offer up. Once per account and per phone (a
+// cloned app has no phone of its own, so it gets none). Buying from a seller first uses it up. The extra is coins only:
+// no level points and no SVIP progress.
+export const FIRST_RECHARGE_BONUS = 0.15;
+const OFFER_RUPEES = [20, 50, 120];
+const bonusFor = (p: { coins: number; pricePaise: number }) => (OFFER_RUPEES.includes(p.pricePaise / 100) ? Math.floor(p.coins * FIRST_RECHARGE_BONUS) : 0);
+
+async function offerOpen(q: Tx | typeof db, user: User, exceptRechargeId?: string) {
+  if (!user.deviceId || user.deviceId.startsWith("clone.")) return false;
+  const [before] = await q.select({ id: recharges.id }).from(recharges).where(and(eq(recharges.userId, user.id), exceptRechargeId ? ne(recharges.id, exceptRechargeId) : undefined)).limit(1);
+  if (before) return false;
+  const [used] = await q.select({ id: firstRechargeBonuses.userId }).from(firstRechargeBonuses).where(eq(firstRechargeBonuses.deviceId, user.deviceId)).limit(1);
+  return !used;
+}
+
+// The packages as this person sees them: `bonus` = extra coins while the first recharge offer is theirs to take.
+export async function packagesFor(user: User) {
+  const open = await offerOpen(db, user);
+  return open ? PACKAGES.map((p) => ({ ...p, bonus: bonusFor(p) })) : PACKAGES;
+}
 
 // Coins bought from a seller count as a recharge at the user's price: same level points and SVIP.
 export const sellerPricePaise = (coins: number) => coins * PAISE_PER_COIN;
@@ -93,6 +115,19 @@ export async function credit(user: User, pkg: (typeof PACKAGES)[number], provide
         .insert(walletLedger)
         .values({ userId: user.id, entryType: "RECHARGE", amount: pkg.coins, referenceType: "RECHARGE", referenceId: r!.id })
         .returning({ id: walletLedger.id });
+      const bonus = (await offerOpen(tx, user, r!.id)) ? bonusFor(pkg) : 0;
+      let balance = w!.balance;
+      // Two purchases at once, or two accounts on one phone: only the first row goes in, so only it is paid.
+      const won = bonus && (await tx.insert(firstRechargeBonuses).values({ userId: user.id, deviceId: user.deviceId!, rechargeId: r!.id, coins: bonus }).onConflictDoNothing().returning()).length;
+      if (won) {
+        const [b] = await tx
+          .update(walletAccounts)
+          .set({ balance: sql`${walletAccounts.balance} + ${bonus}`, version: sql`${walletAccounts.version} + 1` })
+          .where(eq(walletAccounts.userId, user.id))
+          .returning();
+        await tx.insert(walletLedger).values({ userId: user.id, entryType: "FIRST_RECHARGE_BONUS", amount: bonus, referenceType: "RECHARGE", referenceId: r!.id });
+        balance = b!.balance;
+      }
       const earned = pkg.coins; // 1 XP per coin
       const [u] = await tx
         .update(users)
@@ -100,11 +135,11 @@ export async function credit(user: User, pkg: (typeof PACKAGES)[number], provide
         .where(eq(users.id, user.id))
         .returning({ xp: users.xp });
       const level = levelInfo(u!.xp);
-      return { recharge: r!, balance: w!.balance, level, leveledUp: level.level > levelOf(u!.xp - earned), replayed: false, txnId: `TXN${entry!.id}` };
+      return { recharge: r!, bonus: won ? bonus : 0, balance, level, leveledUp: level.level > levelOf(u!.xp - earned), replayed: false, txnId: `TXN${entry!.id}` };
     });
     announceRecharge(user, pkg.coins, result.level.level, result.leveledUp).catch(toSafeError);
     const paidRupees = Math.floor(pkg.pricePaise / 100);
-    notifyCoins(user.id, { kind: "RECHARGE", status: "SUCCESS", coins: pkg.coins, balance: result.balance, txnId: result.txnId, paidRupees }).catch(toSafeError);
+    notifyCoins(user.id, { kind: "RECHARGE", status: "SUCCESS", coins: pkg.coins, balance: result.balance, txnId: result.txnId, paidRupees, ...(result.bonus && { bonus: result.bonus }) }).catch(toSafeError);
     return result;
   } catch (e) {
     // Same key sent twice at once: the loser returns the winner's result.

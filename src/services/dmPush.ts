@@ -86,7 +86,7 @@ const STATUS_TEXT = { SUCCESS: "successful", PENDING: "pending", FAILED: "failed
 export async function notifyCoins(userId: string, notice: CoinNotice) {
   const bot = await rechargeBot();
   const what = notice.kind === "RECHARGE" ? "Recharge" : "Coin top-up";
-  const body = `${what} ${STATUS_TEXT[notice.status]}: ${notice.coins} coins · ${notice.txnId}`;
+  const body = `${what} ${STATUS_TEXT[notice.status]}: ${notice.coins} coins${notice.bonus ? ` + ${notice.bonus} bonus` : ""} · ${notice.txnId}`;
   const [msg] = await db.insert(directMessages).values({ senderId: bot.id, recipientId: userId, body, notice }).returning();
   pushDm(msg!, bot);
 }
