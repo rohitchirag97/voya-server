@@ -50,7 +50,7 @@ async function change(roomId: string, fn: (v: VideoState) => VideoState | null) 
   if (changed) emitToRoom(roomId, "room:video", { roomId, video });
   return { video };
 }
-const startItem = (v: VideoState, item: VideoItem): VideoState => ({ ...v, videoId: item.videoId, title: item.title, duration: item.duration ?? 0, position: 0, playing: true, at: new Date().toISOString() });
+const startItem = (v: VideoState, item: VideoItem): VideoState => ({ ...v, videoId: item.videoId, title: item.title, duration: item.duration ?? 0, position: 0, playing: true, at: new Date().toISOString(), by: item.by });
 
 // Where the video is right now, in seconds.
 const positionNow = (v: VideoState) => v.position + (v.playing ? Math.max(0, Date.now() - Date.parse(v.at)) / 1000 : 0);
@@ -80,7 +80,7 @@ export async function play(actor: User, roomId: string, videoId: string, duratio
   await assertRoomAdmin(roomId, actor.id);
   await current(roomId);
   const title = await videoTitle(videoId);
-  const result = await change(roomId, (v) => startItem(v, { videoId, title, duration }));
+  const result = await change(roomId, (v) => startItem(v, { videoId, title, duration, by: actor.id }));
   await systemMessage(roomId, `${actor.displayName} is playing "${title}"`, { kind: "VIDEO", userId: actor.id });
   return result;
 }
@@ -99,7 +99,7 @@ export async function enqueue(actor: User, roomId: string, videoId: string, dura
   await current(roomId);
   const title = await videoTitle(videoId);
   const result = await change(roomId, (v) => {
-    if (!v.videoId) return startItem(v, { videoId, title, duration });
+    if (!v.videoId) return startItem(v, { videoId, title, duration, by: actor.id });
     if ((v.queue ?? []).length >= QUEUE_MAX) throw new AppError("QUEUE_FULL", 409, `The queue already has ${QUEUE_MAX} videos`);
     return { ...v, queue: [...(v.queue ?? []), { videoId, title, duration, by: actor.id }] };
   });
@@ -120,6 +120,18 @@ export async function promote(actor: User, roomId: string, index: number) {
     return item && index > 0 ? { ...v, queue: [item, ...v.queue!.filter((_, i) => i !== index)] } : null;
   });
 }
+
+// Someone left: their waiting videos go, and the one they were playing stops (the next one waiting plays, if any).
+export const left = (roomId: string, userId: string) =>
+  change(roomId, (v) => {
+    const queue = (v.queue ?? []).filter((q) => q.by !== userId);
+    if (v.videoId && v.by === userId) {
+      const [head, ...rest] = queue;
+      if (head) return { ...startItem(v, head), queue: rest };
+      return { ...v, videoId: null, title: null, duration: 0, position: 0, playing: false, at: new Date().toISOString(), by: undefined, queue };
+    }
+    return queue.length === (v.queue ?? []).length ? null : { ...v, queue };
+  });
 
 export async function setLoop(actor: User, roomId: string, loop: boolean) {
   await assertRoomAdmin(roomId, actor.id);

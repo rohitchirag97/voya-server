@@ -6,7 +6,7 @@ import { roomParticipants, rooms, songs, users, type User } from "../db/schema";
 import { emitToRoom, io, roomChannel } from "../io";
 import { AppError, toSafeError } from "../lib/errors";
 import { rateLimit } from "../lib/rateLimit";
-import { add as addEntry, clap as addClaps, dropUnseated, giftCoins as addCoins, setScore, emptyState, finish as finishTurn, hasParts, joinDuet as joinEntry, playNext as playNextEntry, leaveDuet as leaveEntry, remove as removeEntry, RuleError, started as startTurn, timeout, type KaraokeState } from "../lib/karaoke";
+import { add as addEntry, clap as addClaps, dropPerson, dropUnseated, giftCoins as addCoins, setScore, emptyState, finish as finishTurn, hasParts, joinDuet as joinEntry, playNext as playNextEntry, leaveDuet as leaveEntry, remove as removeEntry, RuleError, started as startTurn, timeout, type KaraokeState } from "../lib/karaoke";
 import { assertMember, assertRoomAdmin, clearSeats, getRoom, getSeats, systemMessage, userSummary } from "./rooms";
 import { getSong, recordSing, songLength } from "./songs";
 
@@ -152,6 +152,14 @@ export async function remove(user: User, roomId: string, entryId: string) {
     return n === s ? s : save(roomId, n);
   });
 }
+
+// Someone left the room (services/afterLeave.ts).
+export const left = (roomId: string, userId: string) =>
+  serial(roomId, async () => {
+    const s = await load(roomId);
+    const n = s && dropPerson(s, userId, Date.now());
+    if (n && n !== s) await save(roomId, n);
+  });
 
 // Owner/admins: move someone's waiting song to the front of the queue.
 export async function playNext(user: User, roomId: string, entryId: string) {

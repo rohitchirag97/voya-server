@@ -133,6 +133,15 @@ export function dropUnseated(s: KaraokeState, seated: Set<string>, now: number):
   return s;
 }
 
+// Someone left the room: their waiting songs go, their turn ends (started or not), and duets they joined lose the partner.
+export function dropPerson(s: KaraokeState, userId: string, now: number): KaraokeState {
+  const mine = (e: Entry | null) => e?.userId === userId || e?.partner?.userId === userId;
+  if (!mine(s.current) && !s.queue.some(mine)) return s;
+  const solo = <T extends Entry>(e: T): T => (e.partner?.userId === userId ? { ...e, partner: null } : e);
+  const n = { ...s, v: s.v + 1, queue: s.queue.filter((q) => q.userId !== userId).map(solo), current: s.current && solo(s.current) };
+  return s.current?.userId === userId ? advance(n, now) : n;
+}
+
 // Take the open partner spot of a duet (waiting, or up now and not started yet).
 export function joinDuet(s: KaraokeState, entryId: string, p: Person): KaraokeState {
   const e = s.queue.find((q) => q.id === entryId) ?? (s.current?.id === entryId ? s.current : null);

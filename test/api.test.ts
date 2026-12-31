@@ -2252,6 +2252,32 @@ describe("room chat photos", () => {
 });
 
 describe("video mode", () => {
+  test("an empty room switches its game or karaoke off, and an open wheel round is refunded", async () => {
+    const { eq } = await import("drizzle-orm");
+    const { rooms, users, walletAccounts } = await import("../src/db/schema");
+    for (const mode of ["ludo", "pool", "draw", "mafia", "chess", "carrom", "horn", "race", "karaoke", "wheel"] as const) {
+      const { host, roomId } = await liveRoom();
+      const r = await api("POST", `/rooms/${roomId}/${mode}`, host.token, { on: true });
+      expect([mode, r.status]).toEqual([mode, 200]);
+      let before = 0;
+      const balance = async () => (await db.select().from(walletAccounts).where(eq(walletAccounts.userId, host.id)))[0]!.balance;
+      if (mode === "wheel") {
+        await setCoins(host.id, 50_000);
+        await db.execute(sql`update users set xp = 1000000 where id = ${host.id}`); // coin games open at Level 3
+        const wheel = await import("../src/services/wheel");
+        const [me] = await db.select().from(users).where(eq(users.id, host.id));
+        await wheel.openRound(me!, roomId, 100);
+        await wheel.join(me!, roomId);
+        before = await balance();
+        expect(before).toBeLessThan(50_000);
+      }
+      await api("POST", `/rooms/${roomId}/leave`, host.token);
+      const [room] = await db.select().from(rooms).where(eq(rooms.id, roomId));
+      expect([mode, !!room![mode], room!.status]).toEqual([mode, false, "LIVE"]);
+      if (mode === "wheel") expect(await balance()).toBe(50_000);
+    }
+  });
+
   test("owner/admins switch it on, pick a YouTube video and pause/resume; everyone gets it; not with Ludo", async () => {
     // YouTube's title lookup, stubbed: "privateVid1" is unavailable, anything else is a public video.
     const realFetch = globalThis.fetch;
@@ -2326,6 +2352,26 @@ describe("video mode", () => {
       const dropped = nextEvent(sc, "room:video");
       await api("POST", `/rooms/${roomId}/leave`, b.token);
       expect((await dropped).video.queue.map((x: any) => x.videoId)).toEqual(["hostVideo01"]);
+
+      // the one who was playing it leaves: the next one waiting plays; when its owner leaves too, it stops
+      const d = await joined(roomId, "vd");
+      await api("POST", `/rooms/${roomId}/admins/${d.id}`, host.token);
+      await api("PUT", `/rooms/${roomId}/video`, d.token, { videoId: "dVideo00001" });
+      const handedOn = nextEvent(sc, "room:video");
+      await api("POST", `/rooms/${roomId}/leave`, d.token);
+      expect((await handedOn).video).toMatchObject({ videoId: "hostVideo01", playing: true, queue: [] });
+      const stopped = nextEvent(sc, "room:video");
+      await api("POST", `/rooms/${roomId}/leave`, host.token);
+      expect((await stopped).video).toMatchObject({ videoId: null, playing: false });
+
+      // the last one out: video mode goes off, the room stays and can be used again
+      const { eq } = await import("drizzle-orm");
+      const { rooms } = await import("../src/db/schema");
+      await api("POST", `/rooms/${roomId}/leave`, c.token);
+      const [empty] = await db.select().from(rooms).where(eq(rooms.id, roomId));
+      expect(empty).toMatchObject({ status: "LIVE", listenerCount: 0, video: null });
+      expect((await api("POST", `/rooms/${roomId}/join`, host.token)).status).toBe(200);
+      expect((await api("POST", `/rooms/${roomId}/video`, host.token, { on: true })).body.video).toMatchObject({ videoId: null });
 
       expect((await api("POST", `/rooms/${roomId}/video`, host.token, { on: false })).body.video).toBeNull();
     } finally {

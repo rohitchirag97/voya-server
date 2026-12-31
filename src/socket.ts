@@ -31,6 +31,7 @@ import * as goat from "./services/goatDash";
 import * as horn from "./services/hornClash";
 import * as race from "./services/race";
 import * as rooms from "./services/rooms";
+import { closeEmptyRooms } from "./services/afterLeave";
 import { hiddenIdentities } from "./services/svip";
 import { maskIdentity } from "./lib/mystery";
 
@@ -97,6 +98,7 @@ export function runPresenceSweep(ms = 60_000) {
       await rooms.leaveRoom(await loadUser(userId), roomId).catch(toSafeError);
     }
     for (const k of missingSince.keys()) if (!stillMissing.has(k)) missingSince.delete(k);
+    await closeEmptyRooms();
   };
   return setInterval(() => sweep().catch(toSafeError), ms);
 }

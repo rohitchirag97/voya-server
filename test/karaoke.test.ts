@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { add, clap, dropUnseated, giftCoins, setScore, emptyState, finish, hasParts, joinDuet, leaveDuet, lrcTimes, PER_PERSON, playNext, READY_MS, remove, RuleError, SLACK_MS, started, timeout, type Entry } from "../src/lib/karaoke";
+import { add, clap, dropPerson, dropUnseated, giftCoins, setScore, emptyState, finish, hasParts, joinDuet, leaveDuet, lrcTimes, PER_PERSON, playNext, READY_MS, remove, RuleError, SLACK_MS, started, timeout, type Entry } from "../src/lib/karaoke";
 import { audioExt } from "../src/routes/posts";
 
 // Pure rules: no server, no database.
@@ -175,4 +175,14 @@ describe("solo claps, coins and the night's board", () => {
     expect(s.board!.map((r) => r.userId).sort()).toEqual(["a", "p"]);
     expect(s.board!.every((r) => r.claps === 2 && r.coins === 50)).toBe(true);
   });
+});
+
+test("someone who leaves the room takes their songs with them, sung or not", () => {
+  const e = (id: string, userId: string, partner: Entry["partner"] = null): Entry => ({ id, userId, displayName: userId, avatarUrl: null, songId: "s", title: id, artist: "", cover: null, durationMs: 1000, duet: !!partner, partner });
+  const pal = { userId: "a", displayName: "a", avatarUrl: null };
+  const s = { v: 1, queue: [e("2", "a"), e("3", "b", pal)], current: { ...e("1", "a"), startedAt: null, deadline: new Date(0).toISOString() } };
+  const n = dropPerson(s, "a", 0);
+  expect(n.current).toMatchObject({ id: "3", partner: null });
+  expect(n.queue).toEqual([]);
+  expect(dropPerson(n, "zzz", 0)).toBe(n);
 });

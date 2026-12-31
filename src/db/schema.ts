@@ -81,7 +81,7 @@ export const cosmetics = pgTable("cosmetics", {
 // duration: seconds, as the picking admin's phone measured it (0/absent = unknown). queue: up to 5 videos to play next.
 // loop: when the video ends with nothing queued, start it again (else it stops).
 export type VideoItem = { videoId: string; title: string; duration?: number; by?: string }; // by: who queued it (dropped when they leave)
-export type VideoState = { videoId: string | null; title: string | null; duration?: number; position: number; playing: boolean; at: string; queue?: VideoItem[]; loop?: boolean };
+export type VideoState = { videoId: string | null; title: string | null; duration?: number; position: number; playing: boolean; at: string; by?: string; queue?: VideoItem[]; loop?: boolean }; // by: who played it (it stops when they leave)
 
 // The Recharge Notification account: the app's system sender (coin receipts). Its phone fails E.164, so nobody can sign
 // in as it. It can't be visited, followed or found, and the app shows it with a verified tick.

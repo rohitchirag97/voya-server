@@ -4,7 +4,7 @@ import { config } from "../config";
 import { db, isUniqueViolation, type Tx } from "../db";
 import { blocks, chatMessages, cosmetics, directMessages, follows, giftTransactions, levelThresholds, roomAdmins, roomChatMutes, roomKicks, roomParticipants, rooms, roomSeats, SYSTEM_PHONE, taskClaims, users, type User } from "../db/schema";
 import { emitToRoom, io, isOnline, roomChannel, userChannel } from "../io";
-import { AppError } from "../lib/errors";
+import { AppError, toSafeError } from "../lib/errors";
 import { levelOf } from "../lib/levels";
 import { can } from "./roles";
 import { SEAT_LAYOUTS, seatPositions, type SeatCount } from "../lib/layout";
@@ -1218,19 +1218,15 @@ export async function removeFromSeat(actor: User, roomId: string, targetUserId: 
   return { unseated: true, seatIndex: result.freed };
 }
 
+// import here: the modes import this file. Never fails the leave itself.
+const afterLeave = async (roomId: string, userId: string) => (await import("./afterLeave")).afterLeave(roomId, userId).catch(toSafeError);
+
 async function markLeft(tx: Tx, roomId: string, userId: string, presence: "LEFT" | "REMOVED") {
   await tx
     .update(roomParticipants)
     .set({ presence, leftAt: new Date() })
     .where(and(eq(roomParticipants.roomId, roomId), eq(roomParticipants.userId, userId), isNull(roomParticipants.leftAt)));
   await recountListeners(tx, roomId);
-  // Videos they queued that haven't started go with them (the one playing stays). Callers hold the room lock.
-  const [{ video } = { video: null }] = await tx.select({ video: rooms.video }).from(rooms).where(eq(rooms.id, roomId));
-  if (video?.queue?.some((q) => q.by === userId)) {
-    const next = { ...video, queue: video.queue.filter((q) => q.by !== userId) };
-    await tx.update(rooms).set({ video: next }).where(eq(rooms.id, roomId));
-    emitToRoom(roomId, "room:video", { roomId, video: next }); // shortcut: sent before commit; neither caller fails after markLeft
-  }
 }
 
 // Everyone, the owner included, just leaves: rooms are permanent and stay open for anyone to join.
@@ -1274,6 +1270,7 @@ export async function leaveRoom(user: User, roomId: string) {
     io.in(userChannel(user.id)).socketsLeave(roomChannel(roomId));
     emitToRoom(roomId, "room:participant:left", { roomId, roomVersion: result.roomVersion, userId: user.id, at: new Date() });
     if (result.freed !== undefined) await broadcastSeats(roomId, result.roomVersion);
+    await afterLeave(roomId, user.id);
   }
   return { left: true };
 }
@@ -1318,6 +1315,7 @@ async function eject(roomId: string, targetUserId: string, before?: (tx: Tx, roo
   io.in(userChannel(targetUserId)).socketsLeave(roomChannel(roomId));
   emitToRoom(roomId, "room:participant:left", { roomId, roomVersion: result.roomVersion, userId: targetUserId, at: new Date() });
   if (result.freed !== undefined) await broadcastSeats(roomId, result.roomVersion);
+  await afterLeave(roomId, targetUserId);
   return result.name;
 }
 
