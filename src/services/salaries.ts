@@ -58,7 +58,8 @@ export async function salarySheet(month: string) {
         validDays: p.validDays,
         converted: line?.convertedDiamonds ?? p.converted,
         ...pay,
-        coins: pay.paidIn === "COINS" ? salaryCoins(pay.payPaise) : 0,
+        // Months paid before January 2027 gave +20%.
+        coins: pay.paidIn !== "COINS" ? 0 : line && month < "2027-01" ? Math.floor(line.payPaise * 1.2) : salaryCoins(pay.payPaise),
         paid: !!line,
       };
     })
