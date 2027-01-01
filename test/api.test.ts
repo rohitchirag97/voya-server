@@ -5905,6 +5905,34 @@ describe("support chats", () => {
 });
 
 describe("events", () => {
+  test("an event's page lists its past periods for the date slider: the repeats before it, and ended events with its title", async () => {
+    const { repeatEvents } = await import("../src/services/events");
+    const { events } = await import("../src/db/schema");
+    const u = await signup("lastres");
+    const title = `Monthly stars ${Date.now()}`;
+    const board = (id: string) => ({ page: { headerUrl: null, color: "#0e7490", description: "", rules: "" }, boards: [{ id, title: "Top", metric: "RECHARGE", game: "ALL", filters: [], size: 10, rewards: [] }], tasks: [] });
+    const add = async (startsAt: string, endsAt: string, repeat: "NONE" | "MONTHLY", published = true) =>
+      (await db.insert(events).values({ title, startsAt: new Date(startsAt), endsAt: new Date(endsAt), published, repeat, config: board("b1") as any }).returning())[0]!;
+    const day = (n: number) => new Date(Date.now() + n * 86_400_000).toISOString();
+    const page = async (id: string) => (await api("GET", `/events/${id}`, u.token)).body;
+    const old = await add(day(-31), day(-1), "MONTHLY");
+    await db.execute(sql`insert into recharges (user_id, package_id, coins, price_paise, provider, idempotency_key, created_at) values (${u.id}, 'test', 700, 700, 'DEV', ${crypto.randomUUID()}, ${day(-5)}::timestamptz)`);
+    await repeatEvents();
+    const [{ id: now }] = (await db.execute<{ id: string }>(sql`select repeated_into as id from events where id = ${old.id}`)).rows as [{ id: string }];
+    expect((await page(now)).periods.map((p: any) => p.id)).toEqual([old.id, now]);
+    expect((await page(now)).boards[0].rows).toHaveLength(0); // a fresh start
+    const last = await page(old.id);
+    expect(last).toMatchObject({ phase: "ended", periods: [{ id: old.id }] });
+    expect(last.boards[0].rows[0]).toMatchObject({ rank: 1, value: 700, userId: u.id });
+
+    // Made by hand each month: found by title; a later draft is never shown.
+    await db.execute(sql`update events set repeated_into = null, repeat = 'NONE' where title = ${title}`);
+    await add(day(-10), day(-2), "NONE", false);
+    const older = await add(day(-61), day(-31), "NONE");
+    expect((await page(now)).periods.map((p: any) => p.id)).toEqual([older.id, old.id, now]);
+    await db.execute(sql`update events set published = false where title = ${title}`);
+  });
+
   test("admins run events: live banners, leaderboards and tasks count the window, event gifts show only while live, payouts once", async () => {
     const adm = await signup("eventer");
     await db.execute(sql`update users set staff_role = 'ADMIN' where id = ${adm.id}`);

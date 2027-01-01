@@ -236,6 +236,18 @@ export const liveEvents = () =>
     .where(and(eq(events.published, true), lte(events.startsAt, sql`now()`), gt(events.endsAt, sql`now()`)))
     .orderBy(asc(events.sortOrder), desc(events.startsAt));
 
+// This event's periods for the page's date slider, oldest first, this one last: the repeating events that led to it, and
+// ended events with the same title (made by hand each time). At most the latest 24.
+async function periodsOf(e: Event) {
+  const { rows } = await db.execute<{ id: string; startsAt: string; endsAt: string }>(sql`
+    with recursive chain as (select ${e.id}::uuid as id union select p.id from events p join chain c on p.repeated_into = c.id)
+    select id, starts_at as "startsAt", ends_at as "endsAt" from events
+    where id = ${e.id} or (published and ends_at <= now() and jsonb_array_length(config->'boards') > 0
+      and (id in (select id from chain) or (title = ${e.title} and ends_at <= ${e.startsAt})))
+    order by starts_at desc limit 24`);
+  return rows.reverse();
+}
+
 // One event's page: its look, leaderboards (with my place), my task progress, and what its prize items look like.
 // Drafts: staff only.
 export async function eventPage(id: string, me: User) {
@@ -253,6 +265,7 @@ export async function eventPage(id: string, me: User) {
     tasks: await Promise.all(e.config.tasks.map((t) => taskProgress(e, t, me.id))),
     labels: await rewardLabels(e.config),
     rewardsPaid: e.paidOutAt !== null,
+    periods: await periodsOf(e),
   };
 }
 
