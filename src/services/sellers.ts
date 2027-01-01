@@ -1,9 +1,10 @@
 import { aliasedTable, and, desc, eq, gte, sql } from "drizzle-orm";
 import { db, isUniqueViolation, type Tx } from "../db";
-import { coinSellers, recharges, sellerLedger, users, walletAccounts, walletLedger, type User } from "../db/schema";
+import { coinSellers, SELLER_PAY_METHODS, recharges, sellerLedger, users, walletAccounts, walletLedger, type User } from "../db/schema";
 import { AppError, toSafeError } from "../lib/errors";
 import { levelOf } from "../lib/levels";
 import { grantBadge, revokeBadge } from "./badges";
+import { HOME_COUNTRY } from "./countries";
 import { notifyCoins } from "./dmPush";
 import { announceRecharge, sellerCostPaise, sellerPricePaise } from "./recharge";
 import { userSummary } from "./rooms";
@@ -150,6 +151,10 @@ const counterparty = aliasedTable(users, "counterparty");
 const parentUser = aliasedTable(users, "parent");
 
 // Everything the seller page shows.
+// The ways a seller can take payment in their country: a bank transfer anywhere, plus its own payment apps.
+const LOCAL_PAY: Record<string, readonly string[]> = { IN: ["upi", "phonepe", "paytm", "gpay"], PK: ["jazzcash", "easypaisa"], BD: ["bkash", "nagad"] };
+export const payOptions = (country: string | null) => SELLER_PAY_METHODS.filter((m) => m === "bank" || LOCAL_PAY[country ?? HOME_COUNTRY]?.includes(m));
+
 export async function sellerWallet(user: User) {
   const [me] = await db.select().from(coinSellers).where(and(eq(coinSellers.userId, user.id), eq(coinSellers.status, "APPROVED")));
   if (!me) throw notSeller();
@@ -177,7 +182,7 @@ export async function sellerWallet(user: User) {
     .where(eq(sellerLedger.sellerId, user.id))
     .orderBy(desc(sellerLedger.id))
     .limit(50);
-  return { balance: me.balance, payMethods: me.payMethods, isSub: !!me.parentId, parent: parent ?? null, subSellers, history };
+  return { balance: me.balance, payMethods: payOptions(user.country).filter((m) => me.payMethods.includes(m)), payOptions: payOptions(user.country), isSub: !!me.parentId, parent: parent ?? null, subSellers, history };
 }
 
 // Staff: approve (or directly appoint) a top seller, or revoke any seller. A revoked wallet keeps its balance, frozen.

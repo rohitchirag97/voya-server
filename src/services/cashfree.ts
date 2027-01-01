@@ -5,6 +5,7 @@ import { db } from "../db";
 import { users, type User } from "../db/schema";
 import { AppError } from "../lib/errors";
 import { rateLimit } from "../lib/rateLimit";
+import { HOME_COUNTRY } from "./countries";
 import { credit, PACKAGES } from "./recharge";
 
 // Coins paid by UPI or card through Cashfree (Orders API, version 2023-08-01). The app opens Cashfree's checkout for an
@@ -12,6 +13,8 @@ import { credit, PACKAGES } from "./recharge";
 // after its signed webhook or when the app comes back), for the exact package price, to the account in the order's tags.
 // Each order credits once (key "cf:<order id>").
 export const cashfreeOn = () => !!config.cashfreeAppId && !!config.cashfreeSecret;
+// Cashfree charges Indian UPI apps and cards in rupees, so it is only for people in India (no country yet = India).
+export const cashfreeFor = (user: User) => cashfreeOn() && (user.country ?? HOME_COUNTRY) === HOME_COUNTRY;
 const base = () => (config.cashfreeEnv === "production" ? "https://api.cashfree.com/pg" : "https://sandbox.cashfree.com/pg");
 const headers = () => ({ "content-type": "application/json", "x-api-version": "2023-08-01", "x-client-id": config.cashfreeAppId, "x-client-secret": config.cashfreeSecret });
 
@@ -27,6 +30,7 @@ type CfOrder = {
 // A new order for one package, its checkout limited to UPI or to cards.
 export async function createOrder(user: User, packageId: string, method: "upi" | "card") {
   if (!cashfreeOn()) throw new AppError("PAYMENTS_NOT_CONFIGURED", 503, "UPI and card payments aren't available yet");
+  if (!cashfreeFor(user)) throw new AppError("NOT_IN_COUNTRY", 403, "UPI and card payments are only for India. Use Google Play or a coin seller.");
   const pkg = PACKAGES.find((p) => p.id === packageId && p.upi);
   if (!pkg) throw new AppError("INVALID_PACKAGE", 400);
   rateLimit(`cfOrder:${user.id}`, 10, 60_000);

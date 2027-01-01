@@ -1,4 +1,4 @@
-import { and, asc, eq } from "drizzle-orm";
+import { and, asc, eq, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import { z } from "zod";
 import { db } from "../db";
@@ -7,7 +7,8 @@ import { json, requireAuth, schemas, type Env } from "../http";
 import { rateLimit } from "../lib/rateLimit";
 import { findUserByRef } from "../services/auth";
 import { offer } from "../services/roleOffers";
-import { assertCanAppoint, removeSub, sell, sellerWallet, topUpSub } from "../services/sellers";
+import { HOME_COUNTRY } from "../services/countries";
+import { assertCanAppoint, payOptions, removeSub, sell, sellerWallet, topUpSub } from "../services/sellers";
 import { userSummary } from "../services/rooms";
 import { AppError } from "../lib/errors";
 
@@ -15,15 +16,17 @@ export const coinSellerRoutes = new Hono<Env>();
 coinSellerRoutes.use("/coin-sellers", requireAuth);
 coinSellerRoutes.use("/coin-sellers/*", requireAuth);
 
-// Approved sellers, longest-serving first.
+// Approved sellers from my own country (none chosen yet = India), longest-serving first.
 coinSellerRoutes.get("/coin-sellers", async (c) => {
+  const country = c.get("user").country ?? HOME_COUNTRY;
+  const options = payOptions(country);
   const rows = await db
     .select({ ...userSummary, publicId: users.publicId, specialId: users.specialId, since: coinSellers.decidedAt, payMethods: coinSellers.payMethods })
     .from(coinSellers)
     .innerJoin(users, eq(users.id, coinSellers.userId))
-    .where(eq(coinSellers.status, "APPROVED"))
+    .where(and(eq(coinSellers.status, "APPROVED"), sql`coalesce(${users.country}, ${HOME_COUNTRY}) = ${country}`))
     .orderBy(asc(coinSellers.decidedAt));
-  return c.json({ sellers: rows });
+  return c.json({ sellers: rows.map((r) => ({ ...r, payMethods: options.filter((m) => r.payMethods.includes(m)) })) });
 });
 
 // My application, if any (status null = never applied).
@@ -40,7 +43,7 @@ coinSellerRoutes.get("/coin-sellers/me", async (c) => {
 // A seller sets the ways they take payment (shown on the sellers list).
 coinSellerRoutes.put("/coin-sellers/me/pay-methods", async (c) => {
   const { methods } = await json(c, z.object({ methods: z.array(z.enum(SELLER_PAY_METHODS)).max(SELLER_PAY_METHODS.length) }));
-  const payMethods = SELLER_PAY_METHODS.filter((m) => methods.includes(m)); // fixed order, no repeats
+  const payMethods = payOptions(c.get("user").country).filter((m) => methods.includes(m)); // their country's only, fixed order, no repeats
   const [row] = await db
     .update(coinSellers)
     .set({ payMethods })

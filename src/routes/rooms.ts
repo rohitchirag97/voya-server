@@ -417,8 +417,11 @@ roomRoutes.post("/wallet/recharge", async (c) => {
   const { packageId } = await json(c, z.object({ packageId: z.string().min(1).max(64) }));
   return c.json(await recharge.recharge(c.get("user"), packageId, c.req.header("Idempotency-Key")));
 });
-// Ways to pay in the app besides Google Play (which the app checks itself): UPI and cards, through Cashfree.
-roomRoutes.get("/wallet/methods", (c) => c.json({ upi: cashfree.cashfreeOn(), card: cashfree.cashfreeOn() }));
+// Ways to pay in the app besides Google Play (which the app checks itself): UPI and cards, through Cashfree (India only).
+roomRoutes.get("/wallet/methods", (c) => {
+  const on = cashfree.cashfreeFor(c.get("user"));
+  return c.json({ upi: on, card: on });
+});
 roomRoutes.post("/wallet/recharge/cashfree", async (c) => {
   const b = await json(c, z.object({ packageId: z.string().min(1).max(64), method: z.enum(["upi", "card"]) }));
   return c.json(await cashfree.createOrder(c.get("user"), b.packageId, b.method));

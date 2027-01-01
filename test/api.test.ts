@@ -2090,6 +2090,28 @@ describe("coin sellers", () => {
     expect(list.find((s: any) => s.userId === a.id).payMethods).toEqual(["upi", "bank"]);
     expect((await api("GET", "/coin-sellers/wallet", a.token)).body.payMethods).toEqual(["upi", "bank"]);
   });
+
+  test("each country sees only its own sellers and payment apps, and UPI and cards are only for India", async () => {
+    const [pkSeller, pkBuyer, inBuyer] = [await signup("pksel"), await signup("pkbuy"), await signup("inbuy")];
+    for (const u of [pkSeller, pkBuyer]) await db.execute(sql`update users set country = 'PK' where id = ${u.id}`);
+    await decideCoinSeller(pkSeller.id, true);
+    // India's apps are dropped for a seller in Pakistan.
+    expect((await api("PUT", "/coin-sellers/me/pay-methods", pkSeller.token, { methods: ["upi", "easypaisa", "jazzcash", "bkash", "bank"] })).body.payMethods).toEqual(["jazzcash", "easypaisa", "bank"]);
+    expect((await api("GET", "/coin-sellers/wallet", pkSeller.token)).body.payOptions).toEqual(["jazzcash", "easypaisa", "bank"]);
+    const sees = async (who: { token: string }) => (await api("GET", "/coin-sellers", who.token)).body.sellers.some((s: any) => s.userId === pkSeller.id);
+    expect(await sees(pkBuyer)).toBe(true);
+    expect(await sees(inBuyer)).toBe(false);
+
+    const saved = { cashfreeAppId: config.cashfreeAppId, cashfreeSecret: config.cashfreeSecret };
+    Object.assign(config, { cashfreeAppId: "test-app", cashfreeSecret: "test-secret" });
+    try {
+      expect((await api("GET", "/wallet/methods", inBuyer.token)).body).toEqual({ upi: true, card: true });
+      expect((await api("GET", "/wallet/methods", pkBuyer.token)).body).toEqual({ upi: false, card: false });
+      expect((await api("POST", "/wallet/recharge/cashfree", pkBuyer.token, { packageId: "coins_2000", method: "upi" })).body.error.code).toBe("NOT_IN_COUNTRY");
+    } finally {
+      Object.assign(config, saved);
+    }
+  });
 });
 
 describe("staff console and seller wallets", () => {
