@@ -780,6 +780,7 @@ export const sellerLedger = pgTable(
     sellerId: uuid("seller_id").notNull().references(() => users.id),
     kind: text("kind").notNull(),
     amount: integer("amount").notNull(),
+    pricePaise: integer("price_paise"), // MINT: what the seller pays us; null before 2027 (₹8.50 per 1,000 coins)
     counterpartyId: uuid("counterparty_id").references(() => users.id),
     actorId: uuid("actor_id").notNull().references(() => users.id),
     // Set on the sending side of a request so a double-submitted form moves coins once.

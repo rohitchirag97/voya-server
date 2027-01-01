@@ -12,6 +12,7 @@ import { resetRateLimits } from "../src/lib/rateLimit";
 import { generateToken04 } from "../src/lib/zegoToken";
 import { grantBadge } from "../src/services/badges";
 import { setOfficialId, setSpecialId } from "../src/services/specialIds";
+import { sellerCostPaise } from "../src/services/recharge";
 import { decideCoinSeller } from "../src/services/sellers";
 import { levelInfo, levelOf, loadLevels, maxLevel, xpToReach } from "../src/lib/levels";
 import { maskHidden, tierFor } from "../src/services/svip";
@@ -2240,7 +2241,7 @@ describe("staff console and seller wallets", () => {
     expect(await badgeIds(seller.id, buyer.token)).toContain("coin_seller");
 
     const k = key();
-    expect((await api("POST", `/admin/coin-sellers/${seller.id}/mint`, adm.token, { amount: 1000, idempotencyKey: k })).body).toEqual({ balance: 1000, rupees: 8.5 }); // the seller pays ₹8.50 upfront
+    expect((await api("POST", `/admin/coin-sellers/${seller.id}/mint`, adm.token, { amount: 1000, idempotencyKey: k })).body).toEqual({ balance: 1000, rupees: 9.66 }); // ₹1 = 103.5 coins, paid upfront
     expect((await api("POST", `/admin/coin-sellers/${seller.id}/mint`, adm.token, { amount: 1000, idempotencyKey: k })).body.error.code).toBe("DUPLICATE_REQUEST");
     expect((await api("POST", `/admin/coin-sellers/${buyer.id}/mint`, adm.token, { amount: 5, idempotencyKey: key() })).body.error.code).toBe("NOT_A_SELLER");
     expect((await api("POST", `/admin/coin-sellers/${seller.id}/mint`, seller.token, { amount: 5, idempotencyKey: key() })).status).toBe(403);
@@ -2257,7 +2258,7 @@ describe("staff console and seller wallets", () => {
     expect((await api("GET", "/me", buyer.token)).body.level.xp).toBe(300); // 1 XP per coin bought
     // ...and counts toward SVIP like an app recharge.
     const { rows: svipRows } = await db.execute<{ coins: number; paise: number }>(sql`select sum(coins)::int as coins, sum(price_paise)::int as paise from recharges where user_id = ${buyer.id}`);
-    expect(svipRows[0]).toEqual({ coins: 300, paise: 300 }); // ₹3 at ₹1 = 100 coins
+    expect(svipRows[0]).toEqual({ coins: 300, paise: 333 }); // ₹1 = 90 coins
     // Admin > Purchases names the seller who sold them.
     const sellerPublicId = (await api("GET", "/me", seller.token)).body.publicId;
     const owner = await signup("sellowner");
@@ -7335,6 +7336,23 @@ describe("referrals", () => {
 });
 
 describe("analytics", () => {
+  test("seller payments: each top-up counts at the price stored on it, older ones at the old price", async () => {
+    expect([1000, 19_35_450, 50_48_999, 50_49_000].map(sellerCostPaise)).toEqual([966, 18_700_00, 46_750_00, 46_750_00]); // the $200 and $500 packs
+    const adm = await signup("selrev");
+    await db.execute(sql`update users set staff_role = null where staff_role = 'OWNER'`);
+    await db.execute(sql`update users set staff_role = 'OWNER' where id = ${adm.id}`);
+    await decideCoinSeller(adm.id, true);
+    const revenue = async () => (await api("GET", "/admin/analytics", adm.token)).body.seller30d as number;
+    const before = await revenue();
+    await api("POST", `/admin/coin-sellers/${adm.id}/mint`, adm.token, { amount: 50_49_000, idempotencyKey: crypto.randomUUID() });
+    expect((await revenue()) - before).toBeCloseTo(46_750, 2);
+    await db.transaction(async (tx) => {
+      await tx.execute(sql`update coin_sellers set balance = balance + 1000 where user_id = ${adm.id}`);
+      await tx.execute(sql`insert into seller_ledger (seller_id, kind, amount, actor_id) values (${adm.id}, 'MINT', 1000, ${adm.id})`);
+    });
+    expect((await revenue()) - before).toBeCloseTo(46_758.5, 2);
+  });
+
   test("LAUNCH_AT: sign-ups before launch don't count, the daily chart starts at launch", async () => {
     const adm = await signup("anadm");
     await db.execute(sql`update users set staff_role = null where staff_role = 'OWNER'`);

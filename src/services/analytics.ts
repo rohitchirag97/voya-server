@@ -2,14 +2,13 @@ import { sql } from "drizzle-orm";
 import { config } from "../config";
 import { db } from "../db";
 import { io } from "../io";
-import { sellerCostPaise } from "./recharge";
 
 // The admin Analytics page: headline numbers plus the last 30 India days, day by day. Deleted accounts don't count as
 // users. "Active" in the daily series = joined a room that day (lastSeenAt only keeps the latest visit, so it can't
 // make history); the today / 7 / 30 day totals use lastSeenAt, which also counts people who only opened the app.
 // Money is what we received, in rupees: Google Play buyers' payments (GOOGLE, before Google's fee), and coin sellers'
-// upfront payments for minted coins (seller_ledger MINT at the seller price). Sellers' own sales are their money.
-// shortcut: mints are valued at today's seller discount; store the price on each mint if the discount ever changes.
+// upfront payments for minted coins (seller_ledger MINT at the price stored on it). Sellers' own sales are their money.
+// Mints from before prices were stored cost ₹8.50 per 1,000 coins.
 // GOOGLE_TEST and DEV recharges are test purchases and left out.
 const TZ = "Asia/Kolkata";
 const DAYS = 30;
@@ -21,9 +20,8 @@ export async function analytics() {
   // "date - n" both have several readings), which failed the daily query.
   const tz = sql.raw(`'${TZ}'`);
   const last = sql.raw(String(DAYS - 1));
-  const perCoin = sql.raw(String(sellerCostPaise(1_000_000) / 1_000_000 / 100)); // ₹ per minted coin
   const minted = (lo: ReturnType<typeof sql>, hi?: ReturnType<typeof sql>) =>
-    sql`(select coalesce(sum(amount), 0) * ${perCoin} from seller_ledger where kind = 'MINT' and created_at >= ${lo}${hi ? sql` and created_at < ${hi}` : sql``})::float8`;
+    sql`(select coalesce(sum(coalesce(price_paise, amount * 0.85)), 0) / 100.0 from seller_ledger where kind = 'MINT' and created_at >= ${lo}${hi ? sql` and created_at < ${hi}` : sql``})::float8`;
   // Launch (LAUNCH_AT): free-period sign-ups and visits don't count; windows start at launch at the earliest.
   const launch = config.launchAt ? sql.raw(`'${config.launchAt.toISOString()}'::timestamptz`) : sql.raw(`'-infinity'::timestamptz`);
   const start = (n: number) => sql`greatest((date_trunc('day', now() at time zone ${tz}) - ${sql.raw(`interval '${n} days'`)}) at time zone ${tz}, ${launch})`;

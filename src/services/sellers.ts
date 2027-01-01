@@ -45,14 +45,15 @@ const credit = (tx: Tx, sellerId: string, amount: number) =>
 // Staff top-up of any approved seller's wallet (top or sub), after the seller paid upfront (rupees: what to collect).
 export const mint = (actor: User, sellerId: string, amount: number, key: string) =>
   once(async (tx) => {
-    await tx.insert(sellerLedger).values({ sellerId, kind: "MINT", amount, actorId: actor.id, idempotencyKey: key });
+    const pricePaise = sellerCostPaise(amount);
+    await tx.insert(sellerLedger).values({ sellerId, kind: "MINT", amount, pricePaise, actorId: actor.id, idempotencyKey: key });
     const [row] = await tx
       .update(coinSellers)
       .set({ balance: sql`${coinSellers.balance} + ${amount}` })
       .where(and(eq(coinSellers.userId, sellerId), eq(coinSellers.status, "APPROVED")))
       .returning({ balance: coinSellers.balance });
     if (!row) throw new AppError("NOT_A_SELLER", 404, "That user is not an approved coin seller");
-    return { balance: row.balance, rupees: sellerCostPaise(amount) / 100 };
+    return { balance: row.balance, rupees: pricePaise / 100 };
   });
 
 // Seller wallet -> any user's main wallet, the seller's own included. Same perks as an app recharge (level points, SVIP).

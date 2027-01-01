@@ -1331,6 +1331,13 @@
       "when": 1798778324334,
       "tag": "0189_notice_page",
       "breakpoints": true
+    },
+    {
+      "idx": 190,
+      "version": "7",
+      "when": 1798787340563,
+      "tag": "0190_seller_mint_price",
+      "breakpoints": true
     }
   ]
 }

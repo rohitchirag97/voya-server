@@ -10,12 +10,12 @@ import * as googlePlay from "./googlePlay";
 import { giveSvipId } from "./items";
 import { announceToAllRooms, monthCoinsOf, SVIP_PERKS, tierFor } from "./svip";
 
-// A coin's value is ₹0.01 (₹1 = 100 coins): what coin sellers sell at, and what salaries and diamonds are worth.
+// A coin's value is ₹0.01 (₹1 = 100 coins): what salaries and diamonds are worth.
 export const PAISE_PER_COIN = 1;
-// Sellers pay VoyaLive upfront for the coins staff mint them, at 15% off: ₹8.50 per 1,000. That payment is our revenue;
-// what they later sell for is theirs.
-export const SELLER_DISCOUNT = 0.15;
-export const sellerCostPaise = (coins: number) => Math.round(coins * PAISE_PER_COIN * (1 - SELLER_DISCOUNT));
+// Sellers pay VoyaLive upfront for the coins staff mint them: 103.5 coins per ₹1, or 108 when one payment buys at least
+// the $500 pack (₹46,750 = 50,49,000 coins); slightly fewer coins never cost more than that pack. That payment is our revenue; what they later sell for is theirs.
+const SELLER_BIG_PACK = 50_49_000;
+export const sellerCostPaise = (coins: number) => Math.round(coins >= SELLER_BIG_PACK ? (coins * 100) / 108 : Math.min((coins * 100) / 103.5, 46_750_00));
 // Buying in the app (Google Play, UPI, cards) costs more, so sellers have a margin: ₹1 = 80 coins (₹10 = 800), no bonus coins.
 export const APP_COINS_PER_RUPEE = 80;
 // Coin packages (price in paise). Each coin bought also earns 1 level point (XP). Each way to pay has its own amounts:
@@ -50,8 +50,8 @@ export async function packagesFor(user: User) {
   return open ? PACKAGES.map((p) => ({ ...p, bonus: bonusFor(p) })) : PACKAGES;
 }
 
-// Coins bought from a seller count as a recharge at the user's price: same level points and SVIP.
-export const sellerPricePaise = (coins: number) => coins * PAISE_PER_COIN;
+// Coins bought from a seller count as a recharge at the user's price (₹1 = 90 coins): same level points and SVIP.
+export const sellerPricePaise = (coins: number) => Math.round((coins * 100) / 90);
 
 const balanceOf = async (userId: string) =>
   (await db.select({ b: walletAccounts.balance }).from(walletAccounts).where(eq(walletAccounts.userId, userId)))[0]?.b ?? 0;
