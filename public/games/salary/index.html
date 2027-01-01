@@ -1,0 +1,307 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<meta name="theme-color" content="#04141f" />
+<meta name="description" content="VoyaLive host salaries from January 2027: every audio level, as cash or coins." />
+<title>Host salaries, January 2027 | VoyaLive</title>
+<link rel="preload" href="bodoni.woff2" as="font" type="font/woff2" crossorigin />
+<style>
+/* Hallmark · v2.0.0 · theme: custom (New Year and ice, by request) · genre: atmospheric · shape: single offer, try it, full sheet · signature: a snowflake whose tips burst into firework sparks · job: check my salary */
+/* Opened from a home banner: a notice whose page is "salary" (routes/notices.ts). The app floats a round back button over
+   the top left and the page runs up under the status bar, so the hero keeps its top 110px clear. Every number comes from
+   /v1/salary-policy; only the "before" column is fixed, from the sheet that ended in December 2026. */
+@font-face { font-family: "Bodoni Moda"; src: url(bodoni.woff2) format("woff2"); font-weight: 500 700; font-display: swap; }
+@font-face { font-family: "Plus Jakarta Sans"; src: url(jakarta.woff2) format("woff2"); font-weight: 400 800; font-display: swap; }
+:root {
+  --night: #04141f; --night-2: #0a2c3d; --aurora: #1c7f86; --snow: #f4fbfd; --frost: #b9dce7;
+  --ice: #e3f1f6; --ice-2: #cfe6ee; --sheet: #f9fdfe; --crest: #fbfeff; --line: #bcd8e2; --ink: #07283a; --soft: #3f6272;
+  --gold: #f6cf7a; --gold-deep: #7d5410;
+  --display: "Bodoni Moda", "Times New Roman", serif;
+  --body: "Plus Jakarta Sans", system-ui, Roboto, sans-serif;
+  --cut: "opsz" 11; /* the sturdy small-size drawing: the large one's hairlines vanish on a phone */
+  --pad: 20px;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; overflow-x: clip; }
+html { background: var(--night); scroll-behavior: smooth; -webkit-text-size-adjust: 100%; }
+body { font: 400 16px/1.55 var(--body); color: var(--ink); background: var(--ice); }
+h1, h2, p, ul { margin: 0; }
+h1, h2 { font-family: var(--display); font-weight: 600; letter-spacing: -0.01em; font-variation-settings: var(--cut); text-wrap: balance; overflow-wrap: break-word; min-width: 0; }
+h2 { font-size: 34px; line-height: 1.1; }
+button, .cta { font: inherit; -webkit-tap-highlight-color: transparent; }
+:focus-visible { outline: 3px solid var(--aurora); outline-offset: 3px; }
+.wrap { width: 100%; max-width: 620px; margin: 0 auto; padding: 0 var(--pad); }
+
+/* Hero */
+.hero { position: relative; isolation: isolate; display: flex; align-items: flex-end; min-height: min(92svh, 780px); padding: 112px 0 92px; color: var(--snow); overflow: clip;
+  background: radial-gradient(90% 46% at 78% 24%, color-mix(in srgb, var(--aurora) 62%, transparent), transparent 72%), linear-gradient(var(--night), var(--night-2) 78%, var(--aurora) 135%); }
+.hero canvas { position: absolute; inset: 0; width: 100%; height: 100%; z-index: -1; }
+.hero::before { content: ""; position: absolute; inset: 34% 0 0; z-index: -1; background: linear-gradient(transparent, color-mix(in srgb, var(--night-2) 88%, transparent) 42%, transparent); }
+.hero :focus-visible { outline-color: var(--snow); }
+.hero h1 { font-size: clamp(46px, 13.6vw, 76px); line-height: 0.98; text-shadow: 0 2px 24px var(--night); }
+.hero p { margin: 16px 0 28px; max-width: 30ch; font-size: 18px; line-height: 1.45; text-shadow: 0 1px 14px var(--night); }
+.cta { display: inline-flex; align-items: center; min-height: 54px; padding: 0 28px; border-radius: 14px; background: var(--gold); color: var(--night); font-weight: 750; text-decoration: none; transition: transform 0.15s, background-color 0.15s; }
+.cta:hover { background: color-mix(in srgb, var(--gold) 82%, var(--crest)); }
+.cta:active { transform: translateY(1px) scale(0.985); }
+
+/* The ice shelf the page stands on: two broken edges, the far one darker. */
+.shelf { position: relative; margin-top: -44px; z-index: 1; }
+.shelf::before, .shelf::after { content: ""; position: absolute; left: 0; right: 0; height: 64px; }
+.shelf::before { top: -22px; background: var(--frost); opacity: 0.55; clip-path: polygon(0 44%, 9% 22%, 17% 50%, 29% 12%, 38% 40%, 52% 20%, 63% 52%, 74% 8%, 85% 42%, 94% 18%, 100% 36%, 100% 100%, 0 100%); }
+.shelf::after { top: 0; background: linear-gradient(var(--crest), var(--ice)); clip-path: polygon(0 30%, 12% 62%, 21% 18%, 34% 52%, 47% 26%, 58% 66%, 70% 30%, 80% 56%, 91% 14%, 100% 48%, 100% 100%, 0 100%); }
+main { position: relative; display: grid; gap: 68px; padding: 84px 0 76px; background: linear-gradient(transparent 63px, var(--ice) 63px, var(--ice-2)); }
+main > * { min-width: 0; }
+
+/* Try it */
+.pay { margin: 20px 0 2px; font: 600 clamp(64px, 19vw, 104px) / 1 var(--display); font-variation-settings: var(--cut); letter-spacing: -0.035em; font-variant-numeric: lining-nums tabular-nums; }
+.was { color: var(--gold-deep); font-weight: 700; }
+.pick { display: grid; grid-template-columns: 52px minmax(0, 1fr) 52px; align-items: center; gap: 12px; margin: 28px 0 8px; }
+.step { width: 52px; height: 52px; border: 1.5px solid var(--line); border-radius: 14px; background: var(--sheet); color: var(--ink); font-size: 26px; line-height: 1; cursor: pointer; transition: transform 0.15s, background-color 0.15s; }
+.step:hover { background: var(--crest); } .step:active { transform: scale(0.95); } .step:disabled { background: var(--ice-2); color: var(--frost); border-color: var(--ice-2); cursor: not-allowed; }
+input[type="range"] { -webkit-appearance: none; appearance: none; width: 100%; height: 52px; margin: 0; background: none; cursor: pointer; }
+input[type="range"]::-webkit-slider-runnable-track { height: 10px; border-radius: 5px; background: linear-gradient(90deg, var(--aurora) var(--at, 30%), var(--line) var(--at, 30%)); }
+input[type="range"]::-webkit-slider-thumb { -webkit-appearance: none; width: 34px; height: 34px; margin-top: -12px; border-radius: 50%; border: 3px solid var(--aurora); background: var(--crest); box-shadow: 0 4px 12px color-mix(in srgb, var(--ink) 30%, transparent); }
+input[type="range"]::-moz-range-track { height: 10px; border-radius: 5px; background: var(--line); }
+input[type="range"]::-moz-range-progress { height: 10px; border-radius: 5px; background: var(--aurora); }
+input[type="range"]::-moz-range-thumb { width: 28px; height: 28px; border-radius: 50%; border: 3px solid var(--aurora); background: var(--crest); }
+.level { text-align: center; font-weight: 700; }
+dl { margin: 24px 0 0; }
+dl div { display: flex; justify-content: space-between; gap: 16px; padding: 12px 0; border-top: 1px solid var(--line); }
+dt { color: var(--soft); } dd { margin: 0; font-weight: 750; text-align: right; font-variant-numeric: tabular-nums; }
+.note { margin-top: 16px; color: var(--soft); font-size: 15px; }
+
+/* What else changed */
+.also { list-style: none; margin-top: 24px; padding: 0; display: grid; gap: 28px; }
+.also li { display: grid; grid-template-columns: 92px minmax(0, 1fr); gap: 16px; align-items: start; }
+.also b { font: 600 40px/1 var(--display); font-variation-settings: var(--cut); letter-spacing: -0.03em; font-variant-numeric: lining-nums; }
+.also strong { display: block; } .also span { color: var(--soft); }
+
+/* The sheet */
+.seg { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; margin: 20px 0 16px; padding: 4px; border-radius: 14px; background: var(--line); }
+.seg button { min-height: 46px; border: 0; border-radius: 10px; background: none; color: var(--ink); font-size: 15px; font-weight: 650; cursor: pointer; }
+.seg button:hover { background: color-mix(in srgb, var(--crest) 35%, transparent); }
+.seg button[aria-pressed="true"] { background: var(--sheet); box-shadow: 0 2px 8px color-mix(in srgb, var(--ink) 16%, transparent); }
+.ice { padding: 4px 16px; border-radius: 18px; background: var(--sheet); box-shadow: inset 0 1px 0 var(--crest), 0 18px 40px -26px var(--ink); }
+table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+th { padding: 12px 0; text-align: right; font-size: 14px; font-weight: 600; color: var(--soft); }
+td { padding: 12px 0; text-align: right; border-top: 1px solid var(--ice-2); }
+th:first-child, td:first-child { text-align: left; }
+td:first-child { font: 600 20px/1 var(--display); font-variation-settings: var(--cut); font-variant-numeric: lining-nums; }
+td:last-child { font-weight: 750; }
+tr.on td { background: color-mix(in srgb, var(--gold) 30%, transparent); }
+tr.on td:first-child { box-shadow: -16px 0 0 color-mix(in srgb, var(--gold) 30%, transparent); } tr.on td:last-child { box-shadow: 16px 0 0 color-mix(in srgb, var(--gold) 30%, transparent); }
+
+.rules { margin-top: 20px; padding-left: 20px; display: grid; gap: 12px; } .rules li::marker { color: var(--aurora); }
+.fail { padding: 20px; border-radius: 14px; background: var(--sheet); } .fail button { display: block; margin-top: 12px; border: 0; cursor: pointer; }
+[hidden] { display: none !important; }
+
+footer { padding: 60px 0 calc(64px + env(safe-area-inset-bottom)); background: linear-gradient(var(--night-2), var(--night)); color: var(--snow); }
+footer h2 { font-size: clamp(38px, 11vw, 56px); color: var(--gold); } footer p { margin-top: 12px; color: var(--frost); }
+@media (min-width: 760px) { .hero { min-height: 680px; } .hero h1 { font-size: 88px; } }
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } * { transition: none !important; } }
+</style>
+</head>
+<body>
+<header class="hero">
+  <canvas id="sky" aria-hidden="true"></canvas>
+  <div class="wrap">
+    <h1>New year, higher salaries</h1>
+    <p>Every audio host level pays more from January 2027.</p>
+    <a class="cta" href="#try">See my salary</a>
+  </div>
+</header>
+
+<div class="shelf">
+<main>
+  <section class="wrap" id="try" aria-labelledby="try-h">
+    <h2 id="try-h">Slide to your level</h2>
+    <div id="live" hidden>
+      <p class="pay" id="pay" aria-live="polite"></p>
+      <p class="was" id="was"></p>
+      <div class="pick">
+        <button class="step" id="less" type="button" aria-label="One level down">−</button>
+        <input id="lv" type="range" min="1" max="30" value="10" aria-label="Host level" />
+        <button class="step" id="more" type="button" aria-label="One level up">+</button>
+      </div>
+      <p class="level" id="level"></p>
+      <dl>
+        <div><dt>Diamonds to reach it</dt><dd id="dia"></dd></div>
+        <div><dt>Gift coins you receive</dt><dd id="gift"></dd></div>
+        <div><dt>Mic time</dt><dd id="mic"></dd></div>
+        <div><dt>Or take it as coins</dt><dd id="coin"></dd></div>
+      </dl>
+    </div>
+    <div class="fail" id="fail" hidden>The salary sheet didn’t load. Check your internet and try again.<button class="cta" type="button" onclick="location.reload()">Try again</button></div>
+    <noscript><p class="note">Turn on JavaScript to see the sheet here, or open voyalive.tech/salary.</p></noscript>
+  </section>
+
+  <section class="wrap" aria-labelledby="also-h">
+    <h2 id="also-h">Also from January</h2>
+    <ul class="also">
+      <li><b data-pct="agencyShare">10%</b><div><strong>For agency owners</strong><span>Of every host’s salary, paid by VoyaLive. This is the same as before.</span></div></li>
+      <li><b data-pct="coinBonus">10%</b><div><strong>Extra when you take coins</strong><span>Choose coins over cash in the app. It was 20% until December.</span></div></li>
+      <li><b>10%</b><div><strong>For room owners</strong><span>Of gifts sent in your room from 4 January, paid as diamonds every Monday. It was 15%.</span></div></li>
+    </ul>
+  </section>
+
+  <section class="wrap" id="sheet" aria-labelledby="sheet-h" hidden>
+    <h2 id="sheet-h">All 30 levels</h2>
+    <div class="seg" role="group" aria-label="Show">
+      <button type="button" data-show="cash" aria-pressed="true">Cash</button>
+      <button type="button" data-show="coins" aria-pressed="false">Coins</button>
+      <button type="button" data-show="agency" aria-pressed="false">Agency</button>
+    </div>
+    <div class="ice"><table>
+      <thead><tr><th scope="col">Level</th><th scope="col">Diamonds a month</th><th scope="col" id="col">Salary</th></tr></thead>
+      <tbody id="rows"></tbody>
+    </table></div>
+    <p class="note">This sheet is for hosts of audio agencies.</p>
+  </section>
+
+  <section class="wrap" aria-labelledby="rules-h">
+    <h2 id="rules-h">How it’s counted</h2>
+    <ul class="rules">
+      <li>The month runs from the 1st to the last day, India time.</li>
+      <li>You’re paid for the highest level you reach. Diamonds above it don’t add more.</li>
+      <li id="r-mic">Level 1 needs 30 mic hours. Higher levels need only diamonds.</li>
+      <li>Diamonds you convert to coins early are taken off your salary.</li>
+      <li id="r-min">Cash goes to your balance in the app, ready to withdraw.</li>
+    </ul>
+  </section>
+</main>
+</div>
+
+<footer><div class="wrap"><h2>Happy New Year 2027</h2><p>Thank you for every song, story and late night. Team VoyaLive</p></div></footer>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const num = (n) => Math.round(n).toLocaleString("en-IN");
+
+fetch("/v1/salary-policy").then((r) => (r.ok ? r.json() : Promise.reject(r.status))).then((p) => {
+  const usd = (rupees) => ((rupees * 100) / (p.coinsPerDollar || 9350)).toLocaleString("en-US", { style: "currency", currency: "USD" });
+  const before = (l) => Math.round(l.diamonds * 0.00525); // the sheet until December 2026
+  const coins = (l) => Math.floor((l.salary / p.rupeesPerCoin) * (1 + p.coinBonus) + 1e-6);
+  const view = { cash: ["Salary", (l) => usd(l.salary)], coins: ["As coins", (l) => num(coins(l))], agency: ["Owner earns", (l) => usd(l.salary * p.agencyShare)] };
+  let show = "cash";
+  const input = $("lv");
+  input.max = p.levels.length;
+
+  const rows = () => {
+    $("col").textContent = view[show][0];
+    $("rows").innerHTML = p.levels.map((l) => `<tr data-l="${l.level}"${l.level === +input.value ? ' class="on"' : ""}><td>${l.level}</td><td>${num(l.diamonds)}</td><td>${view[show][1](l)}</td></tr>`).join("");
+  };
+  const pick = () => {
+    const l = p.levels[input.value - 1];
+    $("pay").textContent = usd(l.salary);
+    $("was").textContent = `Was ${usd(before(l))} in December`;
+    $("level").textContent = `Level ${l.level}`;
+    $("dia").textContent = num(l.diamonds);
+    $("gift").textContent = num(Math.ceil((l.diamonds * 100) / p.diamondSharePercent));
+    $("mic").textContent = l.hours ? `${l.hours} hours` : "Not needed";
+    $("coin").textContent = `${num(coins(l))} coins`;
+    input.setAttribute("aria-valuetext", `Level ${l.level}, ${usd(l.salary)}`);
+    input.style.setProperty("--at", ((l.level - 1) / (p.levels.length - 1)) * 100 + "%");
+    $("less").disabled = l.level === 1;
+    $("more").disabled = l.level === p.levels.length;
+    for (const tr of $("rows").children) tr.classList.toggle("on", +tr.dataset.l === l.level);
+  };
+  const move = (by) => () => { input.value = +input.value + by; pick(); };
+  input.oninput = pick;
+  $("less").onclick = move(-1);
+  $("more").onclick = move(1);
+  for (const b of document.querySelectorAll("[data-show]")) b.onclick = () => {
+    show = b.dataset.show;
+    for (const x of document.querySelectorAll("[data-show]")) x.setAttribute("aria-pressed", x === b);
+    rows();
+  };
+  for (const b of document.querySelectorAll("[data-pct]")) b.textContent = Math.round(p[b.dataset.pct] * 100) + "%";
+  $("r-min").textContent = `Cash goes to your balance in the app. You can withdraw from ${usd(p.minWithdrawalRupees)}.`;
+  rows();
+  pick();
+  $("live").hidden = $("sheet").hidden = false;
+}).catch(() => { $("fail").hidden = false; });
+
+// The sky: one big snowflake grown branch by branch, its tips bursting into gold sparks like a firework, and falling
+// snow. The flake is drawn once to its own canvas; only the snow moves after that, and nothing runs off screen.
+(() => {
+  const cv = $("sky"), c = cv.getContext("2d");
+  const css = getComputedStyle(document.documentElement);
+  const SNOW = css.getPropertyValue("--snow").trim(), FROST = css.getPropertyValue("--frost").trim(), GOLD = css.getPropertyValue("--gold").trim();
+  const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const dpr = Math.min(devicePixelRatio || 1, 2);
+  let seed = 2027;
+  const rnd = () => ((seed = (seed * 16807) % 2147483647) - 1) / 2147483646;
+  let W, H, flake, R, flakes, start = 0, raf = 0, seen = true;
+
+  function drawFlake() {
+    flake = document.createElement("canvas");
+    flake.width = flake.height = R * 2 * dpr;
+    const f = flake.getContext("2d");
+    f.scale(dpr, dpr); f.translate(R, R); f.lineCap = "round";
+    seed = 2027;
+    const lines = [], sparks = [], arm = R * 0.66;
+    const grow = (x, y, a, len, w, depth) => {
+      const ex = x + Math.cos(a) * len, ey = y + Math.sin(a) * len;
+      lines.push([x, y, ex, ey, w]);
+      if (!depth) return;
+      const n = depth === 2 ? 6 : 3;
+      for (let i = 1; i <= n; i++) {
+        const t = i / (n + 0.6), side = len * (depth === 2 ? 0.4 * Math.sin(Math.PI * Math.min(1, t * 0.94)) ** 1.4 + 0.05 : 0.3 * (1 - t * 0.6));
+        for (const s of [-1, 1]) grow(x + (ex - x) * t, y + (ey - y) * t, a + (s * Math.PI) / 3, side, w * 0.58, depth - 1);
+      }
+    };
+    grow(0, 0, 0, arm, R * 0.014, 2);
+    for (let i = 0; i < 46; i++) sparks.push([arm * (1.02 + rnd() * 0.46), (rnd() - 0.5) * 0.98, 0.5 + rnd() * 1.5, rnd()]);
+    for (let k = 0; k < 6; k++) {
+      f.save(); f.rotate((k * Math.PI) / 3 + Math.PI / 6);
+      f.strokeStyle = FROST; f.shadowColor = FROST; f.shadowBlur = R * 0.05 * dpr;
+      for (const [x, y, ex, ey, w] of lines) { f.lineWidth = Math.max(0.5, w); f.globalAlpha = 0.85; f.beginPath(); f.moveTo(x, y); f.lineTo(ex, ey); f.stroke(); }
+      f.shadowBlur = 0; f.strokeStyle = SNOW; f.globalAlpha = 0.9;
+      for (const [x, y, ex, ey, w] of lines) { f.lineWidth = Math.max(0.3, w * 0.35); f.beginPath(); f.moveTo(x, y); f.lineTo(ex, ey); f.stroke(); }
+      f.shadowColor = GOLD; f.shadowBlur = 6 * dpr; f.fillStyle = f.strokeStyle = GOLD;
+      for (const [d, a, r, o] of sparks) {
+        const x = Math.cos(a) * d, y = Math.sin(a) * d;
+        f.globalAlpha = 0.35 + o * 0.65;
+        f.beginPath(); f.arc(x, y, r, 0, 7); f.fill();
+        f.globalAlpha *= 0.5; f.lineWidth = r * 0.7; f.beginPath(); f.moveTo(x, y); f.lineTo(x - Math.cos(a) * r * 11, y - Math.sin(a) * r * 11); f.stroke();
+      }
+      f.restore();
+    }
+  }
+  function size() {
+    const w = cv.clientWidth, h = cv.clientHeight;
+    if (w === W && h === H) return;
+    W = w; H = h; cv.width = W * dpr; cv.height = H * dpr;
+    R = W > 700 ? Math.min(W * 0.36, H * 0.56) : Math.min(W * 0.66, H * 0.4);
+    drawFlake();
+    flakes = Array.from({ length: Math.min(90, Math.round(W / 7)) }, () => ({ x: rnd() * W, y: rnd() * H, r: 0.6 + rnd() ** 3 * 3.4, s: rnd() * 6.28 }));
+    if (still) frame(1e6);
+  }
+  function frame(t) {
+    start ||= t;
+    const age = still ? 9 : (t - start) / 1000, k = 1 - (1 - Math.min(1, age / 1.9)) ** 3;
+    c.setTransform(dpr, 0, 0, dpr, 0, 0); c.clearRect(0, 0, W, H);
+    const cx = W * (W > 700 ? 0.74 : 0.6), cy = W > 700 ? H * 0.44 : Math.min(R * 0.86, H * 0.3);
+    c.save(); c.translate(cx, cy); c.beginPath(); c.arc(0, 0, R * 1.02 * k, 0, 7); c.clip(); c.rotate(still ? 0 : age * 0.012);
+    c.drawImage(flake, -R, -R, R * 2, R * 2); c.restore();
+    c.fillStyle = SNOW;
+    for (const f of flakes) {
+      f.y += f.r * 0.22; f.x += Math.sin(age * 0.7 + f.s) * 0.22;
+      if (f.y > H + 5) { f.y = -5; f.x = rnd() * W; }
+      c.globalAlpha = 0.3 + Math.min(0.55, f.r * 0.16); c.beginPath(); c.arc(f.x, f.y, f.r, 0, 7); c.fill();
+    }
+    c.globalAlpha = 1;
+    raf = !still && seen && !document.hidden ? requestAnimationFrame(frame) : 0;
+  }
+  const wake = () => { if (!still && !raf) raf = requestAnimationFrame(frame); };
+  size();
+  addEventListener("resize", size);
+  document.addEventListener("visibilitychange", wake);
+  new IntersectionObserver(([e]) => { seen = e.isIntersecting; if (seen) wake(); }).observe(cv);
+  wake();
+})();
+</script>
+</body>
+</html>

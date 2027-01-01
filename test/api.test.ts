@@ -577,6 +577,28 @@ describe("svip privacy perks", () => {
   });
 });
 
+describe("Notices with a designed page", () => {
+  test("its banner goes out as an event (every app opens that as a web page), sent on to the page; the inbox keeps the text", async () => {
+    const adm = await signup("npadm");
+    await db.execute(sql`update users set staff_role = 'ADMIN' where id = ${adm.id}`);
+    const base = { body: "Full text", color: "#08C9D9", startsAt: new Date(Date.now() - 60_000), endsAt: new Date(Date.now() + 3_600_000), published: true, inInbox: true, inCarousel: true, sortOrder: 0 };
+    const paged = (await api("POST", "/admin/notices", adm.token, { ...base, title: "New salaries", page: "salary" })).body;
+    const plain = (await api("POST", "/admin/notices", adm.token, { ...base, title: "Plain", page: null })).body;
+    expect((await api("POST", "/admin/notices", adm.token, { ...base, title: "Bad", page: "https://evil.example" })).status).toBe(400);
+    const ids = (l: any[]) => l.map((x) => x.id);
+    expect(ids((await api("GET", "/notices", adm.token)).body.notices)).toEqual([plain.id]);
+    const events = (await api("GET", "/events", adm.token)).body.events;
+    expect(events.find((e: any) => e.id === paged.id)).toMatchObject({ title: "New salaries", bannerHome: true, bannerRoom: false, homeTab: "BOTH" });
+    expect(ids(events)).not.toContain(plain.id);
+    expect(ids((await api("GET", "/notices/inbox", adm.token)).body.notices)).toEqual(expect.arrayContaining([paged.id, plain.id]));
+    const { app } = await import("../src/app");
+    const go = await app.request(`/games/event/?id=${paged.id}`);
+    expect([go.status, go.headers.get("location")]).toEqual([302, "/games/salary/"]);
+    expect((await app.request(`/games/event/?id=${plain.id}`)).status).toBe(200); // the event page itself
+    expect((await app.request("/games/salary/")).status).toBe(200);
+  });
+});
+
 describe("room notices and layout", () => {
   test("no 'left' notice; admin changes are told only to that user", async () => {
     const { host, roomId } = await liveRoom();

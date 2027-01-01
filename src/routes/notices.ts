@@ -1,10 +1,11 @@
 import { Hono } from "hono";
 import { z } from "zod";
-import { and, asc, desc, eq, gt, isNull, lte, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, isNotNull, isNull, lte, or, sql } from "drizzle-orm";
 import { json, requireAuth, schemas, type Env } from "../http";
 import { db } from "../db";
 import { notices, users } from "../db/schema";
 import { AppError } from "../lib/errors";
+import { NOTICE_PAGES, type NoticePage } from "../lib/noticePages";
 import { saveEventImage } from "../services/events";
 import { requirePerm } from "../services/roles";
 
@@ -20,10 +21,22 @@ const card = { id: notices.id, title: notices.title, imageUrl: notices.imageUrl,
 const started = and(eq(notices.published, true), lte(notices.startsAt, sql`now()`));
 const forEveryone = isNull(notices.userId); // personal messages (a gift receipt) only go to their user's inbox
 
-// Carousel: live now, unless it's an inbox-only notice.
+// Carousel: live now, unless it's an inbox-only notice. A notice with a designed page goes out with the events instead
+// (pageBanners): every app version opens an event's banner as a web page, but a notice's as plain text.
+const inCarouselNow = and(started, forEveryone, eq(notices.inCarousel, true), gt(notices.endsAt, sql`now()`));
 noticeRoutes.get("/notices", async (c) =>
-  c.json({ notices: await db.select(card).from(notices).where(and(started, forEveryone, eq(notices.inCarousel, true), gt(notices.endsAt, sql`now()`))).orderBy(asc(notices.sortOrder), desc(notices.startsAt)) }),
+  c.json({ notices: await db.select(card).from(notices).where(and(inCarouselNow, isNull(notices.page))).orderBy(asc(notices.sortOrder), desc(notices.startsAt)) }),
 );
+export const pageBanners = async () =>
+  (await db.select(card).from(notices).where(and(inCarouselNow, isNotNull(notices.page))).orderBy(asc(notices.sortOrder), desc(notices.startsAt))).map((n) => ({
+    id: n.id, title: n.title, bannerUrl: n.imageUrl, roomBannerUrl: null, bannerHome: true, bannerRoom: false, homeTab: n.homeTab, endsAt: n.endsAt, color: n.color,
+  }));
+// The app opens /games/event/?id=<id> for those banners: where a notice's id leads, or null for a real event.
+export async function noticePagePath(id: string | undefined) {
+  if (!schemas.uuid.safeParse(id).success) return null;
+  const [n] = await db.select({ page: notices.page }).from(notices).where(eq(notices.id, id!));
+  return n?.page ? NOTICE_PAGES[n.page] : null;
+}
 
 // Inbox tile: every started inbox notice, newest first, and how many came since I last looked.
 noticeRoutes.get("/notices/inbox", async (c) => {
@@ -46,7 +59,7 @@ noticeRoutes.get("/notices/:id", async (c) => {
   const [n] = await db.select().from(notices).where(eq(notices.id, schemas.uuid.parse(c.req.param("id"))));
   const me = c.get("user");
   if (!n || ((!n.published || n.startsAt > new Date() || (n.userId && n.userId !== me.id)) && !me.staffRole)) throw new AppError("NOT_FOUND", 404, "No such notice");
-  return c.json({ id: n.id, title: n.title, body: n.body, imageUrl: n.imageUrl, color: n.color, startsAt: n.startsAt });
+  return c.json({ id: n.id, title: n.title, body: n.body, imageUrl: n.imageUrl, page: n.page, color: n.color, startsAt: n.startsAt });
 });
 
 // ---------- admin ----------
@@ -54,6 +67,7 @@ noticeRoutes.get("/notices/:id", async (c) => {
 const fields = z.object({
   title: z.string().trim().min(1).max(80),
   body: z.string().max(4000),
+  page: z.enum(Object.keys(NOTICE_PAGES) as [NoticePage]).nullish(),
   color: z.string().regex(/^#[0-9a-fA-F]{6}$/, "Colour as #RRGGBB"),
   startsAt: z.coerce.date(),
   endsAt: z.coerce.date(),

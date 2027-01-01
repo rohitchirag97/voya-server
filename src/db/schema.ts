@@ -7,6 +7,7 @@ import type { KaraokeState } from "../lib/karaoke";
 import type { ChessState } from "../lib/chess";
 import type { WheelState } from "../lib/wheel";
 import type { CarromState } from "../lib/carrom";
+import type { NoticePage } from "../lib/noticePages";
 import {
   bigint,
   bigserial,
@@ -1506,6 +1507,7 @@ export const notices = pgTable(
     title: text("title").notNull(),
     body: text("body").notNull().default(""),
     imageUrl: text("image_url"), // games/events/<file>; none: the app draws the slide
+    page: text("page").$type<NoticePage>(), // its home banner opens this designed page (lib/noticePages.ts) instead of the text
     color: text("color").notNull().default("#08C9D9"),
     startsAt: ts("starts_at").notNull(),
     endsAt: ts("ends_at").notNull(),

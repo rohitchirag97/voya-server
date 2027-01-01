@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { GIFT_FILES_DIR } from "./services/giftAdmin";
 import { EVENT_FILES_DIR } from "./services/events";
 import { eventRoutes } from "./routes/events";
-import { noticeRoutes } from "./routes/notices";
+import { noticePagePath, noticeRoutes } from "./routes/notices";
 import { itemRoutes } from "./routes/items";
 import { svipRoutes } from "./routes/svip";
 import { mallRoutes } from "./routes/mall";
@@ -125,6 +125,11 @@ app.get("/games/:dir{gifts|events|items}/:name", async (c) => {
   if (!UPLOAD_NAME.test(name) || !(await f.exists())) return c.notFound();
   const type = { png: "image/png", jpg: "image/jpeg", webp: "image/webp", svga: "application/octet-stream" }[name.split(".").pop()!]!;
   return new Response(f, { headers: { "content-type": type, "cache-control": "public, max-age=31536000, immutable" } });
+});
+// A notice whose banner opens a designed page comes in as an event (routes/notices.ts): send it on to that page.
+app.get("/games/event/", async (c, next) => {
+  const to = await noticePagePath(c.req.query("id"));
+  return to ? c.redirect(to) : next();
 });
 app.use(
   "/games/*",

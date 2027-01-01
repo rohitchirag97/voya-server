@@ -6,6 +6,7 @@ import { events, giftCategories } from "../db/schema";
 import { eq } from "drizzle-orm";
 import { AppError } from "../lib/errors";
 import * as ev from "../services/events";
+import { pageBanners } from "./notices";
 import { requirePerm } from "../services/roles";
 import { giftOptions, listItems } from "../services/items";
 import { TOP_TIER } from "../services/svip";
@@ -18,7 +19,7 @@ eventRoutes.use("/admin/events", requireAuth, requirePerm("events.manage"));
 eventRoutes.use("/admin/events/*", requireAuth, requirePerm("events.manage"));
 eventRoutes.use("/admin/event-options", requireAuth, requirePerm("events.manage"));
 
-eventRoutes.get("/events", async (c) => c.json({ events: await ev.liveEvents() }));
+eventRoutes.get("/events", async (c) => c.json({ events: [...(await pageBanners()), ...(await ev.liveEvents())] }));
 eventRoutes.get("/events/:id", async (c) => c.json(await ev.eventPage(schemas.uuid.parse(c.req.param("id")), c.get("user"))));
 
 // ---------- admin ----------

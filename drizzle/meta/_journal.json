@@ -1324,6 +1324,13 @@
       "when": 1798776773577,
       "tag": "0188_host_month_rewards",
       "breakpoints": true
+    },
+    {
+      "idx": 189,
+      "version": "7",
+      "when": 1798778324334,
+      "tag": "0189_notice_page",
+      "breakpoints": true
     }
   ]
 }
