@@ -84,13 +84,13 @@ export async function salarySheet(month: string) {
   return { month, over: await isOver(month), run: run ?? null, hosts, owners: ownerLines, team: teamOut, agencyMinHosts: AGENCY_MIN_HOSTS };
 }
 
-// The month's team commission: for each agency, the gift price of every diamond its hosts earned (diamonds are
+// The month's team commission: for each agency, the gift price of every diamond its hosts earned from gifts (diamonds are
 // DIAMOND_SHARE_PERCENT of the coins, 1 coin = 1 paise), and the first approved BD, Admin and Super Admin above its owner.
-// shortcut: host pools also hold room-reward diamonds, so those count as gifts here; split them out if that matters.
+// Room rewards don't count.
 async function teamLines(month: string) {
   const { rows } = await db.execute<{ agency_id: string; owner_id: string; earned: number }>(sql`
-    select h.agency_id, a.owner_id, sum(h.earned)::float8 as earned from ${hostMonths} h join ${agencies} a on a.id = h.agency_id
-    where h.month = ${day1(month)} group by h.agency_id, a.owner_id having sum(h.earned) > 0`);
+    select h.agency_id, a.owner_id, sum(h.earned - h.rewards)::float8 as earned from ${hostMonths} h join ${agencies} a on a.id = h.agency_id
+    where h.month = ${day1(month)} group by h.agency_id, a.owner_id having sum(h.earned - h.rewards) > 0`);
   if (!rows.length) return [];
   const tree = new Map((await db.select({ userId: teamMembers.userId, role: teamMembers.role, parentId: teamMembers.parentId }).from(teamMembers).where(eq(teamMembers.status, "APPROVED"))).map((m) => [m.userId, m]));
   const out: { kind: keyof typeof TEAM_SHARES; userId: string; agencyId: string; giftPaise: number; payPaise: number }[] = [];
@@ -125,7 +125,7 @@ export async function teamMonth(user: User) {
   const kids = new Map<string, typeof all>();
   for (const a of all) if (a.parentId) kids.set(a.parentId, [...(kids.get(a.parentId) ?? []), a]);
   const { rows } = await db.execute<{ owner_id: string; earned: number; hosts: number }>(sql`
-    select a.owner_id, sum(h.earned)::float8 as earned, count(*) filter (where h.earned > 0)::int as hosts
+    select a.owner_id, sum(h.earned - h.rewards)::float8 as earned, count(*) filter (where h.earned > 0)::int as hosts
     from ${hostMonths} h join ${agencies} a on a.id = h.agency_id where h.month = ${day1(month)} group by a.owner_id`);
   const own = new Map(rows.map((r) => [r.owner_id, { paise: Math.round((Number(r.earned) * 100) / DIAMOND_SHARE_PERCENT), hosts: r.hosts }]));
   // Depth-first from me: each member's revenue is their own agency's plus everyone's under them.

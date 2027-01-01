@@ -1232,6 +1232,7 @@ export const hostMonths = pgTable(
     month: date("month").notNull(), // first day of the India month, e.g. 2026-10-01
     earned: bigint("earned", { mode: "number" }).notNull().default(0),
     converted: bigint("converted", { mode: "number" }).notNull().default(0),
+    rewards: bigint("rewards", { mode: "number" }).notNull().default(0), // the part of earned that is room rewards: counts for the salary, not for team commission (from January 2027)
     settledAt: ts("settled_at"),
   },
   (t) => [primaryKey({ columns: [t.userId, t.agencyId, t.month] }), check("host_month_converted", sql`${t.converted} <= ${t.earned}`)],

@@ -5190,6 +5190,7 @@ describe("Salaries and withdrawals", () => {
     // Last month: h earned 60,000 (Level 2, cash), converted 10,000 early; small earned 20,000 with 32 h (Level 1), takes coins.
     await db.execute(sql`insert into host_months (user_id, agency_id, month, earned, converted) values
       (${h.id}, ${agencyId}, ${month + "-01"}, 60000, 10000), (${small.id}, ${agencyId}, ${month + "-01"}, 20000, 0)`);
+    const { creditDiamonds } = await import("../src/services/diamonds");
     expect((await api("PUT", "/agencies/me/salary-payout", small.token, { inCoins: true })).body.salaryInCoins).toBe(true);
     for (const [u, days] of [[h.id, 11], [small.id, 17]] as const)
       for (let d = 1; d < days; d++)
@@ -5210,6 +5211,10 @@ describe("Salaries and withdrawals", () => {
     expect(live.members.map((x: any) => [x.userId, x.depth, x.revenueRupees])).toEqual([[ad.id, 0, 100], [bd.id, 1, 100], [owner.id, 2, 100]]);
     expect((await api("GET", "/team/month", bd.token)).body).toMatchObject({ revenueRupees: 100, commissionRupees: 2 });
     expect((await api("GET", "/team/month", owner.token)).body.error.code).toBe("NOT_TEAM_LEAD");
+    // A room reward goes into the host's salary pool, but isn't a gift: no commission on it.
+    await db.transaction((tx) => creditDiamonds(tx, h.id, 7000, "ROOM_REWARD", "ROOM", "test"));
+    expect((await api("GET", "/wallet/diamonds", h.token)).body.pool).toBe(64000); // 50,000 left of last month + 7,000 + 7,000
+    expect((await api("GET", "/team/month", bd.token)).body).toMatchObject({ revenueRupees: 100, commissionRupees: 2 });
     await db.execute(sql`delete from host_months where user_id = ${h.id} and month = date_trunc('month', now() at time zone 'Asia/Kolkata')::date`);
 
     const sheet = (await api("GET", `/admin/salaries/${month}`, adm.token)).body;

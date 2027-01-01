@@ -47,10 +47,11 @@ export async function creditDiamonds(tx: Tx, userId: string, amount: number, ent
     .where(and(eq(agencyHosts.userId, userId), sql`${agencyHosts.status} in ('ACTIVE', 'LEAVING')`, eq(agencies.kind, source)))
     .union(tx.select({ agencyId: agencies.id }).from(agencies).where(and(eq(agencies.ownerId, userId), sql`${agencies.status} <> 'CLOSED'`, eq(agencies.kind, source))));
   if (host) {
+    const rewards = entryType === "ROOM_REWARD" ? amount : 0;
     await tx
       .insert(hostMonths)
-      .values({ userId, agencyId: host.agencyId, month: sql`${currentMonth}`, earned: amount })
-      .onConflictDoUpdate({ target: [hostMonths.userId, hostMonths.agencyId, hostMonths.month], set: { earned: sql`${hostMonths.earned} + ${amount}` } });
+      .values({ userId, agencyId: host.agencyId, month: sql`${currentMonth}`, earned: amount, rewards })
+      .onConflictDoUpdate({ target: [hostMonths.userId, hostMonths.agencyId, hostMonths.month], set: { earned: sql`${hostMonths.earned} + ${amount}`, rewards: sql`${hostMonths.rewards} + ${rewards}` } });
   } else {
     await tx
       .insert(diamondAccounts)

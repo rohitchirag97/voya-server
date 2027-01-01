@@ -1317,6 +1317,13 @@
       "when": 1798735758284,
       "tag": "0187_lucky_gift_indexes",
       "breakpoints": true
+    },
+    {
+      "idx": 188,
+      "version": "7",
+      "when": 1798776773577,
+      "tag": "0188_host_month_rewards",
+      "breakpoints": true
     }
   ]
 }
