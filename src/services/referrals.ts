@@ -1,7 +1,7 @@
-import { and, count, desc, eq, isNull, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, gt, isNull, lte, sql } from "drizzle-orm";
 import { z } from "zod";
 import { db, isUniqueViolation, type Tx } from "../db";
-import { appSettings, joinBonuses, referrals, users, walletAccounts, walletLedger, type User } from "../db/schema";
+import { appSettings, events, joinBonuses, referrals, users, walletAccounts, walletLedger, type User } from "../db/schema";
 import { AppError } from "../lib/errors";
 import { config } from "../config";
 import { userSummary } from "./rooms";
@@ -151,13 +151,13 @@ export async function claim(tx: Tx, invitee: User, inviter: User, rawDevice: str
 
 // My invite page: my code, what each side gets, and the friends who joined with it.
 // The invite message. *bold* and _italic_ are WhatsApp formatting (shown as plain text elsewhere, still reads fine).
-function shareText(name: string | null, code: string, coins: number, link: string) {
+function shareText(name: string | null, code: string, coins: number, event: { title: string } | null, link: string) {
   return [
     `🎉 *${name ? `${name} invited you` : "You're invited"} to VoyaLive!*`,
     "",
     "Live voice rooms, games and new friends, all in one app.",
     "",
-    ...(coins > 0 ? [`🎁 *Get ${coins.toLocaleString("en-IN")} free coins* when you join with my invite.`, ""] : []),
+    ...(coins > 0 ? [`🎁 *Get ${coins.toLocaleString("en-IN")} free coins* when you join with my invite.`, ""] : event ? [`🎁 *${event.title}* is on now. See the rewards on the event page in the app.`, ""] : ["🎁 A new invite event is coming soon, with rewards to win.", ""]),
     `👉 Install here: ${link}`,
     "",
     `🔑 Invite code: *${code}*`,
@@ -165,10 +165,22 @@ function shareText(name: string | null, code: string, coins: number, link: strin
   ].join("\n");
 }
 
+// The live event that ranks or rewards inviting friends, if there is one.
+async function inviteEvent() {
+  const [e] = await db
+    .select({ id: events.id, title: events.title })
+    .from(events)
+    .where(and(eq(events.published, true), lte(events.startsAt, sql`now()`), gt(events.endsAt, sql`now()`), sql`jsonb_path_exists(${events.config}, '$.**.metric ? (@ == "REFERRALS")')`))
+    .orderBy(asc(events.sortOrder), desc(events.startsAt))
+    .limit(1);
+  return e ?? null;
+}
+
 export async function mine(user: User) {
   const s = await getSettings();
   const code = await codeFor(user);
-  const [[t], friends] = await Promise.all([
+  const [event, [t], friends] = await Promise.all([
+    inviteEvent(),
     db
       .select({ joined: count(), counted: sql<number>`count(*) filter (where ${referrals.counted})::int`, earned: sql<number>`coalesce(sum(${referrals.inviterCoins}), 0)::float8` })
       .from(referrals)
@@ -187,13 +199,14 @@ export async function mine(user: User) {
   const link = `${store}${store.includes("?") ? "&" : "?"}referrer=${encodeURIComponent(`invite=${code}`)}`;
   return {
     enabled: s.enabled,
+    event, // null: the app says a new one is coming
     code,
     inviteeCoins: s.inviteeCoins,
     inviterCoins: s.inviterCoins,
     joined: t?.joined ?? 0,
     counted: t?.counted ?? 0,
     earned: Number(t?.earned ?? 0),
-    shareText: shareText(user.displayName, code, s.inviteeCoins, link),
+    shareText: shareText(user.displayName, code, s.inviteeCoins, event, link),
     friends,
   };
 }
