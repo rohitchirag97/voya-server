@@ -154,7 +154,7 @@ footer h2 { font-size: clamp(38px, 11vw, 56px); color: var(--gold); } footer p {
       <button type="button" data-show="agency" aria-pressed="false">Agency</button>
     </div>
     <div class="ice"><table>
-      <thead><tr><th scope="col">Level</th><th scope="col">Diamonds a month</th><th scope="col" id="col">Salary</th></tr></thead>
+      <thead><tr><th scope="col">Level</th><th scope="col">Diamonds a month</th><th scope="col">Mic hours</th><th scope="col" id="col">Salary</th></tr></thead>
       <tbody id="rows"></tbody>
     </table></div>
     <p class="note">This sheet is for hosts of audio agencies.</p>
@@ -165,7 +165,10 @@ footer h2 { font-size: clamp(38px, 11vw, 56px); color: var(--gold); } footer p {
     <ul class="rules">
       <li>The month runs from the 1st to the last day, India time.</li>
       <li>You’re paid for the highest level you reach. Diamonds above it don’t add more.</li>
-      <li id="r-mic">Level 1 needs 30 mic hours. Higher levels need only diamonds.</li>
+      <li id="r-mic">Levels 1 to 8 also need mic hours. Lower levels need more.</li>
+      <li id="r-stay">Stay on a seat at least 20 minutes for it to count. Take a seat as often as you like.</li>
+      <li id="r-day">A day counts when your stays add up to 1 hour. Up to 2 hours count each day.</li>
+      <li>If you miss your level’s mic hours, a lower level won’t pay either, because it needs more hours.</li>
       <li>Diamonds you convert to coins early are taken off your salary.</li>
       <li id="r-min">Cash goes to your balance in the app, ready to withdraw.</li>
     </ul>
@@ -190,7 +193,7 @@ fetch("/v1/salary-policy").then((r) => (r.ok ? r.json() : Promise.reject(r.statu
 
   const rows = () => {
     $("col").textContent = view[show][0];
-    $("rows").innerHTML = p.levels.map((l) => `<tr data-l="${l.level}"${l.level === +input.value ? ' class="on"' : ""}><td>${l.level}</td><td>${num(l.diamonds)}</td><td>${view[show][1](l)}</td></tr>`).join("");
+    $("rows").innerHTML = p.levels.map((l) => `<tr data-l="${l.level}"${l.level === +input.value ? ' class="on"' : ""}><td>${l.level}</td><td>${num(l.diamonds)}</td><td>${l.hours || "None"}</td><td>${view[show][1](l)}</td></tr>`).join("");
   };
   const pick = () => {
     const l = p.levels[input.value - 1];
@@ -218,6 +221,10 @@ fetch("/v1/salary-policy").then((r) => (r.ok ? r.json() : Promise.reject(r.statu
   };
   for (const b of document.querySelectorAll("[data-pct]")) b.textContent = Math.round(p[b.dataset.pct] * 100) + "%";
   $("r-min").textContent = `Cash goes to your balance in the app. You can withdraw from ${usd(p.minWithdrawalRupees)}.`;
+  const mic = p.levels.filter((l) => l.hours), hrs = (m) => `${m / 60} hour${m === 60 ? "" : "s"}`;
+  $("r-mic").textContent = `Levels 1 to ${mic.length} also need mic hours: ${mic[0].hours} at level 1, down to ${mic.at(-1).hours} at level ${mic.length}. From level ${mic.length + 1}, only diamonds count.`;
+  $("r-stay").textContent = `Stay on a seat at least ${p.mic.minSessionMinutes} minutes for it to count. Take a seat as often as you like.`;
+  $("r-day").textContent = `A day counts when your stays add up to ${hrs(p.mic.minMinutesPerDay)}. Up to ${hrs(p.mic.maxMinutesPerDay)} count each day.`;
   rows();
   pick();
   $("live").hidden = $("sheet").hidden = false;

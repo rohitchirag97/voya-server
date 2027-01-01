@@ -12,12 +12,14 @@ export const TEAM_SHARES = { BD: 0.02, ADMIN: 0.01, SUPER_ADMIN: 0.01 } as const
 export const COIN_BONUS = 0.1; // a host who takes their salary as coins gets 10% more (20% until January 2027)
 export const AGENCY_MIN_HOSTS = 10; // hosts at level 1+ an agency should have each month (flagged to staff, not enforced)
 
-export const MIC = { minSessionMinutes: 10, maxMinutesPerDay: 120 }; // shorter stretches don't count; each India day caps at 2 h
+// Audio mic time since January 2027: shorter stays on a seat don't count, an India day whose stays add up to less than an
+// hour counts as nothing, and a day caps at 2 h.
+export const MIC = { minSessionMinutes: 20, minMinutesPerDay: 60, maxMinutesPerDay: 120 };
 
-// [diamonds, mic hours, host salary in ₹]
+// [diamonds, mic hours, host salary in ₹]. Hours fall as the level rises, so missing a level's hours misses every lower one too.
 const TARGETS: [number, number, number][] = [
-  [15_000, 30, 105], [43_000, 0, 305], [74_000, 0, 530], [120_000, 0, 805], [170_000, 0, 1_140], [220_000, 0, 1_410],
-  [300_000, 0, 1_930], [450_000, 0, 2_890], [590_000, 0, 3_790], [730_000, 0, 4_690], [880_000, 0, 5_280], [1_100_000, 0, 6_600],
+  [15_000, 30, 105], [43_000, 26, 305], [74_000, 22, 530], [120_000, 18, 805], [170_000, 15, 1_140], [220_000, 12, 1_410],
+  [300_000, 8, 1_930], [450_000, 5, 2_890], [590_000, 0, 3_790], [730_000, 0, 4_690], [880_000, 0, 5_280], [1_100_000, 0, 6_600],
   [1_300_000, 0, 7_800], [1_400_000, 0, 8_400], [1_700_000, 0, 10_200], [2_200_000, 0, 13_200], [2_900_000, 0, 17_400], [3_600_000, 0, 20_600],
   [4_300_000, 0, 24_600], [5_700_000, 0, 32_600], [7_100_000, 0, 40_600], [8_500_000, 0, 48_600], [9_900_000, 0, 56_600], [11_000_000, 0, 62_900],
   [13_000_000, 0, 74_300], [14_000_000, 0, 80_000], [22_000_000, 0, 119_400], [29_000_000, 0, 157_400], [44_000_000, 0, 238_900], [52_000_000, 0, 282_300],
@@ -32,6 +34,7 @@ export const LEVELS = TARGETS.map(([diamonds, hours, salary], i) => ({ level: i 
 export type Sheet = "AUDIO" | "LIVE";
 export const LIVE_RUPEES_PER_DIAMOND = 0.0084;
 export const LIVE_VALID_DAY_MINUTES = 60;
+export const LIVE_MIN_SESSION_MINUTES = 10;
 const liveActivity = (l: number): [number, number] => ([[40, 20], [30, 15], [20, 10], [10, 5]][l - 1] ?? [0, 0]) as [number, number];
 export const LIVE_LEVELS = Array.from({ length: 20 }, (_, i) => {
   const diamonds = Math.round((Math.round((8000 * 1.3 ** i) / 100) * 100) / 0.008);
@@ -59,7 +62,9 @@ export const levelTable = () => ({
 export function standing(diamonds: number, micMinutes: number, sheet: Sheet = "AUDIO", validDays = 0) {
   const table = sheet === "LIVE" ? LIVE_LEVELS : LEVELS.map((l) => ({ ...l, days: 0 }));
   const level = table.findLast((l) => diamonds >= l.diamonds && micMinutes >= l.hours * 60 && validDays >= l.days) ?? null;
-  const next = table.find((l) => l.level === (level?.level ?? 0) + 1) ?? null;
+  // With the diamonds for a higher level but not its hours, that level is the nearest target: lower ones need more hours.
+  const byDiamonds = table.findLast((l) => diamonds >= l.diamonds)?.level ?? 0;
+  const next = table.find((l) => l.level === Math.max((level?.level ?? 0) + 1, byDiamonds)) ?? null;
   const salary = level?.salary ?? 0;
   return {
     sheet,

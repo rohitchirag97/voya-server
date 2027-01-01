@@ -1,7 +1,7 @@
 import { sql, type SQL } from "drizzle-orm";
 import { db } from "../db";
 import { agencies, agencyHosts, hostMonths, micSessions, roomParticipants, rooms, roomSeats } from "../db/schema";
-import { LIVE_VALID_DAY_MINUTES, MIC, standing } from "../lib/salaryLevels";
+import { LIVE_MIN_SESSION_MINUTES, LIVE_VALID_DAY_MINUTES, MIC, standing } from "../lib/salaryLevels";
 
 // ---------- mic time ----------
 
@@ -38,23 +38,26 @@ const IST = sql.raw(`'Asia/Kolkata'`);
 // First day of the current India month, as a date ('2026-10-01').
 export const currentMonth = sql<string>`date_trunc('month', now() at time zone ${IST})::date`;
 
-// Counted mic minutes per (host, agency) in the India month starting `month` (a date): sessions of 10+ minutes, split
-// at India midnight, each day capped at 2 hours. live: only time on a live stream's seats, no daily cap, and the days
-// with an hour or more counted as valid days.
+// Counted mic minutes per (host, agency) in the India month starting `month` (a date): sessions of 20+ minutes, split
+// at India midnight, a day under an hour counts as nothing and is capped at 2 hours. live: only time on a live stream's
+// seats, sessions of 10+ minutes, no daily minimum or cap, and the days with an hour or more counted as valid days.
 async function micMinutes(month: SQL, scope: SQL, live = false) {
+  // Seats are sampled once a minute, so 20 minutes on a seat is recorded as 19: audio gives each session that minute back.
+  const end = live ? sql`m.last_at` : sql`(m.last_at + interval '1 minute')`;
+  const total = sql`sum(greatest(minutes, 0))`;
   const { rows } = await db.execute<{ user_id: string; agency_id: string; minutes: number; days: number }>(sql`
     with b as (select (${month})::timestamp at time zone ${IST} as s, ((${month})::timestamp + interval '1 month') at time zone ${IST} as e),
     pieces as (
       select m.user_id, m.agency_id, d.day,
-        extract(epoch from least(m.last_at, (d.day + interval '1 day') at time zone ${IST}, b.e)
+        extract(epoch from least(${end}, (d.day + interval '1 day') at time zone ${IST}, b.e)
                          - greatest(m.started_at, d.day at time zone ${IST}, b.s)) / 60 as minutes
       from ${micSessions} m cross join b
-      cross join lateral generate_series((m.started_at at time zone ${IST})::date, (m.last_at at time zone ${IST})::date, interval '1 day') as d(day)
+      cross join lateral generate_series((m.started_at at time zone ${IST})::date, (${end} at time zone ${IST})::date, interval '1 day') as d(day)
       where m.last_at > b.s and m.started_at < b.e and m.agency_id is not null
-        and m.last_at - m.started_at >= ${`${MIC.minSessionMinutes} minutes`}::interval and ${scope}
+        and round(extract(epoch from ${end} - m.started_at) / 60) >= ${live ? LIVE_MIN_SESSION_MINUTES : MIC.minSessionMinutes} and ${scope}
         and ${live ? sql`exists (select 1 from ${rooms} r where r.id = m.room_id and r.kind = 'LIVE')` : sql`true`}
     ), days as (
-      select user_id, agency_id, ${live ? sql`sum(greatest(minutes, 0))` : sql`least(sum(greatest(minutes, 0)), ${MIC.maxMinutesPerDay})`} as minutes from pieces group by user_id, agency_id, day
+      select user_id, agency_id, ${live ? total : sql`case when round(${total}) >= ${MIC.minMinutesPerDay} then least(round(${total}), ${MIC.maxMinutesPerDay}) else 0 end`} as minutes from pieces group by user_id, agency_id, day
     )
     select user_id, agency_id, floor(sum(minutes))::int as minutes, count(*) filter (where minutes >= ${LIVE_VALID_DAY_MINUTES})::int as days
     from days group by user_id, agency_id`);

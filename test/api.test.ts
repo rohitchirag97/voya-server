@@ -5102,7 +5102,7 @@ describe("Agencies", () => {
 });
 
 describe("Host month: mic time, diamonds and level", () => {
-  test("seat time is sampled; 10-min minimum, 2 h a day, split at midnight; diamonds since joining; level and owner bonus", async () => {
+  test("seat time is sampled; 20-min stays, 1 to 2 h a day, split at midnight; diamonds since joining; level and owner bonus", async () => {
     const { sampleMicTime } = await import("../src/services/hostMonth");
     const [adm, owner, h] = [await signup("hmadm"), await signup("hmown"), await signup("hmhost")];
     await db.execute(sql`update users set staff_role = 'ADMIN' where id = ${adm.id}`);
@@ -5127,9 +5127,12 @@ describe("Host month: mic time, diamonds and level", () => {
       db.execute(sql`insert into mic_sessions (user_id, room_id, agency_id, started_at, last_at) values (${h.id}, ${roomId}, ${agencyId}, ${at(from)}, ${at(to)})`);
     await session("1 day 10:00", "1 day 10:05"); // 5 minutes: too short
     await session("1 day 12:00", "1 day 15:00"); // 3 h, capped to 2 h for the day
-    await session("2 days 23:30", "3 days 00:40"); // 30 + 40 minutes across midnight
+    await session("2 days 23:30", "3 days 00:40"); // 30 + 41 minutes across midnight: neither day has an hour
     for (let d = 4; d < 16; d++) await session(`${d} days 18:00`, `${d} days 20:30`); // 12 days × 2 h (capped)
-    // 120 + 70 + 12 × 120 = 1630 minutes ≈ 27 h
+    for (const hr of [10, 13, 16]) await session(`16 days ${hr}:00`, `16 days ${hr}:19`); // three 20-minute stays (sampled as 19) = 1 h
+    for (const hr of [10, 13]) await session(`17 days ${hr}:00`, `17 days ${hr}:19`); // only two: the day doesn't count
+    for (const hr of [10, 12, 14, 16]) await session(`18 days ${hr}:00`, `18 days ${hr}:15`); // an hour, but in stays under 20 minutes
+    // 120 + 12 × 120 + 60 = 1620 minutes = 27 h
 
     const thisMonth = sql`date_trunc('month', now() at time zone 'Asia/Kolkata')::date`;
     await db.execute(sql`insert into host_months (user_id, agency_id, month, earned) values
@@ -5137,9 +5140,12 @@ describe("Host month: mic time, diamonds and level", () => {
       (${h.id}, ${agencyId}, (${thisMonth} - interval '1 month')::date, 900000)`); // last month's pool: doesn't count
 
     const month = (await api("GET", "/agencies/me", h.token)).body.month;
-    // 1630 min is short of level 1's 30 h, but level 2 (43,000) needs no mic time.
-    expect(month).toMatchObject({ diamonds: 60000, micMinutes: 1630, level: 2, salary: 305, agencyBonus: 30.5 });
-    expect(month.next).toMatchObject({ level: 3, diamonds: 74000, minutes: 0, salary: 530 });
+    // 27 h is short of level 1's 30 h, but enough for level 2 (43,000, 26 h).
+    expect(month).toMatchObject({ diamonds: 60000, micMinutes: 1620, level: 2, salary: 305, agencyBonus: 30.5 });
+    expect(month.next).toMatchObject({ level: 3, diamonds: 74000, minutes: 22 * 60, salary: 530 });
+    const { standing } = await import("../src/lib/salaryLevels");
+    expect(standing(60_000, 25 * 60)).toMatchObject({ level: 0, salary: 0, next: { level: 2, minutes: 26 * 60 } }); // the hours missed: no lower level, and level 2 is the target
+    expect(standing(590_000, 0)).toMatchObject({ level: 9, next: { level: 10 } });
     expect((await api("GET", "/agencies/me", h.token)).body.salaryInCoins).toBe(false);
 
     const view = (await api("GET", "/agencies/owned", owner.token)).body;
@@ -5149,6 +5155,7 @@ describe("Host month: mic time, diamonds and level", () => {
     // The same table, public, for the website's /salary page.
     const policy = (await api("GET", "/salary-policy")).body;
     expect(policy.levels[0]).toMatchObject({ level: 1, diamonds: 15000, hours: 30, salary: 105 });
+    expect(policy.levels.slice(0, 9).map((l: any) => l.hours)).toEqual([30, 26, 22, 18, 15, 12, 8, 5, 0]);
     expect(policy.levels[29]).toMatchObject({ level: 30, diamonds: 52_000_000, hours: 0, salary: 282_300 });
     expect(policy).toMatchObject({ agencyShare: 0.1, teamShares: { BD: 0.02, ADMIN: 0.01, SUPER_ADMIN: 0.01 }, coinBonus: 0.1, agencyMinHosts: 10, rupeesPerDiamond: 0.005, diamondSharePercent: 70, rupeesPerCoin: 0.01, minWithdrawalRupees: 500 });
   });
@@ -5209,12 +5216,12 @@ describe("Salaries and withdrawals", () => {
     await api("POST", "/agencies/me/accept", small.token);
     const month = await lastMonth();
     const { roomId } = await liveRoom();
-    // Last month: h earned 60,000 (Level 2, cash), converted 10,000 early; small earned 20,000 with 32 h (Level 1), takes coins.
+    // Last month: h earned 60,000 with 26 h (Level 2, cash), converted 10,000 early; small earned 20,000 with 32 h (Level 1), takes coins.
     await db.execute(sql`insert into host_months (user_id, agency_id, month, earned, converted) values
       (${h.id}, ${agencyId}, ${month + "-01"}, 60000, 10000), (${small.id}, ${agencyId}, ${month + "-01"}, 20000, 0)`);
     const { creditDiamonds } = await import("../src/services/diamonds");
     expect((await api("PUT", "/agencies/me/salary-payout", small.token, { inCoins: true })).body.salaryInCoins).toBe(true);
-    for (const [u, days] of [[h.id, 11], [small.id, 17]] as const)
+    for (const [u, days] of [[h.id, 14], [small.id, 17]] as const)
       for (let d = 1; d < days; d++)
         await db.execute(sql`insert into mic_sessions (user_id, room_id, agency_id, started_at, last_at) values (${u}, ${roomId}, ${agencyId},
           (${month + "-01"}::timestamp + ${`${d} days 18:00`}::interval) at time zone 'Asia/Kolkata', (${month + "-01"}::timestamp + ${`${d} days 20:00`}::interval) at time zone 'Asia/Kolkata')`);
@@ -5244,7 +5251,7 @@ describe("Salaries and withdrawals", () => {
     const mine = sheet.team.filter((t: any) => t.agency.agencyId === agencyId).map((t: any) => [t.role, t.user.userId, t.giftPaise, t.payPaise]);
     expect(mine.sort()).toEqual([["ADMIN", ad.id, 114286, 1143], ["BD", bd.id, 114286, 2286], ["SUPER_ADMIN", sa.id, 114286, 1143]]); // ₹1,142.86 of gifts
     const line = (id: string) => sheet.hosts.find((x: any) => x.user.userId === id);
-    expect(line(h.id)).toMatchObject({ level: 2, micMinutes: 1200, grossPaise: 30500, converted: 10000, payPaise: 25500, paidIn: "CASH", coins: 0, paid: false });
+    expect(line(h.id)).toMatchObject({ level: 2, micMinutes: 1560, grossPaise: 30500, converted: 10000, payPaise: 25500, paidIn: "CASH", coins: 0, paid: false });
     expect(line(small.id)).toMatchObject({ level: 1, micMinutes: 1920, grossPaise: 10500, payPaise: 10500, paidIn: "COINS", coins: 11550 });
     const ownerLine = sheet.owners.find((o: any) => o.agency.agencyId === agencyId); // the sheet covers every agency
     expect(ownerLine).toMatchObject({ user: { userId: owner.id }, payPaise: 4100, leveledHosts: 2, belowMinimum: true, paid: false }); // 10% of 305 + 105
