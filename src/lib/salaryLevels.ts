@@ -1,6 +1,6 @@
 // Host salary levels (the website's /salary page shows the same table). Targets follow the market's 30-level ladder.
-// A host reaches the highest level whose diamond AND mic-hour targets they met this month, and is paid that level's
-// fixed salary: about 50% of the gifts' price at level 1 down to 38% at level 30 (January 2027; a flat 36.75% before).
+// An audio host reaches the highest level whose diamonds they earned this month, and is paid that level's fixed salary
+// (MIC.missedShare of it if they miss the level's mic hours): about 50% of the gifts' price at level 1 down to 38% at level 30 (January 2027; a flat 36.75% before).
 // Diamonds above the target don't add to it.
 
 // What an early conversion took out of a pool: 2 diamonds = 1 coin, ₹0.005 a diamond on both sheets.
@@ -14,9 +14,9 @@ export const AGENCY_MIN_HOSTS = 10; // hosts at level 1+ an agency should have e
 
 // Audio mic time since January 2027: shorter stays on a seat don't count, an India day whose stays add up to less than an
 // hour counts as nothing, and a day caps at 2 h.
-export const MIC = { minSessionMinutes: 20, minMinutesPerDay: 60, maxMinutesPerDay: 120 };
+export const MIC = { minSessionMinutes: 20, minMinutesPerDay: 60, maxMinutesPerDay: 120, missedShare: 0.8 };
 
-// [diamonds, mic hours, host salary in ₹]. Hours fall as the level rises, so missing a level's hours misses every lower one too.
+// [diamonds, mic hours, host salary in ₹]. Hours fall as the level rises; missing them pays MIC.missedShare of the salary.
 const TARGETS: [number, number, number][] = [
   [15_000, 30, 105], [43_000, 29, 305], [74_000, 27, 530], [120_000, 26, 805], [170_000, 25, 1_140], [220_000, 23, 1_410],
   [300_000, 22, 1_930], [450_000, 21, 2_890], [590_000, 19, 3_790], [730_000, 18, 4_690], [880_000, 17, 5_280], [1_100_000, 16, 6_600],
@@ -61,11 +61,12 @@ export const levelTable = () => ({
 // micMinutes: mic time (audio) or live time (live). validDays: live only.
 export function standing(diamonds: number, micMinutes: number, sheet: Sheet = "AUDIO", validDays = 0) {
   const table = sheet === "LIVE" ? LIVE_LEVELS : LEVELS.map((l) => ({ ...l, days: 0 }));
-  const level = table.findLast((l) => diamonds >= l.diamonds && micMinutes >= l.hours * 60 && validDays >= l.days) ?? null;
-  // With the diamonds for a higher level but not its hours, that level is the nearest target: lower ones need more hours.
-  const byDiamonds = table.findLast((l) => diamonds >= l.diamonds)?.level ?? 0;
-  const next = table.find((l) => l.level === Math.max((level?.level ?? 0) + 1, byDiamonds)) ?? null;
-  const salary = level?.salary ?? 0;
+  const byDiamonds = table.findLast((l) => diamonds >= l.diamonds) ?? null;
+  const inFull = table.findLast((l) => diamonds >= l.diamonds && micMinutes >= l.hours * 60 && validDays >= l.days) ?? null;
+  const level = sheet === "LIVE" ? inFull : byDiamonds; // live: no hours or days, no level
+  const salary = !level ? 0 : level === inFull ? level.salary : Math.round(level.salary * MIC.missedShare * 100) / 100;
+  // With a level's diamonds but not its hours, that level in full is the nearest target (higher ones need fewer hours).
+  const next = table.find((l) => l.level === Math.max((inFull?.level ?? 0) + 1, byDiamonds?.level ?? 0)) ?? null;
   return {
     sheet,
     level: level?.level ?? 0,

@@ -130,6 +130,7 @@ footer h2 { font-size: clamp(38px, 11vw, 56px); color: var(--gold); } footer p {
         <div><dt>Diamonds to reach it</dt><dd id="dia"></dd></div>
         <div><dt>Gift coins you receive</dt><dd id="gift"></dd></div>
         <div><dt>Mic time</dt><dd id="mic"></dd></div>
+        <div><dt>If you miss the mic time</dt><dd id="part"></dd></div>
         <div><dt>Or take it as coins</dt><dd id="coin"></dd></div>
       </dl>
     </div>
@@ -168,7 +169,7 @@ footer h2 { font-size: clamp(38px, 11vw, 56px); color: var(--gold); } footer p {
       <li id="r-mic">Levels 1 to 20 also need mic hours. Lower levels need more.</li>
       <li id="r-stay">Stay on a seat at least 20 minutes for it to count. Take a seat as often as you like.</li>
       <li id="r-day">A day counts when your stays add up to 1 hour. Up to 2 hours count each day.</li>
-      <li>If you miss your level’s mic hours, a lower level won’t pay either, because it needs more hours.</li>
+      <li id="r-miss">If you don’t complete your level’s mic hours, 80% of its salary is paid.</li>
       <li>Diamonds you convert to coins early are taken off your salary.</li>
       <li id="r-min">Cash goes to your balance in the app, ready to withdraw.</li>
     </ul>
@@ -203,6 +204,7 @@ fetch("/v1/salary-policy").then((r) => (r.ok ? r.json() : Promise.reject(r.statu
     $("dia").textContent = num(l.diamonds);
     $("gift").textContent = num(Math.ceil((l.diamonds * 100) / p.diamondSharePercent));
     $("mic").textContent = l.hours ? `${l.hours} hours` : "Not needed";
+    $("part").textContent = l.hours ? usd(l.salary * p.mic.missedShare) : "Full salary";
     $("coin").textContent = `${num(coins(l))} coins`;
     input.setAttribute("aria-valuetext", `Level ${l.level}, ${usd(l.salary)}`);
     input.style.setProperty("--at", ((l.level - 1) / (p.levels.length - 1)) * 100 + "%");
@@ -224,6 +226,7 @@ fetch("/v1/salary-policy").then((r) => (r.ok ? r.json() : Promise.reject(r.statu
   const mic = p.levels.filter((l) => l.hours), hrs = (m) => `${m / 60} hour${m === 60 ? "" : "s"}`;
   $("r-mic").textContent = `Levels 1 to ${mic.length} also need mic hours: ${mic[0].hours} at level 1, down to ${mic.at(-1).hours} at level ${mic.length}. From level ${mic.length + 1}, only diamonds count.`;
   $("r-stay").textContent = `Stay on a seat at least ${p.mic.minSessionMinutes} minutes for it to count. Take a seat as often as you like.`;
+  $("r-miss").textContent = `If you don’t complete your level’s mic hours, ${Math.round(p.mic.missedShare * 100)}% of its salary is paid.`;
   $("r-day").textContent = `A day counts when your stays add up to ${hrs(p.mic.minMinutesPerDay)}. Up to ${hrs(p.mic.maxMinutesPerDay)} count each day.`;
   rows();
   pick();

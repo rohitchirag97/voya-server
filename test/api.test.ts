@@ -5145,7 +5145,9 @@ describe("Host month: mic time, diamonds and level", () => {
     expect(month).toMatchObject({ diamonds: 60000, micMinutes: 1740, level: 2, salary: 305, agencyBonus: 30.5 });
     expect(month.next).toMatchObject({ level: 3, diamonds: 74000, minutes: 27 * 60, salary: 530 });
     const { standing } = await import("../src/lib/salaryLevels");
-    expect(standing(60_000, 25 * 60)).toMatchObject({ level: 0, salary: 0, next: { level: 2, minutes: 29 * 60 } }); // the hours missed: no lower level, and level 2 is the target
+    expect(standing(60_000, 25 * 60)).toMatchObject({ level: 2, salary: 244, agencyBonus: 24.4, next: { level: 2, minutes: 29 * 60, salary: 305 } }); // hours missed: 80%, and level 2 in full is the target
+    expect(standing(14_999, 99 * 60)).toMatchObject({ level: 0, salary: 0, next: { level: 1 } });
+    expect(standing(1_400_000, 30 * 60, "LIVE", 5)).toMatchObject({ level: 0, salary: 0 }); // the live sheet still needs its hours and days
     expect(standing(7_100_000, 0)).toMatchObject({ level: 21, next: { level: 22 } });
     expect((await api("GET", "/agencies/me", h.token)).body.salaryInCoins).toBe(false);
 
