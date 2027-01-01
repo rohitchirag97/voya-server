@@ -46,7 +46,7 @@ void runCarromLoop();
 void runHiddenIdentities();
 runCpLoop();
 runMicLoop();
-runRoomRewardLoop(); // Monday: 15% of last week's room gifts to each room owner
+runRoomRewardLoop(); // Monday: 10% of last week's room gifts to each room owner
 runItemSweep(); // prize items and Special IDs that ran out
 setInterval(() => sweepBackgrounds().catch((e) => console.error(JSON.stringify({ level: "error", msg: "background-sweep-failed", err: String(e) }))), 60_000); // room backgrounds whose owner lost SVIP or the item
 setInterval(() => sweepPockets().catch((e) => console.error(JSON.stringify({ level: "error", msg: "pocket-sweep-failed", err: String(e) }))), 15_000); // lucky pockets past 5 minutes: leftovers back to the sender

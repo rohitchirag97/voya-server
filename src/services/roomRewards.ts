@@ -3,10 +3,11 @@ import { db } from "../db";
 import { giftTransactions, roomRewards, rooms } from "../db/schema";
 import { creditDiamonds, DIAMONDS_PER_COIN } from "./diamonds";
 
-// Room owners get 15% of the gift coins sent in their room each India week (Monday to Sunday), on Monday, as diamonds
+// Room owners get 10% of the gift coins sent in their room each India week (Monday to Sunday), on Monday, as diamonds
 // at the coin rate (1 coin = 2 diamonds): an agency host's go to their salary pool and count toward the salary; anyone
 // can convert diamonds to coins. Bag gifts count at their value. (Until Dec 2026 it was paid as coins.)
-export const ROOM_REWARD_SHARE = 0.15;
+// Weeks that started before Monday 4 January 2027 keep the 15% they were promised.
+export const roomRewardShare = (week: string) => (week < "2027-01-04" ? 0.15 : 0.1);
 const IST = sql.raw(`'Asia/Kolkata'`);
 
 // Pays last week's rewards for rooms not paid yet. Each (week, room) row is written once with its credit, so running
@@ -23,7 +24,7 @@ export async function payRoomRewards() {
   let paid = 0;
   for (const r of rows) {
     const giftCoins = Number(r.coins);
-    const reward = Math.floor(giftCoins * ROOM_REWARD_SHARE);
+    const reward = Math.floor(giftCoins * roomRewardShare(r.week));
     if (reward < 1) continue;
     await db.transaction(async (tx) => {
       const [row] = await tx

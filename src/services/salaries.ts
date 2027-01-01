@@ -9,7 +9,7 @@ import { poolsOf } from "./hostMonth";
 import { userSummary } from "./rooms";
 
 // Monthly salaries. Staff open a finished month's sheet, check it, and pay it. Each host gets their level's salary minus
-// what they converted from that month's pool (₹0.005 a diamond), as cash, or as coins +20% if they chose coins (read at
+// what they converted from that month's pool (₹0.005 a diamond), as cash, or as coins +10% if they chose coins (read at
 // payout). The rest of the pool lapses. Each owner gets 10% of their hosts' full level salaries, as cash, and the
 // owner's team upline (BD, Admin, Super Admin) a share of the gift price of what those hosts earned (TEAM_SHARES).
 // Paying is safe to repeat: every line is written once, so a run that stopped halfway picks up where it left off.

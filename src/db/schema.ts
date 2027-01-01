@@ -135,7 +135,7 @@ export const users = pgTable(
     // Premium short ID: capital letters/digits (stored uppercase), granted by staff. New ones are 4-6 characters (older 3-9 ones stay), so they never clash with a 9-digit public id.
     specialId: text("special_id").unique(),
     specialIdStyle: text("special_id_style").$type<SpecialIdStyle>().notNull().default("violet"), // its badge design: set in the admin panel, changed by the owner in Style
-    salaryInCoins: boolean("salary_in_coins").notNull().default(false), // agency host: take the monthly salary as coins (+20%) instead of cash
+    salaryInCoins: boolean("salary_in_coins").notNull().default(false), // agency host: take the monthly salary as coins (+10%) instead of cash
     specialIdExpiresAt: ts("special_id_expires_at"), // a Special ID won for N days; null = keeps it
     // Style choices: hide my Special ID from others (it still finds me in search), and my SVIP seat medal on or off.
     hideSpecialId: boolean("hide_special_id").notNull().default(false),
@@ -1265,7 +1265,7 @@ export const salaryLines = pgTable(
   (t) => [uniqueIndex("salary_lines_once").on(t.month, t.userId, t.agencyId, t.kind)],
 );
 
-// Room owners' weekly reward: 15% of the gift coins sent in their room in an India week (Monday start), paid as coins once.
+// Room owners' weekly reward: 10% of the gift coins sent in their room in an India week (Monday start), paid as diamonds once.
 export const roomRewards = pgTable(
   "room_rewards",
   {

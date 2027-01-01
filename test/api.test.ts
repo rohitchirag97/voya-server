@@ -5116,19 +5116,19 @@ describe("Host month: mic time, diamonds and level", () => {
 
     const month = (await api("GET", "/agencies/me", h.token)).body.month;
     // 1630 min is short of level 1's 30 h, but level 2 (43,000) needs no mic time.
-    expect(month).toMatchObject({ diamonds: 60000, micMinutes: 1630, level: 2, salary: 226, agencyBonus: 22.6 });
-    expect(month.next).toMatchObject({ level: 3, diamonds: 74000, minutes: 0, salary: 389 });
+    expect(month).toMatchObject({ diamonds: 60000, micMinutes: 1630, level: 2, salary: 305, agencyBonus: 30.5 });
+    expect(month.next).toMatchObject({ level: 3, diamonds: 74000, minutes: 0, salary: 530 });
     expect((await api("GET", "/agencies/me", h.token)).body.salaryInCoins).toBe(false);
 
     const view = (await api("GET", "/agencies/owned", owner.token)).body;
     expect(view.people[0]).toMatchObject({ userId: h.id, month: { level: 2 } });
-    expect(view.totals).toEqual({ diamonds: 60000, salaries: 226, agencyBonus: 22.6 });
+    expect(view.totals).toEqual({ diamonds: 60000, salaries: 305, agencyBonus: 30.5 });
     expect((await api("GET", "/agencies/levels", h.token)).body.levels).toHaveLength(30);
     // The same table, public, for the website's /salary page.
     const policy = (await api("GET", "/salary-policy")).body;
-    expect(policy.levels[0]).toMatchObject({ level: 1, diamonds: 15000, hours: 30, salary: 79 });
-    expect(policy.levels[29]).toMatchObject({ level: 30, diamonds: 52_000_000, hours: 0, salary: 273_000 });
-    expect(policy).toMatchObject({ agencyShare: 0.1, teamShares: { BD: 0.03, ADMIN: 0.02, SUPER_ADMIN: 0.01 }, coinBonus: 0.2, agencyMinHosts: 10, rupeesPerDiamond: 0.00525, diamondSharePercent: 70, rupeesPerCoin: 0.01, minWithdrawalRupees: 500 });
+    expect(policy.levels[0]).toMatchObject({ level: 1, diamonds: 15000, hours: 30, salary: 105 });
+    expect(policy.levels[29]).toMatchObject({ level: 30, diamonds: 52_000_000, hours: 0, salary: 282_300 });
+    expect(policy).toMatchObject({ agencyShare: 0.1, teamShares: { BD: 0.02, ADMIN: 0.01, SUPER_ADMIN: 0.01 }, coinBonus: 0.1, agencyMinHosts: 10, rupeesPerDiamond: 0.005, diamondSharePercent: 70, rupeesPerCoin: 0.01, minWithdrawalRupees: 500 });
   });
 });
 
@@ -5180,7 +5180,7 @@ describe("Salaries and withdrawals", () => {
     expect((await api("GET", "/agencies/me", owner.token)).body.month).toMatchObject({ diamonds: 3500 });
   });
 
-  test("staff pay a finished month once: salary minus early conversions, cash or coins +20% as chosen, 10% to the owner, team commission up the tree", async () => {
+  test("staff pay a finished month once: salary minus early conversions, cash or coins +10% as chosen, 10% to the owner, team commission up the tree", async () => {
     const { adm, owner, h, agencyId } = await agencyWithHost("pay");
     const small = await signup("paysmall");
     await api("POST", "/agencies/owned/invite", owner.token, { user: small.handle });
@@ -5196,7 +5196,7 @@ describe("Salaries and withdrawals", () => {
         await db.execute(sql`insert into mic_sessions (user_id, room_id, agency_id, started_at, last_at) values (${u}, ${roomId}, ${agencyId},
           (${month + "-01"}::timestamp + ${`${d} days 18:00`}::interval) at time zone 'Asia/Kolkata', (${month + "-01"}::timestamp + ${`${d} days 20:00`}::interval) at time zone 'Asia/Kolkata')`);
 
-    // The owner's upline: BD under Admin under Super Admin (3%, 2%, 1% of the gift price of the 80,000 diamonds).
+    // The owner's upline: BD under Admin under Super Admin (2%, 1%, 1% of the gift price of the 80,000 diamonds).
     const [bd, ad, sa] = [await signup("paybd"), await signup("payad"), await signup("paysa")];
     await db.execute(sql`insert into team_members (user_id, role, parent_id, status, added_by) values
       (${sa.id}, 'SUPER_ADMIN', null, 'APPROVED', ${sa.id}), (${ad.id}, 'ADMIN', ${sa.id}, 'APPROVED', ${sa.id}),
@@ -5208,19 +5208,19 @@ describe("Salaries and withdrawals", () => {
     const live = (await api("GET", "/team/month", sa.token)).body;
     expect(live).toMatchObject({ role: "SUPER_ADMIN", sharePercent: 1, revenueRupees: 100, commissionRupees: 1, hosts: 1, agencies: 1 });
     expect(live.members.map((x: any) => [x.userId, x.depth, x.revenueRupees])).toEqual([[ad.id, 0, 100], [bd.id, 1, 100], [owner.id, 2, 100]]);
-    expect((await api("GET", "/team/month", bd.token)).body).toMatchObject({ revenueRupees: 100, commissionRupees: 3 });
+    expect((await api("GET", "/team/month", bd.token)).body).toMatchObject({ revenueRupees: 100, commissionRupees: 2 });
     expect((await api("GET", "/team/month", owner.token)).body.error.code).toBe("NOT_TEAM_LEAD");
     await db.execute(sql`delete from host_months where user_id = ${h.id} and month = date_trunc('month', now() at time zone 'Asia/Kolkata')::date`);
 
     const sheet = (await api("GET", `/admin/salaries/${month}`, adm.token)).body;
     expect(sheet.over).toBe(true);
     const mine = sheet.team.filter((t: any) => t.agency.agencyId === agencyId).map((t: any) => [t.role, t.user.userId, t.giftPaise, t.payPaise]);
-    expect(mine.sort()).toEqual([["ADMIN", ad.id, 114286, 2286], ["BD", bd.id, 114286, 3429], ["SUPER_ADMIN", sa.id, 114286, 1143]]); // ₹1,142.86 of gifts
+    expect(mine.sort()).toEqual([["ADMIN", ad.id, 114286, 1143], ["BD", bd.id, 114286, 2286], ["SUPER_ADMIN", sa.id, 114286, 1143]]); // ₹1,142.86 of gifts
     const line = (id: string) => sheet.hosts.find((x: any) => x.user.userId === id);
-    expect(line(h.id)).toMatchObject({ level: 2, micMinutes: 1200, grossPaise: 22600, converted: 10000, payPaise: 17600, paidIn: "CASH", coins: 0, paid: false });
-    expect(line(small.id)).toMatchObject({ level: 1, micMinutes: 1920, grossPaise: 7900, payPaise: 7900, paidIn: "COINS", coins: 9480 });
+    expect(line(h.id)).toMatchObject({ level: 2, micMinutes: 1200, grossPaise: 30500, converted: 10000, payPaise: 25500, paidIn: "CASH", coins: 0, paid: false });
+    expect(line(small.id)).toMatchObject({ level: 1, micMinutes: 1920, grossPaise: 10500, payPaise: 10500, paidIn: "COINS", coins: 11550 });
     const ownerLine = sheet.owners.find((o: any) => o.agency.agencyId === agencyId); // the sheet covers every agency
-    expect(ownerLine).toMatchObject({ user: { userId: owner.id }, payPaise: 3050, leveledHosts: 2, belowMinimum: true, paid: false }); // 10% of 226 + 79
+    expect(ownerLine).toMatchObject({ user: { userId: owner.id }, payPaise: 4100, leveledHosts: 2, belowMinimum: true, paid: false }); // 10% of 305 + 105
 
     const thisMonth = (await db.execute<{ m: string }>(sql`select to_char(now() at time zone 'Asia/Kolkata', 'YYYY-MM') as m`)).rows[0]!.m;
     expect((await api("POST", `/admin/salaries/${thisMonth}/pay`, adm.token)).body.error.code).toBe("MONTH_NOT_OVER");
@@ -5231,11 +5231,11 @@ describe("Salaries and withdrawals", () => {
     expect(paid.hosts.every((x: any) => x.paid)).toBe(true);
     expect((await api("POST", `/admin/salaries/${month}/pay`, adm.token)).body.error.code).toBe("ALREADY_PAID");
 
-    expect((await api("GET", "/cash", h.token)).body.balancePaise).toBe(17600);
-    expect((await api("GET", "/cash", owner.token)).body.balancePaise).toBe(3050);
-    for (const [u, paise] of [[bd, 3429], [ad, 2286], [sa, 1143]] as const) expect((await api("GET", "/cash", u.token)).body.balancePaise).toBe(paise);
+    expect((await api("GET", "/cash", h.token)).body.balancePaise).toBe(25500);
+    expect((await api("GET", "/cash", owner.token)).body.balancePaise).toBe(4100);
+    for (const [u, paise] of [[bd, 2286], [ad, 1143], [sa, 1143]] as const) expect((await api("GET", "/cash", u.token)).body.balancePaise).toBe(paise);
     expect(paid.team.filter((t: any) => t.agency.agencyId === agencyId).every((t: any) => t.paid)).toBe(true);
-    expect((await api("GET", "/wallet", small.token)).body.balance).toBe(coinsBefore + 9480); // ₹79 as coins, +20%
+    expect((await api("GET", "/wallet", small.token)).body.balance).toBe(coinsBefore + 11550); // ₹105 as coins, +10%
     const { rows } = await db.execute<{ n: number }>(sql`select count(*)::int as n from host_months where agency_id = ${agencyId} and settled_at is null`);
     expect(rows[0]!.n).toBe(0); // pools settled: what's left lapses
     expect((await api("GET", "/wallet/diamonds", h.token)).body.pool).toBe(0);
@@ -5272,8 +5272,11 @@ describe("Salaries and withdrawals", () => {
     expect((await api("GET", "/agencies/levels", h.token)).body.live.levels.slice(0, 5).map((l: any) => [l.hours, l.days])).toEqual([[40, 20], [30, 15], [20, 10], [10, 5], [0, 0]]);
   });
 
-  test("room owners get 15% of last week's room gift coins on Monday as diamonds, once", async () => {
-    const { payRoomRewards } = await import("../src/services/roomRewards");
+  test("room owners get 10% (15% before 4 January 2027) of last week's room gift coins on Monday as diamonds, once", async () => {
+    const { payRoomRewards, roomRewardShare } = await import("../src/services/roomRewards");
+    expect(["2026-12-28", "2027-01-04", "2027-02-01"].map(roomRewardShare)).toEqual([0.15, 0.1, 0.1]);
+    const week = (await db.execute<{ w: string }>(sql`select (date_trunc('week', now() at time zone 'Asia/Kolkata') - interval '1 week')::date::text as w`)).rows[0]!.w;
+    const reward = Math.floor(3001 * roomRewardShare(week)) * 2; // 1 coin = 2 diamonds
     const { host, roomId } = await liveRoom();
     const fan = await signup("rrfan");
     const [gift] = (await db.execute<{ id: string }>(sql`select id from gift_catalog limit 1`)).rows;
@@ -5285,10 +5288,10 @@ describe("Salaries and withdrawals", () => {
     const diamonds = async () => (await api("GET", "/wallet/diamonds", host.token)).body.balance;
     const d0 = await diamonds();
     await payRoomRewards();
-    expect(await diamonds()).toBe(d0 + 900); // floor(3,001 × 15%) = 450 coins' worth, as diamonds (1 coin = 2)
+    expect(await diamonds()).toBe(d0 + reward);
     expect((await api("GET", "/wallet", host.token)).body.balance).toBe(before); // no longer coins
     await payRoomRewards(); // hourly runs: no second payment
-    expect(await diamonds()).toBe(d0 + 900);
+    expect(await diamonds()).toBe(d0 + reward);
   });
 
   test("withdrawals: bank details first, ₹500 minimum, one at a time; staff pay or reject (money returns)", async () => {
