@@ -6,7 +6,8 @@ import { LIVE_MIN_SESSION_MINUTES, LIVE_VALID_DAY_MINUTES, MIC, standing } from 
 // ---------- mic time ----------
 
 // Every minute: each agency host (an owner counts as a host of their own agency) on a seat in a live room (and connected) extends their session in that room, or starts
-// a new one. A gap of more than ~1.5 minutes starts a new session. Muted time counts. Sessions remember the agency.
+// a new one. A gap of more than ~1.5 minutes starts a new session. Muted time counts. A live agency's host on a live
+// stream is only recorded while their camera is on. Sessions remember the agency.
 export async function sampleMicTime() {
   const { rows } = await db.execute(sql`
     with seated as (
@@ -16,6 +17,8 @@ export async function sampleMicTime() {
       join ${roomParticipants} p on p.room_id = s.room_id and p.user_id = s.occupant_user_id and p.left_at is null and p.presence = 'CONNECTED'
       join (select user_id, agency_id from ${agencyHosts} where status in ('ACTIVE', 'LEAVING')
             union select owner_id, id from ${agencies} where status <> 'CLOSED') h on h.user_id = s.occupant_user_id
+      join ${agencies} a on a.id = h.agency_id
+      where not (a.kind = 'LIVE' and r.kind = 'LIVE' and s.camera_off)
     ), extended as (
       update ${micSessions} m set last_at = now() from seated
       where m.user_id = seated.user_id and m.room_id = seated.room_id and m.agency_id = seated.agency_id and m.last_at > now() - interval '90 seconds'
@@ -40,9 +43,10 @@ export const currentMonth = sql<string>`date_trunc('month', now() at time zone $
 
 // Counted mic minutes per (host, agency) in the India month starting `month` (a date): sessions of 20+ minutes, split
 // at India midnight, a day under an hour counts as nothing and is capped at 2 hours. live: only time on a live stream's
-// seats, sessions of 10+ minutes, no daily minimum or cap, and the days with an hour or more counted as valid days.
+// seats, sessions of 30+ minutes, no daily minimum or cap, and the days with an hour or more counted as valid days.
 async function micMinutes(month: SQL, scope: SQL, live = false) {
-  // Seats are sampled once a minute, so 20 minutes on a seat is recorded as 19: audio gives each session that minute back.
+  // Seats are sampled once a minute, so 20 minutes on a seat is recorded as 19: audio gives each session that minute back
+  // (live only when checking a stay is long enough).
   const end = live ? sql`m.last_at` : sql`(m.last_at + interval '1 minute')`;
   const total = sql`sum(greatest(minutes, 0))`;
   const { rows } = await db.execute<{ user_id: string; agency_id: string; minutes: number; days: number }>(sql`
@@ -54,7 +58,7 @@ async function micMinutes(month: SQL, scope: SQL, live = false) {
       from ${micSessions} m cross join b
       cross join lateral generate_series((m.started_at at time zone ${IST})::date, (${end} at time zone ${IST})::date, interval '1 day') as d(day)
       where m.last_at > b.s and m.started_at < b.e and m.agency_id is not null
-        and round(extract(epoch from ${end} - m.started_at) / 60) >= ${live ? LIVE_MIN_SESSION_MINUTES : MIC.minSessionMinutes} and ${scope}
+        and round(extract(epoch from m.last_at + interval '1 minute' - m.started_at) / 60) >= ${live ? LIVE_MIN_SESSION_MINUTES : MIC.minSessionMinutes} and ${scope}
         and ${live ? sql`exists (select 1 from ${rooms} r where r.id = m.room_id and r.kind = 'LIVE')` : sql`true`}
     ), days as (
       select user_id, agency_id, ${live ? total : sql`case when round(${total}) >= ${MIC.minMinutesPerDay} then least(round(${total}), ${MIC.maxMinutesPerDay}) else 0 end`} as minutes from pieces group by user_id, agency_id, day
@@ -93,7 +97,26 @@ export async function monthForAgency(agencyId: string) {
   const rows = await poolsOf(currentMonth, { pool: sql`agency_id = ${agencyId}`, mic: sql`m.agency_id = ${agencyId}` });
   return new Map(rows.map((r) => [r.userId, r]));
 }
+// An audio host's India day so far: all their time on a seat, how much of it counts (the same rules as micMinutes), and
+// how many more minutes, in stays long enough, before the day counts at all.
+async function micToday(userId: string, agencyId: string) {
+  const { rows } = await db.execute<{ mic: number; long: number }>(sql`
+    with t as (select date_trunc('day', now() at time zone ${IST}) at time zone ${IST} as s, (date_trunc('day', now() at time zone ${IST}) + interval '1 day') at time zone ${IST} as e),
+    stays as (
+      select extract(epoch from least(m.last_at + interval '1 minute', t.e) - greatest(m.started_at, t.s)) / 60 as minutes,
+        round(extract(epoch from m.last_at + interval '1 minute' - m.started_at) / 60) >= ${MIC.minSessionMinutes} as long
+      from ${micSessions} m cross join t where m.user_id = ${userId} and m.agency_id = ${agencyId} and m.last_at > t.s and m.started_at < t.e
+    )
+    select round(coalesce(sum(minutes), 0))::int as mic, round(coalesce(sum(minutes) filter (where long), 0))::int as long from stays`);
+  const { mic, long } = rows[0]!;
+  const counts = long >= MIC.minMinutesPerDay;
+  return { mic, counted: counts ? Math.min(long, MIC.maxMinutesPerDay) : 0, toGo: counts ? 0 : MIC.minMinutesPerDay - long, minStay: MIC.minSessionMinutes, dayMax: MIC.maxMinutesPerDay };
+}
 export async function monthForHost(userId: string, agencyId: string) {
+  const [month, today] = await Promise.all([hostPool(userId, agencyId), micToday(userId, agencyId)]);
+  return { ...month, today: month.sheet === "AUDIO" ? today : null };
+}
+async function hostPool(userId: string, agencyId: string) {
   const [row] = await poolsOf(currentMonth, { pool: sql`user_id = ${userId} and agency_id = ${agencyId}`, mic: sql`m.user_id = ${userId} and m.agency_id = ${agencyId}` });
   if (row) return row;
   const [a] = await db.select({ kind: agencies.kind }).from(agencies).where(sql`${agencies.id} = ${agencyId}`);

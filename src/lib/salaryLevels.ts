@@ -34,7 +34,7 @@ export const LEVELS = TARGETS.map(([diamonds, hours, salary], i) => ({ level: i 
 export type Sheet = "AUDIO" | "LIVE";
 export const LIVE_RUPEES_PER_DIAMOND = 0.0084;
 export const LIVE_VALID_DAY_MINUTES = 60;
-export const LIVE_MIN_SESSION_MINUTES = 10;
+export const LIVE_MIN_SESSION_MINUTES = 30; // 10 until January 2027; only time with the camera on is recorded (hostMonth.ts)
 const liveActivity = (l: number): [number, number] => ([[40, 20], [30, 15], [20, 10], [10, 5]][l - 1] ?? [0, 0]) as [number, number];
 export const LIVE_LEVELS = Array.from({ length: 20 }, (_, i) => {
   const diamonds = Math.round((Math.round((8000 * 1.3 ** i) / 100) * 100) / 0.008);
@@ -54,7 +54,7 @@ export const levelTable = () => ({
   coinBonus: COIN_BONUS,
   agencyMinHosts: AGENCY_MIN_HOSTS,
   rupeesPerDiamond: CONVERT_RUPEES_PER_DIAMOND, // early conversions; the salaries are in levels
-  live: { levels: LIVE_LEVELS, rupeesPerDiamond: LIVE_RUPEES_PER_DIAMOND, validDayMinutes: LIVE_VALID_DAY_MINUTES },
+  live: { levels: LIVE_LEVELS, rupeesPerDiamond: LIVE_RUPEES_PER_DIAMOND, validDayMinutes: LIVE_VALID_DAY_MINUTES, minSessionMinutes: LIVE_MIN_SESSION_MINUTES },
 });
 
 // Where a host stands this month: level reached, its salary, and what the next level still needs.

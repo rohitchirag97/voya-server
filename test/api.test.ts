@@ -5162,6 +5162,21 @@ describe("Host month: mic time, diamonds and level", () => {
     expect(policy.levels.slice(0, 21).map((l: any) => l.hours)).toEqual([30, 29, 27, 26, 25, 23, 22, 21, 19, 18, 17, 16, 14, 13, 12, 10, 9, 8, 6, 5, 0]);
     expect(policy.levels[29]).toMatchObject({ level: 30, diamonds: 52_000_000, hours: 0, salary: 282_300 });
     expect(policy).toMatchObject({ agencyShare: 0.1, teamShares: { BD: 0.02, ADMIN: 0.01, SUPER_ADMIN: 0.01 }, coinBonus: 0.1, agencyMinHosts: 10, rupeesPerDiamond: 0.005, diamondSharePercent: 70, rupeesPerCoin: 0.01, minWithdrawalRupees: 500 });
+
+    // Today's line: all seat time, what counts, and what's missing until the day counts.
+    await db.execute(sql`delete from mic_sessions where user_id = ${h.id}`);
+    const stay = (from: string, to: string) =>
+      db.execute(sql`insert into mic_sessions (user_id, room_id, agency_id, started_at, last_at) values (${h.id}, ${roomId}, ${agencyId},
+        (date_trunc('day', now() at time zone 'Asia/Kolkata') + ${from}::interval) at time zone 'Asia/Kolkata', (date_trunc('day', now() at time zone 'Asia/Kolkata') + ${to}::interval) at time zone 'Asia/Kolkata')`);
+    const today = async () => (await api("GET", "/agencies/me", h.token)).body.month;
+    expect((await today()).today).toMatchObject({ mic: 0, counted: 0, toGo: 60 });
+    await stay("-30 minutes", "9 minutes"); // across midnight: 10 minutes are today's, and the stay is long enough
+    await stay("10:00", "10:09"); // too short to count, but shown
+    expect(await today()).toMatchObject({ micMinutes: 0, today: { mic: 20, counted: 0, toGo: 50 } });
+    await stay("12:00", "12:54");
+    expect(await today()).toMatchObject({ micMinutes: 65, today: { mic: 75, counted: 65, toGo: 0 } });
+    await stay("14:00", "15:59");
+    expect(await today()).toMatchObject({ micMinutes: 120, today: { mic: 195, counted: 120, toGo: 0, dayMax: 120 } });
   });
 });
 
@@ -5293,6 +5308,24 @@ describe("Salaries and withdrawals", () => {
     expect((await gift()).status).toBe(200); // live stream: the pool
     expect((await api("GET", "/wallet/diamonds", h.token)).body).toMatchObject({ pool: 3500 });
 
+    // Live time is recorded only while the camera is on, muted or not.
+    const recorded = async () => (await db.execute<{ n: number }>(sql`select count(*)::int as n from mic_sessions where user_id = ${h.id}`)).rows[0]!.n;
+    const seat = (set: string) => db.execute(sql`update room_seats set ${sql.raw(set)} where room_id = ${roomId} and occupant_user_id = ${h.id}`);
+    await seat("camera_off = true, mic_muted = false");
+    await sampleMicTime();
+    expect(await recorded()).toBe(0);
+    await seat("camera_off = false, mic_muted = true");
+    await sampleMicTime();
+    expect(await recorded()).toBe(1);
+    // For an audio agency the camera makes no difference.
+    await db.execute(sql`delete from mic_sessions where user_id = ${h.id}`);
+    await db.execute(sql`update agencies set kind = 'AUDIO' where id = ${agencyId}`);
+    await seat("camera_off = true");
+    await sampleMicTime();
+    expect(await recorded()).toBe(1);
+    await db.execute(sql`update agencies set kind = 'LIVE' where id = ${agencyId}`);
+    await db.execute(sql`delete from mic_sessions where user_id = ${h.id}`);
+
     // Last month: 1,000,000 diamonds, 2 h live on 20 days (L1 needs 40 h and 20 days), plus voice-room time that doesn't count.
     const month = await lastMonth();
     const { roomId: voice } = await liveRoom();
@@ -5301,8 +5334,13 @@ describe("Salaries and withdrawals", () => {
       (${month + "-01"}::timestamp + ${`${d} days 18:00`}::interval) at time zone 'Asia/Kolkata', (${month + "-01"}::timestamp + ${`${d} days 20:00`}::interval) at time zone 'Asia/Kolkata')`);
     for (let d = 1; d <= 20; d++) await session(roomId, d);
     await session(voice, 25);
+    const short = (minutes: number) => db.execute(sql`insert into mic_sessions (user_id, room_id, agency_id, started_at, last_at) values (${h.id}, ${roomId}, ${agencyId},
+      (${month + "-01"}::timestamp + interval '22 days 18 hours') at time zone 'Asia/Kolkata', (${month + "-01"}::timestamp + interval '22 days 18 hours' + ${`${minutes} minutes`}::interval) at time zone 'Asia/Kolkata')`);
+    await short(28); // a 29-minute stay (sampled as 28): too short
     const sheet = (await api("GET", `/admin/salaries/${month}`, adm.token)).body;
     expect(sheet.hosts.find((x: any) => x.user.userId === h.id)).toMatchObject({ sheet: "LIVE", level: 1, micMinutes: 2400, validDays: 20, grossPaise: 840000 });
+    await short(29); // a 30-minute stay counts
+    expect((await api("GET", `/admin/salaries/${month}`, adm.token)).body.hosts.find((x: any) => x.user.userId === h.id)).toMatchObject({ micMinutes: 2429, validDays: 20 });
     expect(sheet.owners.find((o: any) => o.agency.agencyId === agencyId)).toMatchObject({ user: { userId: owner.id }, payPaise: 84000 });
     await db.execute(sql`delete from mic_sessions where user_id = ${h.id} and room_id = ${roomId} and started_at = (select min(started_at) from mic_sessions where user_id = ${h.id} and room_id = ${roomId})`);
     expect((await api("GET", `/admin/salaries/${month}`, adm.token)).body.hosts.find((x: any) => x.user.userId === h.id)).toMatchObject({ level: 0, validDays: 19 });

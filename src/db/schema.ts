@@ -1209,7 +1209,7 @@ export const agencyHosts = pgTable(
 );
 
 // Agency hosts' time on a seat in a live room, sampled every minute (services/hostMonth.ts). One row per continuous
-// stretch in one room; muted time counts. Salary rules (10-minute minimum, 2 h a day) apply when it's read.
+// stretch in one room; muted time counts. Salary rules (shortest stay, 2 h a day) apply when it's read.
 export const micSessions = pgTable(
   "mic_sessions",
   {
