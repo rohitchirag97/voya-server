@@ -5222,12 +5222,23 @@ describe("Salaries and withdrawals", () => {
     const { rows: after } = await db.execute<{ converted: number }>(sql`select converted from host_months where user_id = ${h.id}`);
     expect(Number(after[0]!.converted)).toBe(3500);
 
-    // Gifts & conversions page: what filled the pool, and every conversion. Gifts from before joining aren't listed.
+    // The History page: what filled the pool and every conversion, newest first, a page at a time.
     await creditRoomReward(h.id, 400);
-    const page = (await api("GET", "/agencies/me/diamonds", h.token)).body;
-    expect(page).toMatchObject({ earned: 3900, rewards: 400, other: 0, converted: 3500, deductionPaise: 1750 });
-    expect(page.gifts).toEqual([expect.objectContaining({ id: "star", count: 1, coins: 5000, diamonds: 3500 })]);
-    expect(page.conversions).toEqual([expect.objectContaining({ diamonds: 3550, coins: 1775 })]);
+    expect((await api("GET", "/agencies/me/diamonds", h.token)).body).toEqual({ earned: 3900, gifts: 3500, rewards: 400, other: 0, converted: 3500, deductionPaise: 1750 });
+    const list = async (q: string) => (await api("GET", `/agencies/me/diamonds/history?kind=${q}`, h.token)).body;
+    const got = await list("received");
+    expect(got.nextCursor).toBeNull();
+    expect(got.entries).toMatchObject([
+      { diamonds: 400, gift: null, sender: null, coins: null },
+      { diamonds: 3500, quantity: 1, coins: null, gift: { id: "star" }, sender: { userId: host.id, displayName: host.handle } },
+    ]);
+    expect((await list("converted")).entries).toMatchObject([{ diamonds: -3550, coins: 1775, gift: null }]);
+    for (let n = 0; n < 31; n++) await creditRoomReward(h.id, 2);
+    const first = await list("received");
+    expect(first.entries).toHaveLength(30);
+    const rest = await list(`received&cursor=${first.nextCursor}`);
+    expect(rest.entries.map((e: any) => e.diamonds)).toEqual([2, 400, 3500]);
+    expect(rest.nextCursor).toBeNull();
     expect((await api("GET", "/agencies/me/diamonds", host.token)).body.error.code).toBe("NOT_A_HOST");
   });
 

@@ -7,7 +7,7 @@ import { assertCanParticipate } from "./auth";
 import { grantBadge, revokeBadge } from "./badges";
 import { AGENCY_SHARE } from "../lib/salaryLevels";
 import { pushDm } from "./dmPush";
-import { hostDiamonds, micToday, monthForAgency, monthForHost } from "./hostMonth";
+import { hostDiamondHistory, hostDiamonds, micToday, monthForAgency, monthForHost } from "./hostMonth";
 import { userSummary } from "./rooms";
 import { passAgencyPlace, syncAgencyLook } from "./team";
 
@@ -130,13 +130,20 @@ export async function myAgency(userId: string) {
   };
 }
 
-// My gifts and conversions this month, for the same agency as `month` above.
-export async function myDiamonds(userId: string) {
+// My salary diamonds and conversions this month, for the same agency as `month` above.
+async function hostingSince(userId: string) {
   const owned = await openAgencyOf(userId);
-  if (owned) return hostDiamonds(userId, owned.id, owned.createdAt);
+  if (owned) return { agencyId: owned.id, since: owned.createdAt };
   const [m] = await db.select().from(agencyHosts).where(eq(agencyHosts.userId, userId));
   if (!m?.joinedAt) throw new AppError("NOT_A_HOST", 403, "Join an agency first");
-  return hostDiamonds(userId, m.agencyId, m.joinedAt);
+  return { agencyId: m.agencyId, since: m.joinedAt };
+}
+export async function myDiamonds(userId: string) {
+  const { agencyId, since } = await hostingSince(userId);
+  return hostDiamonds(userId, agencyId, since);
+}
+export async function myDiamondHistory(userId: string, kind: "received" | "converted", cursor?: number) {
+  return hostDiamondHistory(userId, (await hostingSince(userId)).since, kind, cursor);
 }
 
 // How a host takes their monthly salary: cash (default) or coins with the bonus. Read when the month is paid.
