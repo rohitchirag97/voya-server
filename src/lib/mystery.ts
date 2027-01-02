@@ -1,4 +1,4 @@
-// "Hide my identity" (SVIP6): to everyone else the person is a "Mystery User" with no picture, level, medal, badges,
+// "Hide my identity" (SVIP9): to everyone else the person is a "Mystery User" with no picture, level, medal, badges,
 // SVIP tier, IDs, charisma or relationships. Applied once, to everything the server sends (HTTP JSON and socket
 // events, see app.ts and io.ts), so every screen and every future one is covered without each query knowing.
 // Pure: `hidden` maps the hidden people's ids to their real names (services/svip.ts keeps it fresh).

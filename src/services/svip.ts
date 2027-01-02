@@ -30,14 +30,15 @@ export const SVIP_PERKS = {
   seatBadge: 1, // the tier's medal plays over your seat as you take it
   gifAvatar: 2, // animated GIF profile picture (hidden again if the tier lapses)
   specialId: 3, // a free 30-day Special ID, once for each month the recharges reach this tier
-  hideRank: 4, // "Hidden user" to others on leaderboards (Settings > Privacy)
+  hideLastSeen: 1, // hide your online/last seen (Settings > Privacy)
+  hideFollows: 2, // hide your followers/following lists (Settings > Privacy)
+  hideRank: 2, // "Hidden user" to others on leaderboards (Settings > Privacy)
   invisibleVisits: 4, // opening a profile doesn't add you to its Visitors
   dmFriendsOnly: 4, // only friends (mutual follows) can message you (Settings > Privacy)
-  privacy: 4, // hide your followers/following lists and your online/last seen (Settings > Privacy)
   nameDecor: 4, // an animated shimmer on your name (profile, profile card, seat)
   antiKick: 5, // no room owner or admin (whatever their tier) can kick, mute or unseat you; VoyaLive staff still can
   profileBadge: 5, // an animated title badge on your profile and profile card
-  hideIdentity: 6, // others see a "Mystery User": no name, picture, level, badges, charisma; profile closed (Settings > Privacy)
+  hideIdentity: 9, // others see a "Mystery User": no name, picture, level, badges, charisma; profile closed (Settings > Privacy)
 } as const;
 
 export const SVIP_PERK_TEXT: { key: keyof typeof SVIP_PERKS; title: string; detail: string }[] = [
@@ -52,7 +53,8 @@ export const SVIP_PERK_TEXT: { key: keyof typeof SVIP_PERKS; title: string; deta
   { key: "specialId", title: "Free Special ID", detail: "Pick your own ID for 30 days, every month you recharge to this tier" },
   { key: "hideRank", title: "Hidden on leaderboards", detail: "Others see your rank, but not your name or picture" },
   { key: "invisibleVisits", title: "Invisible visits", detail: "Visit profiles without showing in their Visitors" },
-  { key: "privacy", title: "Privacy", detail: "Hide your followers, following and last seen from others" },
+  { key: "hideLastSeen", title: "Hidden last seen", detail: "Others don't see when you're online or were last around" },
+  { key: "hideFollows", title: "Private follow lists", detail: "Others can't open your followers and following" },
   { key: "dmFriendsOnly", title: "Friends-only messages", detail: "Only friends (you follow each other) can message you" },
   { key: "antiKick", title: "Kick protection", detail: "No room owner or admin can kick, mute or unseat you" },
   { key: "hideIdentity", title: "Hide my identity", detail: "Show as a Mystery User: no name, picture, level, badges or charisma, and your profile stays closed" },

@@ -396,7 +396,7 @@ describe("svip", () => {
     expect(end.getTime()).toBeGreaterThan(Date.now());
     expect(new Date(end.getTime() + 5.5 * 3600_000).toISOString().slice(8, 16)).toBe("01T00:00");
     expect(up.tiers).toHaveLength(9);
-    expect(new Set(up.perks.map((p: any) => p.tier))).toEqual(new Set([1, 2, 3, 4, 5, 6])); // every tier adds something
+    expect(new Set(up.perks.map((p: any) => p.tier))).toEqual(new Set([1, 2, 3, 4, 5, 9])); // 6 to 8 add their designs only
     const perks = (t: number) => up.tiers[t - 1].perks.map((p: any) => p.title);
     expect(perks(2)).toContain("Animated profile picture");
     expect(perks(3)).not.toContain("Invisible visits");
@@ -486,11 +486,13 @@ describe("svip privacy perks", () => {
   const coins = (userId: string, n: number) =>
     db.execute(sql`insert into recharges (user_id, package_id, coins, price_paise, provider, idempotency_key) values (${userId}, 'test', ${n}, ${n}, 'DEV', ${crypto.randomUUID()})`);
 
-  test("hide my identity (SVIP6): a Mystery User to others, profile closed; they still see themselves; off again restores", async () => {
+  test("hide my identity (SVIP9): a Mystery User to others, profile closed; they still see themselves; off again restores", async () => {
     const { host, roomId } = await liveRoom();
     const shy = await signup("pmyst");
     expect((await api("PATCH", "/me/style", shy.token, { hideIdentity: true })).body.error.code).toBe("SVIP_REQUIRED");
-    await coins(shy.id, 1_00_00_000);
+    await coins(shy.id, 1_85_00_000); // SVIP8: still refused
+    expect((await api("PATCH", "/me/style", shy.token, { hideIdentity: true })).body.error.code).toBe("SVIP_REQUIRED");
+    await coins(shy.id, 1_65_00_000);
     expect((await api("PATCH", "/me/style", shy.token, { hideIdentity: true })).body.hideIdentity).toBe(true);
     const joined = await api("POST", `/rooms/${roomId}/join`, shy.token);
     expect(joined.status).toBe(200);
@@ -555,11 +557,13 @@ describe("svip privacy perks", () => {
     expect((await api("GET", `/rooms/${c.roomId}`, vip.token)).body.participants.find((p: any) => p.userId === vip.id).seatTier).toBe(1);
   });
 
-  test("hidden rank (SVIP4): others see the place but not who; they still see themselves", async () => {
+  test("hidden rank (SVIP2): others see the place but not who; they still see themselves", async () => {
     const shy = await signup("pshy");
     const other = await signup("pother");
     expect((await api("PATCH", "/me/style", shy.token, { hideRank: true })).body.error.code).toBe("SVIP_REQUIRED");
-    await coins(shy.id, 30_00_000);
+    await coins(shy.id, 2_00_000); // SVIP1: still refused
+    expect((await api("PATCH", "/me/style", shy.token, { hideRank: true })).body.error.code).toBe("SVIP_REQUIRED");
+    await coins(shy.id, 2_00_000);
     await api("PATCH", "/me/style", shy.token, { hideRank: true });
     const rows = [{ userId: shy.id, displayName: "Shy", coins: 5 }, { userId: other.id, displayName: "Other", coins: 3 }];
     expect(await maskHidden(rows, other.id)).toEqual([{ userId: "hidden-0", displayName: "Hidden user", coins: 5 }, rows[1]!]);
@@ -6754,12 +6758,16 @@ describe("privacy", () => {
     expect((await api("GET", `/users/${a.id}/followers`, b.token)).body.people).toHaveLength(1);
     expect((await api("GET", `/users/${a.id}`, b.token)).body.followsHidden).toBe(false);
 
-    // An SVIP4 perk: refused below it.
-    expect((await api("PATCH", "/me/style", a.token, { showFollows: false })).body.error.code).toBe("SVIP_REQUIRED");
-    const svip4 = () =>
+    // Last seen opens at SVIP1, the lists at SVIP2; each is refused below its tier.
+    const recharge = () =>
       db.execute(sql`insert into recharges (user_id, package_id, coins, price_paise, provider, idempotency_key, created_at)
-        values (${a.id}, 'test', 30_00_000, 30_00_000, 'DEV', ${crypto.randomUUID()}, now())`);
-    await svip4();
+        values (${a.id}, 'test', 2_00_000, 2_00_000, 'DEV', ${crypto.randomUUID()}, now())`);
+    expect((await api("PATCH", "/me/style", a.token, { showLastSeen: false })).body.error.code).toBe("SVIP_REQUIRED");
+    await recharge(); // SVIP1
+    expect((await api("PATCH", "/me/style", a.token, { showLastSeen: false })).body.showLastSeen).toBe(false);
+    expect((await api("GET", `/users/${a.id}`, b.token)).body.lastSeenAt).toBeNull();
+    expect((await api("PATCH", "/me/style", a.token, { showFollows: false })).body.error.code).toBe("SVIP_REQUIRED");
+    await recharge(); // SVIP2
     expect((await api("PATCH", "/me/style", a.token, { showFollows: false, showLastSeen: false })).body).toMatchObject({ showFollows: false, showLastSeen: false });
     for (const list of ["followers", "following", "friends"])
       expect((await api("GET", `/users/${a.id}/${list}`, b.token)).body.error.code).toBe("FOLLOWS_HIDDEN");

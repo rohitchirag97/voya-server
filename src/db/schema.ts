@@ -153,7 +153,7 @@ export const users = pgTable(
     noScreenshots: boolean("no_screenshots").notNull().default(false), // others can't screenshot my profile or save my pictures (the app blocks it)
     dmFriendsOnly: boolean("dm_friends_only").notNull().default(false), // SVIP4: only mutual follows may message me (off: anyone can)
     hideRank: boolean("hide_rank").notNull().default(false), // SVIP: no name or picture on leaderboards
-    hideIdentity: boolean("hide_identity").notNull().default(false), // SVIP6: shown to others as "Mystery User" (lib/mystery.ts)
+    hideIdentity: boolean("hide_identity").notNull().default(false), // SVIP9: shown to others as "Mystery User" (lib/mystery.ts)
     songUploader: boolean("song_uploader").notNull().default(false), // may add karaoke songs on the website's Add songs page (no staff role needed)
     // Staff role (null = regular user): a staff_roles id. "OWNER" is the owner's fixed role; the others are made in the
     // admin panel > Roles. Drives what they can do (services/roles.ts) and how they look (tick, badge, frame).

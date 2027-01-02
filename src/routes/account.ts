@@ -403,11 +403,15 @@ account.patch("/me/style", async (c) => {
     const [me] = await db.select({ specialId: users.specialId }).from(users).where(eq(users.id, c.get("user").id));
     if (!me?.specialId) throw new AppError("SPECIAL_ID_REQUIRED", 403, "Get a Special ID first to pick its design");
   }
-  // Hiding lists or last seen is an SVIP perk; showing them again is always allowed.
-  if ((b.showFollows === false || b.showLastSeen === false || b.dmFriendsOnly) && (await svipOf(c.get("user").id)) < SVIP_PERKS.privacy)
-    throw new AppError("SVIP_REQUIRED", 403, `Privacy settings are an SVIP${SVIP_PERKS.privacy} perk`);
-  for (const [key, what] of [["hideRank", "Hiding on leaderboards"], ["hideIdentity", "Hide my identity"]] as const)
-    if (b[key] && (await svipOf(c.get("user").id)) < SVIP_PERKS[key]) throw new AppError("SVIP_REQUIRED", 403, `${what} is an SVIP${SVIP_PERKS[key]} perk`);
+  // Hiding something is an SVIP perk, each from its own tier; showing it again is always allowed.
+  for (const [hiding, key, what] of [
+    [b.showLastSeen === false, "hideLastSeen", "Hiding your last seen"],
+    [b.showFollows === false, "hideFollows", "Hiding your followers and following"],
+    [b.hideRank, "hideRank", "Hiding on leaderboards"],
+    [b.dmFriendsOnly, "dmFriendsOnly", "Friends-only messages"],
+    [b.hideIdentity, "hideIdentity", "Hide my identity"],
+  ] as const)
+    if (hiding && (await svipOf(c.get("user").id)) < SVIP_PERKS[key]) throw new AppError("SVIP_REQUIRED", 403, `${what} is an SVIP${SVIP_PERKS[key]} perk`);
   const [u] = await db.update(users).set({ ...b, updatedAt: new Date() }).where(eq(users.id, c.get("user").id)).returning();
   if (b.hideIdentity !== undefined) await refreshHiddenIdentities(); // takes effect everywhere at once
   return c.json({ hideSpecialId: u!.hideSpecialId, specialIdStyle: u!.specialIdStyle, showSeatMedal: u!.showSeatMedal, showEntrance: u!.showEntrance, showFullEntrance: u!.showFullEntrance, entryTier: u!.entryTier, fullEntryTier: u!.fullEntryTier, seatMedalTier: u!.seatMedalTier, showFollows: u!.showFollows, showLastSeen: u!.showLastSeen, noScreenshots: u!.noScreenshots, dmFriendsOnly: u!.dmFriendsOnly, hideRank: u!.hideRank, hideIdentity: u!.hideIdentity });
@@ -510,7 +514,7 @@ async function profileOf(u: typeof users.$inferSelect, me: string) {
     ...(id === me && { hideSpecialId: u.hideSpecialId, showSeatMedal: u.showSeatMedal, showEntrance: u.showEntrance, showFullEntrance: u.showFullEntrance, entryTier: u.entryTier, fullEntryTier: u.fullEntryTier, seatMedalTier: u.seatMedalTier, showFollows: u.showFollows, showLastSeen: u.showLastSeen, hideRank: u.hideRank, hideIdentity: u.hideIdentity }),
     noScreenshots: u.noScreenshots, // the app blocks screenshots of their profile for everyone else
     dmFriendsOnly: u.dmFriendsOnly && svip >= SVIP_PERKS.dmFriendsOnly, // only friends can message them (the app hides Message otherwise)
-    followsHidden: id !== me && !u.showFollows && svip >= SVIP_PERKS.privacy, // their lists are private (counts still show)
+    followsHidden: id !== me && !u.showFollows && svip >= SVIP_PERKS.hideFollows, // their lists are private (counts still show)
     avatarUrl: visibleAvatar(u.avatarUrl, svip), // a GIF only while they have the SVIP perk
     followers: followers!.n,
     following: following!.n,
@@ -527,8 +531,8 @@ async function profileOf(u: typeof users.$inferSelect, me: string) {
     inRoom: await currentRoom(u.id), // the live room they're in right now, so visitors can join them
     ownRoom: await ownRoom(u.id), // their own room, open or not, so visitors can enter it from the profile
     adminRooms: await adminRooms(u.id), // rooms they're an admin in (profile > Rooms)
-    online: (isMe || u.showLastSeen || svip < SVIP_PERKS.privacy) && isOnline(u.id), // app open right now (hidden if they chose so, while SVIP4+)
-    lastSeenAt: isMe || u.showLastSeen || svip < SVIP_PERKS.privacy ? u.lastSeenAt : null, // when they were last around (shown when not online)
+    online: (isMe || u.showLastSeen || svip < SVIP_PERKS.hideLastSeen) && isOnline(u.id), // app open right now (hidden if they chose so, while SVIP1+)
+    lastSeenAt: isMe || u.showLastSeen || svip < SVIP_PERKS.hideLastSeen ? u.lastSeenAt : null, // when they were last around (shown when not online)
     week: await weeklyGiftStats(u.id), // gift contribution / charisma since Monday
     relationships: await relationshipsOf(u.id), // active CPs (Love, Best friends, Siblings)
     family: (await myFamily(u.id)).family, // { familyId, name, role } or null
@@ -543,7 +547,7 @@ async function profileOf(u: typeof users.$inferSelect, me: string) {
 async function assertFollowsVisible(id: string, me: string) {
   if (id === me) return;
   const [u] = await db.select({ showFollows: users.showFollows, svip: svipSql }).from(users).where(eq(users.id, id));
-  if (u && !u.showFollows && u.svip >= SVIP_PERKS.privacy) throw new AppError("FOLLOWS_HIDDEN", 403, "They keep their followers and following private");
+  if (u && !u.showFollows && u.svip >= SVIP_PERKS.hideFollows) throw new AppError("FOLLOWS_HIDDEN", 403, "They keep their followers and following private");
 }
 const pageQuery = z.object({ cursor: z.iso.datetime().optional(), limit: z.coerce.number().int().min(1).max(50).default(30) });
 const iFollow = (me: string) => sql<boolean>`exists(select 1 from ${follows} f2 where f2.follower_id = ${me} and f2.followed_id = ${users.id})`;
@@ -635,7 +639,7 @@ account.post("/users/presence", async (c) => {
   const { ids } = await json(c, z.object({ ids: z.array(schemas.uuid).min(1).max(100) }));
   const me = c.get("user").id;
   const rows = await db
-    .select({ user: userSummary, lastSeenAt: users.lastSeenAt, show: sql<boolean>`(${users.showLastSeen} or ${svipSql} < ${SVIP_PERKS.privacy})` })
+    .select({ user: userSummary, lastSeenAt: users.lastSeenAt, show: sql<boolean>`(${users.showLastSeen} or ${svipSql} < ${SVIP_PERKS.hideLastSeen})` })
     .from(users)
     .where(inArray(users.id, [...new Set(ids)]));
   // Someone who hides it shows neither (to others). `user`: their name, level, SVIP… as of now, so a saved chat's copy
@@ -651,7 +655,7 @@ account.post("/users/presence", async (c) => {
 account.get("/me/friends", async (c) => {
   const me = c.get("user").id;
   const friends = await db
-    .select({ ...userSummary, show: sql<boolean>`(${users.showLastSeen} or ${svipSql} < ${SVIP_PERKS.privacy})` })
+    .select({ ...userSummary, show: sql<boolean>`(${users.showLastSeen} or ${svipSql} < ${SVIP_PERKS.hideLastSeen})` })
     .from(users)
     .where(
       and(
