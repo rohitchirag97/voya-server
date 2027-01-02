@@ -7,7 +7,7 @@ import { assertCanParticipate } from "./auth";
 import { grantBadge, revokeBadge } from "./badges";
 import { AGENCY_SHARE } from "../lib/salaryLevels";
 import { pushDm } from "./dmPush";
-import { monthForAgency, monthForHost } from "./hostMonth";
+import { micToday, monthForAgency, monthForHost } from "./hostMonth";
 import { userSummary } from "./rooms";
 import { passAgencyPlace, syncAgencyLook } from "./team";
 
@@ -209,11 +209,12 @@ export async function ownerView(owner: User) {
     .where(eq(agencyHosts.agencyId, a.id))
     .orderBy(asc(agencyHosts.requestedAt));
   // Hosts carry this month's figures; best month first. Totals are what the owner can expect so far.
-  const month = await monthForAgency(a.id);
+  const [month, today] = await Promise.all([monthForAgency(a.id), a.kind === "AUDIO" ? micToday(a.id) : null]);
   // The owner first, as a host of their own agency (hostStatus OWNER; older apps don't list it).
   const [me] = await db.select({ ...userSummary, publicId: users.publicId }).from(users).where(eq(users.id, owner.id));
   rows.unshift({ ...me!, hostStatus: "OWNER" as never, requestedAt: a.createdAt, joinedAt: a.createdAt, leaveRequestedAt: null });
-  const people = rows.map((r) => ({ ...r, month: month.get(r.userId) ?? null })).sort((x, y) => (y.month?.diamonds ?? -1) - (x.month?.diamonds ?? -1));
+  // today: audio hosts only, and only once they've joined.
+  const people = rows.map((r) => ({ ...r, month: month.get(r.userId) ?? null, today: today && r.joinedAt ? today(r.userId) : null })).sort((x, y) => (y.month?.diamonds ?? -1) - (x.month?.diamonds ?? -1));
   const hosts = [...month.values()];
   const totals = {
     diamonds: hosts.reduce((s, h) => s + h.diamonds, 0),

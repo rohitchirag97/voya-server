@@ -97,24 +97,27 @@ export async function monthForAgency(agencyId: string) {
   const rows = await poolsOf(currentMonth, { pool: sql`agency_id = ${agencyId}`, mic: sql`m.agency_id = ${agencyId}` });
   return new Map(rows.map((r) => [r.userId, r]));
 }
-// An audio host's India day so far: all their time on a seat, how much of it counts (the same rules as micMinutes), and
-// how many more minutes, in stays long enough, before the day counts at all.
-async function micToday(userId: string, agencyId: string) {
-  const { rows } = await db.execute<{ mic: number; long: number }>(sql`
+// Audio hosts' India day so far (one host, or everyone in the agency): all their time on a seat, how much of it counts
+// (the same rules as micMinutes), and how many more minutes, in stays long enough, before the day counts at all.
+export async function micToday(agencyId: string, userId?: string) {
+  const { rows } = await db.execute<{ user_id: string; mic: number; long: number }>(sql`
     with t as (select date_trunc('day', now() at time zone ${IST}) at time zone ${IST} as s, (date_trunc('day', now() at time zone ${IST}) + interval '1 day') at time zone ${IST} as e),
     stays as (
-      select extract(epoch from least(m.last_at + interval '1 minute', t.e) - greatest(m.started_at, t.s)) / 60 as minutes,
+      select m.user_id, extract(epoch from least(m.last_at + interval '1 minute', t.e) - greatest(m.started_at, t.s)) / 60 as minutes,
         round(extract(epoch from m.last_at + interval '1 minute' - m.started_at) / 60) >= ${MIC.minSessionMinutes} as long
-      from ${micSessions} m cross join t where m.user_id = ${userId} and m.agency_id = ${agencyId} and m.last_at > t.s and m.started_at < t.e
+      from ${micSessions} m cross join t where m.agency_id = ${agencyId} and ${userId ? sql`m.user_id = ${userId}` : sql`true`} and m.last_at > t.s and m.started_at < t.e
     )
-    select round(coalesce(sum(minutes), 0))::int as mic, round(coalesce(sum(minutes) filter (where long), 0))::int as long from stays`);
-  const { mic, long } = rows[0]!;
+    select user_id, round(coalesce(sum(minutes), 0))::int as mic, round(coalesce(sum(minutes) filter (where long), 0))::int as long from stays group by user_id`);
+  const byUser = new Map(rows.map((r) => [r.user_id, r]));
+  return (id: string) => dayOf(byUser.get(id)?.mic ?? 0, byUser.get(id)?.long ?? 0);
+}
+function dayOf(mic: number, long: number) {
   const counts = long >= MIC.minMinutesPerDay;
   return { mic, counted: counts ? Math.min(long, MIC.maxMinutesPerDay) : 0, toGo: counts ? 0 : MIC.minMinutesPerDay - long, minStay: MIC.minSessionMinutes, dayMax: MIC.maxMinutesPerDay };
 }
 export async function monthForHost(userId: string, agencyId: string) {
-  const [month, today] = await Promise.all([hostPool(userId, agencyId), micToday(userId, agencyId)]);
-  return { ...month, today: month.sheet === "AUDIO" ? today : null };
+  const [month, today] = await Promise.all([hostPool(userId, agencyId), micToday(agencyId, userId)]);
+  return { ...month, today: month.sheet === "AUDIO" ? today(userId) : null };
 }
 async function hostPool(userId: string, agencyId: string) {
   const [row] = await poolsOf(currentMonth, { pool: sql`user_id = ${userId} and agency_id = ${agencyId}`, mic: sql`m.user_id = ${userId} and m.agency_id = ${agencyId}` });

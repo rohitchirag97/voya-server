@@ -5177,6 +5177,10 @@ describe("Host month: mic time, diamonds and level", () => {
     await stay("-30 minutes", "9 minutes"); // across midnight: 10 minutes are today's, and the stay is long enough
     await stay("10:00", "10:09"); // too short to count, but shown
     expect(await today()).toMatchObject({ micMinutes: 0, today: { mic: 20, counted: 0, toGo: 50 } });
+    // The owner's list shows each host's own day; the owner wasn't on a seat.
+    const list = (await api("GET", "/agencies/owned", owner.token)).body.people;
+    expect(list.find((p: any) => p.userId === h.id).today).toMatchObject({ mic: 20, counted: 0, toGo: 50 });
+    expect(list.find((p: any) => p.hostStatus === "OWNER").today).toMatchObject({ mic: 0, counted: 0, toGo: 60 });
     await stay("12:00", "12:54");
     expect(await today()).toMatchObject({ micMinutes: 65, today: { mic: 75, counted: 65, toGo: 0 } });
     await stay("14:00", "15:59");
