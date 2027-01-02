@@ -150,6 +150,7 @@ export const users = pgTable(
     // last-seen status.
     showFollows: boolean("show_follows").notNull().default(true),
     showLastSeen: boolean("show_last_seen").notNull().default(true),
+    noScreenshots: boolean("no_screenshots").notNull().default(false), // others can't screenshot my profile or save my pictures (the app blocks it)
     dmFriendsOnly: boolean("dm_friends_only").notNull().default(false), // SVIP4: only mutual follows may message me (off: anyone can)
     hideRank: boolean("hide_rank").notNull().default(false), // SVIP: no name or picture on leaderboards
     hideIdentity: boolean("hide_identity").notNull().default(false), // SVIP6: shown to others as "Mystery User" (lib/mystery.ts)

@@ -6739,6 +6739,14 @@ test("coin audit shows both sides of a gift: coins out for the sender, diamonds 
 });
 
 describe("privacy", () => {
+  test("no screenshots of my profile: free for everyone, off until switched on, and others' apps are told", async () => {
+    const [a, b] = [await signup("nsa"), await signup("nsb")];
+    expect((await api("GET", `/users/${a.id}`, b.token)).body.noScreenshots).toBe(false);
+    expect((await api("PATCH", "/me/style", a.token, { noScreenshots: true })).body.noScreenshots).toBe(true);
+    for (const t of [a.token, b.token]) expect((await api("GET", `/users/${a.id}`, t)).body.noScreenshots).toBe(true);
+    expect((await api("PATCH", "/me/style", a.token, { noScreenshots: false })).body.noScreenshots).toBe(false);
+  });
+
   test("hidden follower lists and hidden last seen: others are refused or see nothing; I still see mine", async () => {
     const [a, b] = [await signup("pva"), await signup("pvb")];
     await api("POST", `/users/${a.id}/follow`, b.token);

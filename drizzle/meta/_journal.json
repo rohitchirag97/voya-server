@@ -1338,6 +1338,13 @@
       "when": 1798787340563,
       "tag": "0190_seller_mint_price",
       "breakpoints": true
+    },
+    {
+      "idx": 191,
+      "version": "7",
+      "when": 1798889092108,
+      "tag": "0191_no_profile_screenshots",
+      "breakpoints": true
     }
   ]
 }
