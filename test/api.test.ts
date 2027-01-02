@@ -5846,6 +5846,22 @@ describe("shareable room links", () => {
     expect((await fetch(`${base}/r/not-a-room`)).status).toBe(404);
     expect((await fetch(`${base}/download`)).status).toBe(200);
   });
+
+  test("/r/p/<post> shows who posted and opens the app; the app loads that one post; pictures stay out if they block screenshots", async () => {
+    const [a, b] = [await signup("shpa"), await signup("shpb")];
+    const { rows } = await db.execute<{ id: string }>(sql`insert into posts (user_id, kind, image, width, height, caption) values (${a.id}, 'IMAGE', 'x.jpg', 10, 10, 'Hi <b>all</b>') returning id`);
+    const id = rows[0]!.id;
+    const html = await (await fetch(`${base}/r/p/${id}`)).text();
+    expect(html).toContain(`<meta property="og:title" content="${a.handle} on VoyaLive">`);
+    expect(html).toContain("Hi &lt;b&gt;all&lt;/b&gt;");
+    expect(html).toContain("/v1/uploads/x.jpg");
+    expect(html).toContain(`intent://post/${id}#Intent;scheme=voyalive`);
+    await api("PATCH", "/me/style", a.token, { noScreenshots: true });
+    expect(await (await fetch(`${base}/r/p/${id}`)).text()).not.toContain("x.jpg");
+    expect((await api("GET", `/posts/${id}`, b.token)).body).toMatchObject({ postId: id, caption: "Hi <b>all</b>", author: { userId: a.id } });
+    expect((await fetch(`${base}/r/p/not-a-post`)).status).toBe(404);
+    expect((await api("GET", "/posts/00000000-0000-4000-8000-000000000000", b.token)).body.error.code).toBe("POST_NOT_FOUND");
+  });
 });
 
 describe("bans", () => {

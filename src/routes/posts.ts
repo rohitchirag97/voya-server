@@ -108,7 +108,7 @@ const duetWith = sql<string | null>`(select u.display_name from posts d join use
 
 // Newest first; cursor is the last post's createdAt (ISO).
 // authorId: one person's posts, or everyone's. kind: only that kind (the Covers tab).
-async function listPosts(me: string, authorId: string | undefined, cursor: string | undefined, limit: number, kind?: "COVER") {
+async function listPosts(me: string, authorId: string | undefined, cursor: string | undefined, limit: number, kind?: "COVER", postId?: string) {
   const before = cursor ? new Date(cursor) : null;
   if (before && Number.isNaN(before.getTime())) throw new AppError("BAD_CURSOR", 400);
   const rows = await db
@@ -138,7 +138,7 @@ async function listPosts(me: string, authorId: string | undefined, cursor: strin
     .from(posts)
     .innerJoin(users, eq(users.id, posts.userId))
     .leftJoin(songs, eq(songs.id, posts.songId))
-    .where(and(authorId ? eq(posts.userId, authorId) : undefined, kind ? eq(posts.kind, kind) : undefined, before ? lt(posts.createdAt, before) : undefined))
+    .where(and(postId ? eq(posts.id, postId) : undefined, authorId ? eq(posts.userId, authorId) : undefined, kind ? eq(posts.kind, kind) : undefined, before ? lt(posts.createdAt, before) : undefined))
     .orderBy(desc(posts.createdAt))
     .limit(limit + 1);
   // imageUrl = the photo, or a video's poster frame.
@@ -157,6 +157,13 @@ postRoutes.get("/posts", async (c) => {
   const q = schemas.page.parse(c.req.query());
   const kind = z.enum(["COVER"]).optional().parse(c.req.query("kind") || undefined);
   return c.json(await listPosts(c.get("user").id, undefined, q.cursor, q.limit, kind));
+});
+
+// One post, from a shared link.
+postRoutes.get("/posts/:postId", async (c) => {
+  const [post] = (await listPosts(c.get("user").id, undefined, undefined, 1, undefined, schemas.uuid.parse(c.req.param("postId")))).posts;
+  if (!post) throw new AppError("POST_NOT_FOUND", 404, "This post was deleted");
+  return c.json(post);
 });
 
 postRoutes.get("/users/:userId/posts", async (c) => {

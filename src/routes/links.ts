@@ -3,8 +3,10 @@ import { Hono } from "hono";
 import { join } from "node:path";
 import { config } from "../config";
 import { db } from "../db";
-import { rooms, users } from "../db/schema";
+import { posts, rooms, users } from "../db/schema";
 import { schemas } from "../http";
+import { MYSTERY_NAME } from "../lib/mystery";
+import { isHiddenIdentity } from "../services/svip";
 
 // Shareable links (public, no login). /r/<roomId>: a tiny page with a preview card (WhatsApp, Instagram) that opens the
 // room in the app, or sends people without the app to install it. /download: the install page.
@@ -36,6 +38,26 @@ const page = (title: string, head: string, body: string) => `<!doctype html><htm
   .brand { margin-top: 18px; font-size: 12px; color: #93a3b8; letter-spacing: 1px; }
 </style></head><body><div class="card">${body}<div class="brand">VOYALIVE</div></div></body></html>`;
 
+// A preview card for a shared link. opens: what voyalive:// opens in the app (DeepLinks.tsx).
+function sharePage(origin: string, o: { title: string; what: string; image: string | null; path: string; opens: string }) {
+  const install = installUrl(origin);
+  const cover = o.image ? (o.image.startsWith("/") ? origin + o.image : o.image) : "";
+  // Chrome on Android opens the app if it's installed, else goes to the fallback (install page).
+  const intent = `intent://${o.opens}#Intent;scheme=voyalive;package=${PACKAGE};S.browser_fallback_url=${encodeURIComponent(install)};end`;
+  const head = `
+<meta property="og:title" content="${esc(o.title)}">
+<meta property="og:description" content="${esc(o.what)}">
+<meta property="og:type" content="website">
+<meta property="og:url" content="${esc(origin + o.path)}">
+${cover ? `<meta property="og:image" content="${esc(cover)}">` : ""}`;
+  const body = `${cover ? `<img class="cover" src="${esc(cover)}" alt="">` : `<div class="cover"></div>`}
+<h1>${esc(o.title)}</h1><p>${esc(o.what)}</p>
+<a class="btn" href="${esc(intent)}">Open in VoyaLive</a>
+<a class="btn ghost" href="${esc(install)}">Don't have the app? Get it</a>
+<script>if (/Android/i.test(navigator.userAgent)) location.href = ${JSON.stringify(intent)};</script>`;
+  return page(`${o.title} · VoyaLive`, head, body);
+}
+
 links.get("/r/:roomId", async (c) => {
   const origin = new URL(c.req.url).origin;
   const parsed = schemas.uuid.safeParse(c.req.param("roomId"));
@@ -50,23 +72,32 @@ links.get("/r/:roomId", async (c) => {
   if (!room || room.privacy === "PRIVATE") {
     return c.html(page("VoyaLive", "", `<h1>Room not found</h1><p>It may have closed or be private.</p><a class="btn" href="${esc(install)}">Get VoyaLive</a>`), 404);
   }
-  const title = `${room.title} · VoyaLive`;
   const what = room.kind === "LIVE" ? `${room.host ?? "Someone"} is live on VoyaLive` : `Join ${room.host ?? "us"} in this room on VoyaLive`;
-  const cover = room.coverUrl ? (room.coverUrl.startsWith("/") ? origin + room.coverUrl : room.coverUrl) : "";
-  // Chrome on Android opens the app if it's installed, else goes to the fallback (install page).
-  const intent = `intent://room/${room.id}#Intent;scheme=voyalive;package=${PACKAGE};S.browser_fallback_url=${encodeURIComponent(install)};end`;
-  const head = `
-<meta property="og:title" content="${esc(room.title)}">
-<meta property="og:description" content="${esc(what)}">
-<meta property="og:type" content="website">
-<meta property="og:url" content="${esc(`${origin}/r/${room.id}`)}">
-${cover ? `<meta property="og:image" content="${esc(cover)}">` : ""}`;
-  const body = `${cover ? `<img class="cover" src="${esc(cover)}" alt="">` : `<div class="cover"></div>`}
-<h1>${esc(room.title)}</h1><p>${esc(what)}</p>
-<a class="btn" href="${esc(intent)}">Open in VoyaLive</a>
-<a class="btn ghost" href="${esc(install)}">Don't have the app? Get it</a>
-<script>if (/Android/i.test(navigator.userAgent)) location.href = ${JSON.stringify(intent)};</script>`;
-  return c.html(page(title, head, body));
+  return c.html(sharePage(origin, { title: room.title, what, image: room.coverUrl, path: `/r/${room.id}`, opens: `room/${room.id}` }));
+});
+
+// A shared post: who posted it, its picture and text. Under /r/ because the web server already sends that to the API.
+links.get("/r/p/:postId", async (c) => {
+  const origin = new URL(c.req.url).origin;
+  const parsed = schemas.uuid.safeParse(c.req.param("postId"));
+  const [post] = parsed.success
+    ? await db
+        .select({ id: posts.id, caption: posts.caption, image: posts.image, userId: users.id, author: users.displayName, noScreenshots: users.noScreenshots })
+        .from(posts)
+        .innerJoin(users, eq(users.id, posts.userId))
+        .where(eq(posts.id, parsed.data))
+    : [];
+  if (!post) return c.html(page("VoyaLive", "", `<h1>Post not found</h1><p>It may have been deleted.</p><a class="btn" href="${esc(installUrl(origin))}">Get VoyaLive</a>`), 404);
+  const author = isHiddenIdentity(post.userId) ? MYSTERY_NAME : post.author ?? "Someone";
+  return c.html(
+    sharePage(origin, {
+      title: `${author} on VoyaLive`,
+      what: post.caption ? (post.caption.length > 200 ? `${post.caption.slice(0, 200)}…` : post.caption) : "See this post on VoyaLive",
+      image: post.image && !post.noScreenshots ? `/v1/uploads/${post.image}` : null, // they don't want their pictures saved
+      path: `/r/p/${post.id}`,
+      opens: `post/${post.id}`,
+    }),
+  );
 });
 
 links.get("/download", (c) =>
