@@ -5199,6 +5199,11 @@ describe("Salaries and withdrawals", () => {
     return { adm, owner, h, agencyId };
   }
 
+  const creditRoomReward = async (userId: string, amount: number) => {
+    const { creditDiamonds } = await import("../src/services/diamonds");
+    await db.transaction((tx) => creditDiamonds(tx, userId, amount, "ROOM_REWARD", "ROOM", `${crypto.randomUUID()}:2027-01-04`)); // a reference that isn't a gift id
+  };
+
   test("a host's gifts go to the month's salary pool; converting uses the pool first", async () => {
     const { h, agencyId } = await agencyWithHost("pool");
     const { host, roomId } = await liveRoom();
@@ -5216,6 +5221,14 @@ describe("Salaries and withdrawals", () => {
     expect(r.body).toMatchObject({ diamonds: 50, fromPool: 3500 }); // pool first, then 50 from the account
     const { rows: after } = await db.execute<{ converted: number }>(sql`select converted from host_months where user_id = ${h.id}`);
     expect(Number(after[0]!.converted)).toBe(3500);
+
+    // Gifts & conversions page: what filled the pool, and every conversion. Gifts from before joining aren't listed.
+    await creditRoomReward(h.id, 400);
+    const page = (await api("GET", "/agencies/me/diamonds", h.token)).body;
+    expect(page).toMatchObject({ earned: 3900, rewards: 400, other: 0, converted: 3500, deductionPaise: 1750 });
+    expect(page.gifts).toEqual([expect.objectContaining({ id: "star", count: 1, coins: 5000, diamonds: 3500 })]);
+    expect(page.conversions).toEqual([expect.objectContaining({ diamonds: 3550, coins: 1775 })]);
+    expect((await api("GET", "/agencies/me/diamonds", host.token)).body.error.code).toBe("NOT_A_HOST");
   });
 
   test("an agency owner is a host of their own agency: their gifts and mic time count toward a salary", async () => {

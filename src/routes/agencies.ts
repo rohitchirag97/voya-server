@@ -14,6 +14,7 @@ const userId = (c: { req: { param: (k: "userId") => string } }) => schemas.uuid.
 // The salary level table and mic rules, so the app never hardcodes them.
 agencyRoutes.get("/agencies/levels", (c) => c.json(levelTable()));
 agencyRoutes.get("/agencies/me",async (c) => c.json(await agencies.myAgency(c.get("user").id)));
+agencyRoutes.get("/agencies/me/diamonds", async (c) => c.json(await agencies.myDiamonds(c.get("user").id)));
 agencyRoutes.get("/agencies/code/:code", async (c) => c.json(await agencies.byCode(z.coerce.number().int().min(1).max(2_000_000_000).parse(c.req.param("code")))));
 agencyRoutes.post("/agencies/:agencyId/apply", async (c) => c.json(await agencies.apply(c.get("user"), schemas.uuid.parse(c.req.param("agencyId")))));
 agencyRoutes.post("/agencies/me/cancel", async (c) => c.json(await agencies.cancelRequest(c.get("user"))));

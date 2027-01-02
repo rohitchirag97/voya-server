@@ -7,7 +7,7 @@ import { assertCanParticipate } from "./auth";
 import { grantBadge, revokeBadge } from "./badges";
 import { AGENCY_SHARE } from "../lib/salaryLevels";
 import { pushDm } from "./dmPush";
-import { micToday, monthForAgency, monthForHost } from "./hostMonth";
+import { hostDiamonds, micToday, monthForAgency, monthForHost } from "./hostMonth";
 import { userSummary } from "./rooms";
 import { passAgencyPlace, syncAgencyLook } from "./team";
 
@@ -128,6 +128,15 @@ export async function myAgency(userId: string) {
     ...(await db.select({ salaryInCoins: users.salaryInCoins, publicId: users.publicId }).from(users).where(eq(users.id, userId)))[0], // publicId: for the Data center card
     inactiveMonths: INACTIVE_MONTHS,
   };
+}
+
+// My gifts and conversions this month, for the same agency as `month` above.
+export async function myDiamonds(userId: string) {
+  const owned = await openAgencyOf(userId);
+  if (owned) return hostDiamonds(userId, owned.id, owned.createdAt);
+  const [m] = await db.select().from(agencyHosts).where(eq(agencyHosts.userId, userId));
+  if (!m?.joinedAt) throw new AppError("NOT_A_HOST", 403, "Join an agency first");
+  return hostDiamonds(userId, m.agencyId, m.joinedAt);
 }
 
 // How a host takes their monthly salary: cash (default) or coins with the bonus. Read when the month is paid.

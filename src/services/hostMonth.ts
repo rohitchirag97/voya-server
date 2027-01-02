@@ -1,7 +1,7 @@
 import { sql, type SQL } from "drizzle-orm";
 import { db } from "../db";
-import { agencies, agencyHosts, hostMonths, micSessions, roomParticipants, rooms, roomSeats } from "../db/schema";
-import { LIVE_MIN_SESSION_MINUTES, LIVE_VALID_DAY_MINUTES, MIC, standing } from "../lib/salaryLevels";
+import { agencies, agencyHosts, diamondLedger, giftCatalog, giftTransactions, hostMonths, micSessions, roomParticipants, rooms, roomSeats, walletLedger } from "../db/schema";
+import { CONVERT_RUPEES_PER_DIAMOND, LIVE_MIN_SESSION_MINUTES, LIVE_VALID_DAY_MINUTES, MIC, standing } from "../lib/salaryLevels";
 
 // ---------- mic time ----------
 
@@ -124,4 +124,32 @@ async function hostPool(userId: string, agencyId: string) {
   if (row) return row;
   const [a] = await db.select({ kind: agencies.kind }).from(agencies).where(sql`${agencies.id} = ${agencyId}`);
   return { userId, agencyId, diamonds: 0, converted: 0, settled: false, micMinutes: 0, validDays: 0, ...standing(0, 0, a?.kind ?? "AUDIO") };
+}
+
+// The host's "Gifts & conversions" page: where this month's pool came from, gift by gift, and what was converted.
+// `since`: when they joined; the pool may hold more from an earlier stay in the same agency (shown as `other`).
+export async function hostDiamonds(userId: string, agencyId: string, since: Date) {
+  const from = sql`((${currentMonth})::timestamp at time zone ${IST})`;
+  const [[pool], gifts, conversions] = await Promise.all([
+    db
+      .select({ earned: hostMonths.earned, converted: hostMonths.converted, rewards: hostMonths.rewards })
+      .from(hostMonths)
+      .where(sql`${hostMonths.userId} = ${userId} and ${hostMonths.agencyId} = ${agencyId} and ${hostMonths.month} = ${currentMonth}`),
+    // HOST_GIFT_RECEIVED: only gifts that went to the salary pool (services/diamonds.ts).
+    db.execute<{ id: string; name: string; svg: string | null; assetUrl: string; lucky: boolean; count: number; coins: number; diamonds: number }>(sql`
+      select c.id, c.name, c.svg, c.asset_url as "assetUrl", c.lucky, sum(g.quantity)::float8 as count, sum(g.coins_debited)::float8 as coins, sum(l.amount)::float8 as diamonds
+      from ${giftTransactions} g
+      join ${diamondLedger} l on l.user_id = ${userId} and l.entry_type = 'HOST_GIFT_RECEIVED' and l.reference_id = g.id::text
+      join ${giftCatalog} c on c.id = g.gift_id
+      where g.recipient_id = ${userId} and g.created_at >= greatest(${from}, ${since.toISOString()}::timestamptz)
+      group by c.id order by diamonds desc, c.id`),
+    db.execute<{ id: number; diamonds: number; coins: number; at: string }>(sql`
+      select l.id::float8 as id, (-l.amount)::float8 as diamonds, w.amount::float8 as coins, l.created_at as at
+      from ${diamondLedger} l join ${walletLedger} w on w.user_id = l.user_id and w.entry_type = 'DIAMOND_CONVERT' and w.reference_id = l.id::text
+      where l.user_id = ${userId} and l.entry_type = 'CONVERT_TO_COINS' and l.created_at >= ${from}
+      order by l.id desc limit 100`),
+  ]);
+  const { earned, converted, rewards } = pool ?? { earned: 0, converted: 0, rewards: 0 };
+  const other = Math.max(0, earned - rewards - gifts.rows.reduce((t, g) => t + g.diamonds, 0));
+  return { earned, rewards, other, converted, deductionPaise: Math.round(converted * CONVERT_RUPEES_PER_DIAMOND * 100), gifts: gifts.rows, conversions: conversions.rows };
 }
